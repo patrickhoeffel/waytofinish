@@ -103,7 +103,7 @@ export function SetupPage() {
         )}
       </div>
       {notice && (
-        <p className="muted" role={notice.kind === 'err' ? 'alert' : 'status'} style={notice.kind === 'err' ? { color: 'var(--danger)' } : { color: 'var(--ok)' }}>
+        <p role={notice.kind === 'err' ? 'alert' : 'status'} className={notice.kind === 'err' ? 'muted alert' : 'muted notice'}>
           {notice.text}
         </p>
       )}
@@ -127,7 +127,7 @@ function Server({ s, busy, onChange, onAuthorize }: { s: McpServerView; busy: bo
         <button onClick={remove} disabled={busy}>Remove</button>
       </div>
       <div className="muted">{s.endpoint}</div>
-      {s.lastError && <div className="muted" style={{ color: 'var(--danger)' }}>{s.lastError}</div>}
+      {s.lastError && <div className="muted alert">{s.lastError}</div>}
       {s.advertisedTools.length > 0 && (
         <ul style={{ marginTop: 8 }}>
           {s.advertisedTools.map((t) => (

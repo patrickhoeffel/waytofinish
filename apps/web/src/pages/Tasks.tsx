@@ -46,7 +46,7 @@ export function TasksPage() {
 function Item({ c, onChange }: { c: CommitmentView; onChange: () => void }) {
   const set = (status: CommitmentView['status']) => api.commitments.update(c.id, { status }).then(onChange)
   return (
-    <li className="card row">
+    <li className={`card row${c.status === 'proposed' ? ' proposed' : ''}`}>
       <div style={{ flex: 1 }}>
         <div>{c.title}</div>
         <div className="muted">

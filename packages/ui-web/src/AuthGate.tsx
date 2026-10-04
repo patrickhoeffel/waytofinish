@@ -50,7 +50,7 @@ export function SignIn({ title }: { title: string }) {
             {mode === 'in' ? 'New here? Create an account' : 'Have an account? Sign in'}
           </button>
         </div>
-        {error && <p className="muted" role="alert" style={{ color: 'var(--danger)' }}>{error}</p>}
+        {error && <p className="muted alert" role="alert">{error}</p>}
       </form>
     </main>
   )

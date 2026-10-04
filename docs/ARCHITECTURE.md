@@ -74,6 +74,20 @@ Edges carry a `relation` (open vocabulary; natively understood relations are in 
 `sources` records provenance: which MCP server and which upstream id each node came from, with the
 raw payload for re-processing. Ingestion de-duplicates on (server, externalId) before extracting.
 
+## Themes
+
+`THEMES` in `packages/ui-core` is the single source: `light`, `dark` and `muted`. Each defines the same
+roles (bg, surface, ink, muted, line, accent, onAccent, highlight, danger, ok, rule). Components only use roles.
+Users pick System, Light, Dark or Muted; System follows the OS between light and dark.
+
+- Web and admin: `themeCss()` generates CSS variables per `data-theme`; `ThemePicker` sets the attribute
+  and remembers the choice in localStorage. An inline script in `index.html` applies it before paint.
+- Mobile: `useTheme()` builds StyleSheets from the same tokens and remembers the choice in AsyncStorage.
+- Muted is white, gray, tan, gold and navy. Navy carries ink and the primary action, tan is lines and
+  washes, gold is the highlight fill and the decorative rule, gray is secondary text. Terracotta appears only as `danger`.
+  Gold is never text on white because it fails contrast.
+- `tokens.test.ts` checks every text pairing in every theme against WCAG AA (4.5:1).
+
 ## Cloud mode vs local mode
 
 | | cloud (ships first) | local (designed in) |

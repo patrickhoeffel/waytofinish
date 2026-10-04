@@ -2,7 +2,7 @@ import { StrictMode, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, NavLink, Route, Routes } from 'react-router'
 import type { AdminUserView, AuditEventView, ConnectorHealth } from '@weftotum/schema'
-import { AuthGate } from '@weftotum/ui-web'
+import { AuthGate, ThemePicker } from '@weftotum/ui-web'
 import '@weftotum/ui-web/styles.css'
 import { api } from './api'
 
@@ -22,6 +22,7 @@ function App() {
             <NavLink to="/connectors">Connectors</NavLink>
             <a href={import.meta.env.VITE_CI_URL ?? '#'} target="_blank" rel="noreferrer">CI</a>
             <a href={import.meta.env.VITE_DEPLOY_URL ?? '#'} target="_blank" rel="noreferrer">Deploys</a>
+            <ThemePicker />
             {signOut && <button onClick={() => void signOut()}>Sign out</button>}
           </nav>
           <Routes>
