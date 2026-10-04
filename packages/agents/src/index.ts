@@ -1,5 +1,8 @@
 import { z } from 'zod'
 import type { Graph } from '@weftotum/graph'
+import { CommitmentExtractor, PRIORITY_VALUE, type ExtractInput, type ExtractResult } from './extractor'
+
+export * from './extractor'
 
 /**
  * An agent is a named unit of work the worker runs inside a Temporal workflow. Agents read
@@ -8,8 +11,9 @@ import type { Graph } from '@weftotum/graph'
  */
 export interface AgentContext {
   userId: string
+  user: ExtractInput['user']
   graph: Graph
-  model: string
+  extractor: Pick<CommitmentExtractor, 'extract'>
 }
 
 export interface Agent<Input, Output> {
@@ -18,41 +22,66 @@ export interface Agent<Input, Output> {
   run(ctx: AgentContext, input: Input): Promise<Output>
 }
 
-/** What an extractor returns for one upstream item. */
-export const ExtractedCommitment = z.object({
-  title: z.string(),
-  summary: z.string().optional(),
-  dueAt: z.iso.datetime().optional(),
-  priority: z.number().int().min(-2).max(2).default(0),
-  confidence: z.number().min(0).max(1),
-})
-export type ExtractedCommitment = z.infer<typeof ExtractedCommitment>
-
 export const IngestItemInput = z.object({
   serverId: z.string().nullable(),
+  source: z.string(),
   externalId: z.string(),
   externalUrl: z.string().optional(),
+  observedAt: z.string(),
   /** Plain-text rendering of the upstream item (email body, Slack thread, ticket) */
   text: z.string(),
   raw: z.unknown().optional(),
 })
 export type IngestItemInput = z.infer<typeof IngestItemInput>
 
+/** Below this the extractor's guess is not worth a slot in the user's proposed list. */
+export const MIN_CONFIDENCE = 0.4
+
+export type IngestOutcome =
+  | { status: 'duplicate' }
+  | { status: 'skipped'; reason: Exclude<ExtractResult, { ok: true }>['reason']; detail?: string | undefined }
+  | { status: 'proposed'; created: string[]; belowThreshold: number }
+
 /**
- * Placeholder extractor. The real one calls the model with a structured-output schema.
- * It is wired so the ingestion workflow, de-duplication and the proposed-commitment UI can be
- * built and tested before model calls are added.
+ * Ingest one upstream item: de-duplicate on provenance, extract, and write proposed commitments with
+ * their counterpart people and evidence. Nothing here can act outward; it only writes `proposed` rows.
  */
-export const ingestItem: Agent<IngestItemInput, ExtractedCommitment[]> = {
+export const ingestItem: Agent<IngestItemInput, IngestOutcome> = {
   name: 'ingest-item',
   input: IngestItemInput,
   async run(ctx, input) {
-    const already = await ctx.graph.findNodeBySource(input.serverId, input.externalId)
-    if (already) return []
-    const firstLine = input.text.split('\n').find((l) => l.trim().length > 0)?.trim()
-    if (!firstLine) return []
-    return [{ title: firstLine.slice(0, 200), priority: 0, confidence: 0.2 }]
+    if (await ctx.graph.hasIngested(input.serverId, input.externalId)) return { status: 'duplicate' }
+
+    // Model and network errors throw out of here unmarked, so Temporal retries the item.
+    // Refusals, oversize, truncated and unparseable results are final: retrying will not change them.
+    const result = await ctx.extractor.extract({ user: ctx.user, source: input.source, observedAt: input.observedAt, text: input.text })
+    if (!result.ok) {
+      await ctx.graph.markIngested(input.serverId, input.externalId, result.reason, 0)
+      return { status: 'skipped', reason: result.reason, detail: result.detail }
+    }
+
+    const keep = result.commitments.filter((c) => c.confidence >= MIN_CONFIDENCE)
+    const created: string[] = []
+    for (const [i, c] of keep.entries()) {
+      const commitment = await ctx.graph.createCommitment(
+        { title: c.title, priority: PRIORITY_VALUE[c.priority], ...(c.summary ? { summary: c.summary } : {}), ...(c.due_at ? { dueAt: c.due_at } : {}) },
+        {
+          by: 'agent',
+          serverId: input.serverId,
+          // One upstream item can yield several commitments; each gets its own provenance key
+          externalId: keep.length === 1 ? input.externalId : `${input.externalId}#${i}`,
+          ...(input.externalUrl ? { externalUrl: input.externalUrl } : {}),
+          raw: input.raw,
+          props: { direction: c.direction, confidence: c.confidence, evidence: c.evidence, extractedBy: 'ingest-item' },
+        },
+      )
+      created.push(commitment.id)
+      if (c.counterpart_name || c.counterpart_email) {
+        const person = await ctx.graph.findOrCreatePerson({ name: c.counterpart_name, email: c.counterpart_email })
+        await ctx.graph.link(commitment.id, person, c.direction === 'i_owe' ? 'owed_to' : 'assigned_to')
+      }
+    }
+    await ctx.graph.markIngested(input.serverId, input.externalId, 'proposed', created.length)
+    return { status: 'proposed', created, belowThreshold: result.commitments.length - keep.length }
   },
 }
-
-export const DEFAULT_MODEL = process.env.WEFTOTUM_DEFAULT_MODEL ?? 'claude-sonnet-5'

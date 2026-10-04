@@ -10,11 +10,11 @@ const { fetchNewItems, extractAndPropose, decidePolicy, executeAction } = proxyA
  * Ingestion: runs on a Temporal Schedule per connected server at the catalog's cadence.
  * Fetch, then extract each item. Idempotent because the extractor de-duplicates on provenance.
  */
-export async function pollConnector(input: { userId: string; serverId: string }) {
-  const items = await fetchNewItems(input)
+export async function pollConnector(input: { userId: string; serverId: string; source: string }) {
+  const items = await fetchNewItems({ userId: input.userId, serverId: input.serverId })
   let proposed = 0
   for (const item of items) {
-    proposed += await extractAndPropose({ userId: input.userId, serverId: input.serverId, item })
+    proposed += await extractAndPropose({ userId: input.userId, serverId: input.serverId, source: input.source, item })
   }
   return { fetched: items.length, proposed }
 }

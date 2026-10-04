@@ -172,6 +172,21 @@ export const sources = pgTable('sources', {
   observedAt: timestamp('observed_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [uniqueIndex('sources_server_external_idx').on(t.serverId, t.externalId)])
 
+/**
+ * Ledger of every upstream item the extractor has finished with, whatever it yielded. Without it an
+ * item with no commitments would be sent to the model again on every poll. `sourceKey` is the server
+ * id, or "none" for items with no server, so the unique index works without nullable columns.
+ */
+export const ingestedItems = pgTable('ingested_items', {
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  sourceKey: text('source_key').notNull(),
+  externalId: text('external_id').notNull(),
+  /** "proposed" | "refused" | "unparseable" | "too_long" | "truncated" */
+  outcome: text('outcome').notNull(),
+  proposed: integer('proposed').notNull().default(0),
+  at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [primaryKey({ columns: [t.userId, t.sourceKey, t.externalId] })])
+
 // ---- Commitments: the task list. A commitment is a node with scheduling and status. ----
 
 export const commitmentStatusEnum = pgEnum('commitment_status', [

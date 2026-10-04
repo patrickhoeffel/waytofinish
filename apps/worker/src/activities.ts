@@ -2,15 +2,16 @@ import { and, eq, inArray } from 'drizzle-orm'
 import { createDb, dbConfigFromEnv, type Db } from '@weftotum/db'
 import { Graph } from '@weftotum/graph'
 import { MemoryVault, PostgresVault, connect, policyFor, type CredentialVault } from '@weftotum/mcp'
-import { ingestItem, DEFAULT_MODEL } from '@weftotum/agents'
-import { agentActions, mcpServers } from '@weftotum/schema'
+import { CommitmentExtractor, ingestItem } from '@weftotum/agents'
+import { agentActions, mcpServers, users } from '@weftotum/schema'
 
-let shared: { db: Db; vault: CredentialVault } | undefined
+let shared: { db: Db; vault: CredentialVault; extractor: CommitmentExtractor } | undefined
 async function deps() {
   if (!shared) {
     const { db } = await createDb(dbConfigFromEnv())
     const key = process.env.CREDENTIAL_MASTER_KEY
-    shared = { db, vault: key ? new PostgresVault(db, key) : new MemoryVault() }
+    const model = process.env.WEFTOTUM_EXTRACTION_MODEL
+    shared = { db, vault: key ? new PostgresVault(db, key) : new MemoryVault(), extractor: new CommitmentExtractor(model ? { model } : {}) }
   }
   return shared
 }
@@ -21,7 +22,9 @@ async function deps() {
  */
 
 /** Pull new items from one connector. Returns plain-text items for the extractor. */
-export async function fetchNewItems(input: { userId: string; serverId: string }): Promise<{ externalId: string; externalUrl?: string; text: string; raw?: unknown }[]> {
+export type FetchedItem = { externalId: string; externalUrl?: string; observedAt: string; text: string; raw?: unknown }
+
+export async function fetchNewItems(input: { userId: string; serverId: string }): Promise<FetchedItem[]> {
   const { db, vault } = await deps()
   const [server] = await db.select().from(mcpServers).where(and(eq(mcpServers.id, input.serverId), eq(mcpServers.userId, input.userId))).limit(1)
   if (!server || server.status !== 'connected') return []
@@ -36,18 +39,22 @@ export async function fetchNewItems(input: { userId: string; serverId: string })
   }
 }
 
-/** Run the extractor over one item and write proposed commitments to the graph. */
-export async function extractAndPropose(input: { userId: string; serverId: string | null; item: { externalId: string; externalUrl?: string; text: string; raw?: unknown } }) {
-  const { db } = await deps()
+/**
+ * Run the extractor over one item and write proposed commitments to the graph.
+ * Returns how many were proposed. Model errors throw so Temporal retries them; refusals and
+ * unparseable output are final for that item and are logged, not retried.
+ */
+export async function extractAndPropose(input: { userId: string; serverId: string | null; source: string; item: FetchedItem }) {
+  const { db, extractor } = await deps()
+  const [u] = await db.select().from(users).where(eq(users.id, input.userId)).limit(1)
+  if (!u) return 0
   const graph = new Graph(db, input.userId)
-  const found = await ingestItem.run({ userId: input.userId, graph, model: DEFAULT_MODEL }, { serverId: input.serverId, ...input.item })
-  for (const f of found) {
-    await graph.createCommitment(
-      { title: f.title, priority: f.priority, ...(f.summary ? { summary: f.summary } : {}), ...(f.dueAt ? { dueAt: f.dueAt } : {}) },
-      { by: 'agent', serverId: input.serverId, externalId: input.item.externalId, ...(input.item.externalUrl ? { externalUrl: input.item.externalUrl } : {}), raw: input.item.raw },
-    )
-  }
-  return found.length
+  const outcome = await ingestItem.run(
+    { userId: u.id, user: { name: u.displayName, email: u.email, timezone: u.timezone }, graph, extractor },
+    { serverId: input.serverId, source: input.source, ...input.item },
+  )
+  if (outcome.status === 'skipped') console.warn(`extract skipped ${input.item.externalId}: ${outcome.reason} ${outcome.detail ?? ''}`)
+  return outcome.status === 'proposed' ? outcome.created.length : 0
 }
 
 /** Policy gate. Returns what the workflow should do with a proposed action. */

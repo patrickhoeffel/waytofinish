@@ -137,6 +137,23 @@ The PKCE verifier and discovery results live in `oauth_flows` for the ten minute
 5. At runtime, transports are built with the same provider, so expired access tokens are refreshed
    without anyone noticing. Paste-an-API-key connectors skip all of this and send the key as a bearer.
 
+## Extraction
+
+`CommitmentExtractor` in `packages/agents` makes one Claude call per ingested item.
+
+- **Model:** `claude-opus-5` at `medium` effort, overridable with `WEFTOTUM_EXTRACTION_MODEL`.
+- **Output:** structured outputs against a zod schema (title, summary, direction, counterpart, due date,
+  priority, confidence, evidence quote). No free text is parsed.
+- **No tools on the request.** This is the hijack defence. A hostile email has nothing to call.
+- **Data framing:** the item sits inside `<item>` tags, which the item itself cannot close; the system
+  prompt says the contents are third-party data.
+- **Caching:** the system prompt is frozen and cached. Dates, names and time zone go in the user turn.
+- **Refusals:** `fallbacks: "default"` reroutes declined requests server-side. A refusal that survives
+  that, truncated output, or an unparseable response skips the item and is logged; it is never guessed.
+- **Results:** commitments below 0.4 confidence are dropped. The rest are written as `proposed` with the
+  direction, confidence and evidence in `props`, and linked to a person node (`owed_to` or `assigned_to`)
+  matched by email first, then name.
+
 ## Ingestion
 
 MCP is strong for actions and on-demand reads and weak for push. So: a Temporal Schedule per connected
@@ -149,6 +166,7 @@ offers them.
 - Native Google sign-in on mobile (expo-auth-session).
 - Keychain vault for local mode.
 - Local-mode job runner.
-- Real extractor with structured output; embeddings for `nodes.embedding`.
+- Embeddings for `nodes.embedding`.
+- An eval set for the extractor before tuning its prompt, effort, or model.
 - Connector-specific "list recent" tool mappings per catalog slug.
 - Apple Messages and Google Messages have no usable APIs; deferred.
