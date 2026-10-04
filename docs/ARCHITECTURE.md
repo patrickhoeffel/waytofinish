@@ -106,6 +106,23 @@ Users hand this app the most sensitive data they have, and agents act in their n
 7. **Admin is a role, not a backdoor.** Superusers see accounts, activity and fleet health. They do not
    read user graphs. Add an explicit, audited, user-consented support mode if that is ever needed.
 
+## Connecting a server (OAuth 2.1)
+
+The MCP SDK drives the authorization spec end to end; `WeftotumOAuthProvider` in `packages/mcp` only
+supplies storage. Client registration and tokens live in the credential vault per user and server.
+The PKCE verifier and discovery results live in `oauth_flows` for the ten minutes a flow may take.
+
+1. Setup page calls `POST /api/setup/servers/:id/authorize` with a `returnTo` on an allowed origin.
+2. The API runs discovery (protected resource metadata, then authorization server metadata), registers
+   the client dynamically if needed, builds the PKCE challenge, and returns the authorization URL.
+3. The browser goes there, signs in, and is redirected to `GET /api/setup/oauth/callback?code&state`.
+   That route sits outside the auth gate because a redirect carries no bearer token; `state` is the
+   only link back to the flow, and it is 24 random bytes that expire.
+4. The API exchanges the code, stores tokens, probes the server for its tool list, and redirects the
+   browser to `returnTo?connected=<id>`.
+5. At runtime, transports are built with the same provider, so expired access tokens are refreshed
+   without anyone noticing. Paste-an-API-key connectors skip all of this and send the key as a bearer.
+
 ## Ingestion
 
 MCP is strong for actions and on-demand reads and weak for push. So: a Temporal Schedule per connected
@@ -115,8 +132,7 @@ offers them.
 
 ## Open items
 
-- OAuth 2.1 flow (MCP authorization spec) behind `/setup/servers/:id/authorize`.
-- Firebase Web SDK in web/admin/mobile; `setTokenSource` is the hook.
+- Native Google sign-in on mobile (expo-auth-session).
 - Keychain vault for local mode.
 - Local-mode job runner.
 - Real extractor with structured output; embeddings for `nodes.embedding`.

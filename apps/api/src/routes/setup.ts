@@ -1,18 +1,19 @@
 import { and, eq } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { zValidator } from '@hono/zod-validator'
-import { AddMcpServer, SetToolPolicy, mcpServers, type McpServerView } from '@weftotum/schema'
-import { CATALOG, probe, setPolicy } from '@weftotum/mcp'
+import { z } from 'zod'
+import { AddMcpServer, SetCredential, SetToolPolicy, mcpServers, type AuthorizeResult, type McpServerView } from '@weftotum/schema'
+import { CATALOG, beginAuthorization, completeAuthorization, probe, setPolicy } from '@weftotum/mcp'
 import type { Deps } from '../deps'
 import type { AppEnv } from '../auth/middleware'
 
 /**
- * The setup page's API: catalog, the user's connected servers, OAuth handoff, test, tool policy.
- * The OAuth 2.1 dance itself (MCP authorization spec) is the next piece to build on top of
- * /servers/:id/authorize; it is stubbed so the UI can be wired end to end.
+ * The setup page's API: catalog, the user's connected servers, credentials, OAuth, test, tool policy.
  */
 export function setupRoutes(deps: Deps) {
   const own = (userId: string, id: string) => and(eq(mcpServers.userId, userId), eq(mcpServers.id, id))
+  const redirectUrl = `${deps.apiPublicUrl}/api/setup/oauth/callback`
+
   return new Hono<AppEnv>()
     .get('/catalog', (c) => c.json(CATALOG))
     .get('/servers', async (c) => {
@@ -29,27 +30,43 @@ export function setupRoutes(deps: Deps) {
       await deps.audit(c.get('user').id, 'user', 'mcp.server.added', row.id, { catalogSlug: row.catalogSlug })
       return c.json(toView(row), 201)
     })
+    /** Paste-an-API-key connectors. The value goes straight to the vault; the row never sees it. */
+    .put('/servers/:id/credential', zValidator('json', SetCredential), async (c) => {
+      const user = c.get('user')
+      const [row] = await deps.db.select({ id: mcpServers.id }).from(mcpServers).where(own(user.id, c.req.param('id'))).limit(1)
+      if (!row) return c.json({ error: 'not found' }, 404)
+      const body = c.req.valid('json')
+      await deps.vault.put(user.id, row.id, { kind: body.kind, value: body.value })
+      await deps.audit(user.id, 'user', 'mcp.credential.set', row.id, { kind: body.kind })
+      return c.json({ ok: true })
+    })
+    /** Start OAuth 2.1. Returns where to send the browser, or `authorized` if tokens already exist. */
+    .post('/servers/:id/authorize', zValidator('json', z.object({ returnTo: z.url().optional() })), async (c) => {
+      const user = c.get('user')
+      const [row] = await deps.db.select().from(mcpServers).where(own(user.id, c.req.param('id'))).limit(1)
+      if (!row) return c.json({ error: 'not found' }, 404)
+      const returnTo = c.req.valid('json').returnTo
+      if (returnTo && !deps.allowedReturnOrigins.includes(new URL(returnTo).origin)) return c.json({ error: 'returnTo origin not allowed' }, 400)
+      try {
+        const result = await beginAuthorization(
+          { db: deps.db, vault: deps.vault, redirectUrl },
+          { userId: user.id, serverId: row.id, serverUrl: row.endpoint, ...(returnTo ? { returnTo } : {}) },
+        )
+        if ('authorized' in result) await refreshStatus(deps, row, redirectUrl)
+        const view: AuthorizeResult = result
+        return c.json(view)
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
+        await deps.db.update(mcpServers).set({ status: 'error', lastError: message, updatedAt: new Date() }).where(eq(mcpServers.id, row.id))
+        return c.json({ error: message }, 502)
+      }
+    })
     .post('/servers/:id/test', async (c) => {
       const user = c.get('user')
       const [row] = await deps.db.select().from(mcpServers).where(own(user.id, c.req.param('id'))).limit(1)
       if (!row) return c.json({ error: 'not found' }, 404)
-      try {
-        const tools = await probe({ id: row.id, userId: user.id, transport: row.transport, endpoint: row.endpoint }, deps.vault)
-        const [updated] = await deps.db
-          .update(mcpServers)
-          .set({ status: 'connected', lastError: null, advertisedTools: tools, updatedAt: new Date() })
-          .where(eq(mcpServers.id, row.id))
-          .returning()
-        return c.json(toView(updated ?? row))
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err)
-        const [updated] = await deps.db
-          .update(mcpServers)
-          .set({ status: 'error', lastError: message, updatedAt: new Date() })
-          .where(eq(mcpServers.id, row.id))
-          .returning()
-        return c.json(toView(updated ?? row), 502)
-      }
+      const updated = await refreshStatus(deps, row, redirectUrl)
+      return c.json(toView(updated), updated.status === 'connected' ? 200 : 502)
     })
     .put('/servers/:id/policies', zValidator('json', SetToolPolicy), async (c) => {
       const [row] = await deps.db.select({ id: mcpServers.id }).from(mcpServers).where(own(c.get('user').id, c.req.param('id'))).limit(1)
@@ -65,6 +82,56 @@ export function setupRoutes(deps: Deps) {
       await deps.audit(c.get('user').id, 'user', 'mcp.server.removed', c.req.param('id'))
       return new Response(null, { status: 204 })
     })
+}
+
+/**
+ * The authorization server sends the browser here. No bearer token arrives with a redirect, so this
+ * is mounted outside the auth gate; the `state` parameter is what ties it back to a user and server.
+ */
+export function oauthCallbackRoutes(deps: Deps) {
+  const redirectUrl = `${deps.apiPublicUrl}/api/setup/oauth/callback`
+  const fallback = `${deps.webUrl}/setup`
+  const back = (base: string, params: Record<string, string>) => {
+    const u = new URL(base)
+    for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v)
+    return u.toString()
+  }
+  return new Hono().get('/callback', async (c) => {
+    const { code, state, error, error_description } = c.req.query()
+    if (error) return c.redirect(back(fallback, { oauth_error: error_description ?? error }))
+    if (!code || !state) return c.text('missing code or state', 400)
+    try {
+      const { userId, serverId, returnTo } = await completeAuthorization({ db: deps.db, vault: deps.vault, redirectUrl }, { state, code })
+      const [row] = await deps.db.select().from(mcpServers).where(eq(mcpServers.id, serverId)).limit(1)
+      if (row) await refreshStatus(deps, row, redirectUrl)
+      await deps.audit(userId, 'user', 'mcp.server.authorized', serverId)
+      const dest = returnTo && deps.allowedReturnOrigins.includes(new URL(returnTo).origin) ? returnTo : fallback
+      return c.redirect(back(dest, { connected: serverId }))
+    } catch (err) {
+      return c.redirect(back(fallback, { oauth_error: err instanceof Error ? err.message : String(err) }))
+    }
+  })
+}
+
+/** Handshake with the server and record the outcome plus its tool list on the row. */
+async function refreshStatus(deps: Deps, row: typeof mcpServers.$inferSelect, redirectUrl: string) {
+  try {
+    const tools = await probe({ id: row.id, userId: row.userId, transport: row.transport, endpoint: row.endpoint }, deps.vault, { redirectUrl })
+    const [updated] = await deps.db
+      .update(mcpServers)
+      .set({ status: 'connected', lastError: null, advertisedTools: tools, updatedAt: new Date() })
+      .where(eq(mcpServers.id, row.id))
+      .returning()
+    return updated ?? row
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    const [updated] = await deps.db
+      .update(mcpServers)
+      .set({ status: 'error', lastError: message, updatedAt: new Date() })
+      .where(eq(mcpServers.id, row.id))
+      .returning()
+    return updated ?? row
+  }
 }
 
 function toView(row: typeof mcpServers.$inferSelect): McpServerView {

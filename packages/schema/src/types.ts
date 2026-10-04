@@ -86,6 +86,18 @@ export const SetToolPolicy = z.object({
 })
 export type SetToolPolicy = z.infer<typeof SetToolPolicy>
 
+export const AuthorizeResult = z.object({
+  authorizationUrl: z.string().optional(),
+  authorized: z.literal(true).optional(),
+})
+export type AuthorizeResult = z.infer<typeof AuthorizeResult>
+
+export const SetCredential = z.object({
+  kind: z.enum(['api_key']),
+  value: z.string().min(1).max(10_000),
+})
+export type SetCredential = z.infer<typeof SetCredential>
+
 /** An entry in the built-in connector catalog shown on the setup page. */
 export const CatalogEntry = z.object({
   slug: z.string(),

@@ -9,13 +9,25 @@ export type Deps = {
   vault: CredentialVault
   verifier: TokenVerifier
   superuserEmail?: string | undefined
+  /** Public URL of this API, for OAuth redirect URIs */
+  apiPublicUrl: string
+  /** Where browsers go after OAuth when the flow did not say; also the allowed returnTo origins */
+  webUrl: string
+  allowedReturnOrigins: string[]
   graphFor: (userId: string) => Graph
   audit: (userId: string | null, actor: string, event: string, target?: string, detail?: Record<string, unknown>) => Promise<void>
 }
 
-export function makeDeps(base: Pick<Deps, 'db' | 'vault' | 'verifier' | 'superuserEmail'>): Deps {
+export type BaseDeps = Pick<Deps, 'db' | 'vault' | 'verifier' | 'superuserEmail'> &
+  Partial<Pick<Deps, 'apiPublicUrl' | 'webUrl' | 'allowedReturnOrigins'>>
+
+export function makeDeps(base: BaseDeps): Deps {
+  const webUrl = (base.webUrl ?? 'http://localhost:5173').replace(/\/$/, '')
   return {
     ...base,
+    apiPublicUrl: (base.apiPublicUrl ?? 'http://localhost:4017').replace(/\/$/, ''),
+    webUrl,
+    allowedReturnOrigins: base.allowedReturnOrigins ?? [new URL(webUrl).origin],
     graphFor: (userId) => new Graph(base.db, userId),
     audit: async (userId, actor, event, target, detail = {}) => {
       await base.db.insert(auditEvents).values({ userId, actor, event, target: target ?? null, detail })

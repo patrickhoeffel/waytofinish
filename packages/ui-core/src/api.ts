@@ -1,7 +1,7 @@
 import type { z } from 'zod'
 import {
-  AddMcpServer, AdminUserView, AuditEventView, CatalogEntry, CommitmentView, ConnectorHealth,
-  CreateCommitment, McpServerView, SetToolPolicy, UpdateCommitment,
+  AddMcpServer, AdminUserView, AuditEventView, AuthorizeResult, CatalogEntry, CommitmentView, ConnectorHealth,
+  CreateCommitment, McpServerView, SetCredential, SetToolPolicy, UpdateCommitment,
 } from '@weftotum/schema'
 
 /**
@@ -20,9 +20,13 @@ export class ApiClient {
       headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
       body: body === undefined ? undefined : JSON.stringify(body),
     })
-    if (!res.ok) throw new ApiError(res.status, await res.text())
     if (res.status === 204) return schema.parse(undefined)
-    return schema.parse(await res.json())
+    const text = await res.text()
+    if (!res.ok) {
+      // Test and authorize report a failed handshake with a 502 but still return the row
+      try { return schema.parse(JSON.parse(text)) } catch { throw new ApiError(res.status, text) }
+    }
+    return schema.parse(JSON.parse(text))
   }
 
   commitments = {
@@ -36,6 +40,9 @@ export class ApiClient {
     servers: () => this.call(McpServerView.array(), 'GET', '/api/setup/servers'),
     addServer: (input: AddMcpServer) => this.call(McpServerView, 'POST', '/api/setup/servers', input),
     testServer: (id: string) => this.call(McpServerView, 'POST', `/api/setup/servers/${id}/test`),
+    setCredential: (id: string, input: SetCredential) => this.call(OkSchema, 'PUT', `/api/setup/servers/${id}/credential`, input),
+    /** Starts OAuth. If the result has authorizationUrl, send the browser there. */
+    authorize: (id: string, returnTo?: string) => this.call(AuthorizeResult, 'POST', `/api/setup/servers/${id}/authorize`, returnTo ? { returnTo } : {}),
     setPolicy: (id: string, input: SetToolPolicy) => this.call(OkSchema, 'PUT', `/api/setup/servers/${id}/policies`, input),
     removeServer: (id: string) => this.call(VoidSchema, 'DELETE', `/api/setup/servers/${id}`),
   }

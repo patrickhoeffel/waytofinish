@@ -2,25 +2,34 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js'
 import type { AdvertisedTool, McpTransport } from '@weftotum/schema'
+import { oauthRedirectUrl } from './config'
+import { WeftotumOAuthProvider } from './oauth'
 import type { CredentialVault } from './vault'
 
 export type ServerRef = { id: string; userId: string; transport: McpTransport; endpoint: string }
 
 /**
- * Opens an MCP session to one configured server, attaching the user's stored credential.
+ * Opens an MCP session to one configured server.
+ *  - If the user pasted an API key, it goes in the Authorization header.
+ *  - Otherwise the SDK's OAuth provider attaches the stored access token and refreshes it when the
+ *    server says 401. If there are no tokens at all, the connect fails with UnauthorizedError and the
+ *    setup page must run the Authorize flow.
  * stdio transport is reserved for local mode, where the desktop shell spawns the process.
  */
-export async function connect(server: ServerRef, vault: CredentialVault): Promise<Client> {
+export async function connect(server: ServerRef, vault: CredentialVault, opts: { redirectUrl?: string } = {}): Promise<Client> {
   const client = new Client({ name: 'weftotum', version: '0.0.1' })
-  const cred = (await vault.get(server.userId, server.id, 'oauth2')) ?? (await vault.get(server.userId, server.id, 'api_key'))
-  const headers: Record<string, string> = cred ? { Authorization: `Bearer ${cred.value}` } : {}
+  const apiKey = await vault.get(server.userId, server.id, 'api_key')
+  const requestInit: RequestInit = apiKey ? { headers: { Authorization: `Bearer ${apiKey.value}` } } : {}
+  const authProvider = apiKey
+    ? undefined
+    : new WeftotumOAuthProvider({ vault, userId: server.userId, serverId: server.id, redirectUrl: opts.redirectUrl ?? oauthRedirectUrl() })
   const url = new URL(server.endpoint)
   switch (server.transport) {
     case 'streamable_http':
-      await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers } }))
+      await client.connect(new StreamableHTTPClientTransport(url, { requestInit, authProvider }))
       break
     case 'sse':
-      await client.connect(new SSEClientTransport(url, { requestInit: { headers } }))
+      await client.connect(new SSEClientTransport(url, { requestInit, authProvider }))
       break
     case 'stdio':
       throw new Error('stdio transport is only available in local mode (desktop shell)')
@@ -29,8 +38,8 @@ export async function connect(server: ServerRef, vault: CredentialVault): Promis
 }
 
 /** Handshake and list tools. Used by the setup page's "test connection" and cached on the server row. */
-export async function probe(server: ServerRef, vault: CredentialVault): Promise<AdvertisedTool[]> {
-  const client = await connect(server, vault)
+export async function probe(server: ServerRef, vault: CredentialVault, opts: { redirectUrl?: string } = {}): Promise<AdvertisedTool[]> {
+  const client = await connect(server, vault, opts)
   try {
     const { tools } = await client.listTools()
     return tools.map((t) => ({ name: t.name, ...(t.description ? { description: t.description } : {}) }))

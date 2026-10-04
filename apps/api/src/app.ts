@@ -5,14 +5,14 @@ import { secureHeaders } from 'hono/secure-headers'
 import { requireUser, type AppEnv } from './auth/middleware'
 import { adminRoutes } from './routes/admin'
 import { commitmentRoutes } from './routes/commitments'
-import { setupRoutes } from './routes/setup'
-import { makeDeps, type Deps } from './deps'
+import { oauthCallbackRoutes, setupRoutes } from './routes/setup'
+import { makeDeps, type BaseDeps } from './deps'
 
 /**
  * The API as a library. `server.ts` mounts it on a port for cloud mode; the desktop shell imports
  * it and serves it in-process for local mode. Nothing in here knows which.
  */
-export function createApp(base: Pick<Deps, 'db' | 'vault' | 'verifier' | 'superuserEmail'>, opts: { corsOrigins?: string[] } = {}) {
+export function createApp(base: BaseDeps, opts: { corsOrigins?: string[] } = {}) {
   const deps = makeDeps(base)
   const app = new Hono<AppEnv>()
   app.use(logger())
@@ -20,6 +20,8 @@ export function createApp(base: Pick<Deps, 'db' | 'vault' | 'verifier' | 'superu
   if (opts.corsOrigins) app.use(cors({ origin: opts.corsOrigins, allowHeaders: ['Authorization', 'Content-Type'] }))
 
   app.get('/health', (c) => c.json({ ok: true, service: 'weftotum-api' }))
+  // Browser redirect target for MCP OAuth; carries no bearer token, so it sits outside the auth gate
+  app.route('/api/setup/oauth', oauthCallbackRoutes(deps))
 
   const authed = new Hono<AppEnv>()
   authed.use(requireUser(deps.db, deps.verifier, deps.superuserEmail))

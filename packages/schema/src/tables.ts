@@ -96,6 +96,24 @@ export const credentials = pgTable('credentials', {
   ...timestamps,
 }, (t) => [uniqueIndex('credentials_server_kind_idx').on(t.serverId, t.kind)])
 
+/**
+ * One row per in-flight OAuth 2.1 authorization (MCP authorization spec). Short-lived: created when
+ * the user clicks Authorize, deleted when the callback completes, expired after ten minutes.
+ * Holds the PKCE verifier and discovery results that must survive the browser round-trip.
+ */
+export const oauthFlows = pgTable('oauth_flows', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  serverId: uuid('server_id').notNull().references(() => mcpServers.id, { onDelete: 'cascade' }),
+  state: text('state').notNull(),
+  codeVerifier: text('code_verifier'),
+  discovery: jsonb('discovery').$type<unknown>(),
+  /** Where to send the browser afterwards; validated against allowed origins before use */
+  returnTo: text('return_to'),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [uniqueIndex('oauth_flows_state_idx').on(t.state)])
+
 // ---- Trust: per-tool policy. This is the product. ----
 
 export const toolPolicyEnum = pgEnum('tool_policy', ['autonomous', 'ask', 'disabled'])
