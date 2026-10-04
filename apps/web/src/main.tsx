@@ -1,23 +1,32 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, NavLink, Route, Routes } from 'react-router'
+import { AuthGate } from '@weftotum/ui-web'
+import '@weftotum/ui-web/styles.css'
 import { TasksPage } from './pages/Tasks'
 import { SetupPage } from './pages/Setup'
-import './styles.css'
+import './api'
 
 function App() {
   return (
-    <div className="shell">
-      <nav>
-        <h1>Weftotum</h1>
-        <NavLink to="/">Tasks</NavLink>
-        <NavLink to="/setup">Setup</NavLink>
-      </nav>
-      <Routes>
-        <Route path="/" element={<TasksPage />} />
-        <Route path="/setup" element={<SetupPage />} />
-      </Routes>
-    </div>
+    <AuthGate title="Weftotum">
+      {({ session, signOut }) => (
+        <div className="shell">
+          <nav>
+            <h1>Weftotum</h1>
+            <NavLink to="/">Tasks</NavLink>
+            <NavLink to="/setup">Setup</NavLink>
+            {signOut && (
+              <button onClick={() => void signOut()} title={session?.email ?? undefined}>Sign out</button>
+            )}
+          </nav>
+          <Routes>
+            <Route path="/" element={<TasksPage />} />
+            <Route path="/setup" element={<SetupPage />} />
+          </Routes>
+        </div>
+      )}
+    </AuthGate>
   )
 }
 

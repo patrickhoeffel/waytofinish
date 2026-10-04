@@ -2,8 +2,9 @@ import { StrictMode, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, NavLink, Route, Routes } from 'react-router'
 import type { AdminUserView, AuditEventView, ConnectorHealth } from '@weftotum/schema'
+import { AuthGate } from '@weftotum/ui-web'
+import '@weftotum/ui-web/styles.css'
 import { api } from './api'
-import './styles.css'
 
 /**
  * Admin console. Light on purpose: accounts, activity, connector fleet. Tests and deployments are
@@ -11,21 +12,26 @@ import './styles.css'
  */
 function App() {
   return (
-    <div className="shell">
-      <nav>
-        <h1>Weftotum Admin</h1>
-        <NavLink to="/">Users</NavLink>
-        <NavLink to="/activity">Activity</NavLink>
-        <NavLink to="/connectors">Connectors</NavLink>
-        <a href={import.meta.env.VITE_CI_URL ?? '#'} target="_blank" rel="noreferrer">CI</a>
-        <a href={import.meta.env.VITE_DEPLOY_URL ?? '#'} target="_blank" rel="noreferrer">Deploys</a>
-      </nav>
-      <Routes>
-        <Route path="/" element={<Users />} />
-        <Route path="/activity" element={<Activity />} />
-        <Route path="/connectors" element={<Connectors />} />
-      </Routes>
-    </div>
+    <AuthGate title="Weftotum Admin">
+      {({ signOut }) => (
+        <div className="shell">
+          <nav>
+            <h1>Weftotum Admin</h1>
+            <NavLink to="/">Users</NavLink>
+            <NavLink to="/activity">Activity</NavLink>
+            <NavLink to="/connectors">Connectors</NavLink>
+            <a href={import.meta.env.VITE_CI_URL ?? '#'} target="_blank" rel="noreferrer">CI</a>
+            <a href={import.meta.env.VITE_DEPLOY_URL ?? '#'} target="_blank" rel="noreferrer">Deploys</a>
+            {signOut && <button onClick={() => void signOut()}>Sign out</button>}
+          </nav>
+          <Routes>
+            <Route path="/" element={<Users />} />
+            <Route path="/activity" element={<Activity />} />
+            <Route path="/connectors" element={<Connectors />} />
+          </Routes>
+        </div>
+      )}
+    </AuthGate>
   )
 }
 

@@ -36,6 +36,7 @@ packages/graph   Commitments graph queries, always scoped to one user.
 packages/mcp     Catalog, MCP client, credential vault, tool policy.
 packages/agents  Agent interface and the extractor (placeholder until model calls are added).
 packages/ui-core Typed ApiClient and design tokens shared by every front end.
+packages/ui-web  Firebase sign-in, AuthGate and base styles shared by web and admin.
 e2e              Playwright, runs the web app against the API in local mode (no external services).
 ```
 
