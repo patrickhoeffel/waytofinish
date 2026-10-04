@@ -70,7 +70,7 @@ export type ExtractResult =
   | { ok: true; commitments: ExtractedItem[]; usage?: { input: number; cached: number; output: number } }
   | { ok: false; reason: 'refused' | 'unparseable' | 'too_long' | 'truncated'; detail?: string }
 
-export const DEFAULT_EXTRACTION_MODEL = 'claude-opus-5'
+export const DEFAULT_EXTRACTION_MODEL = 'claude-opus-5-5'
 
 export class CommitmentExtractor {
   private readonly client: Pick<Anthropic, 'beta'>
@@ -81,6 +81,7 @@ export class CommitmentExtractor {
   constructor(o: ExtractorOptions = {}) {
     this.client = o.client ?? new Anthropic()
     this.model = o.model ?? DEFAULT_EXTRACTION_MODEL
+    // Set explicitly: Opus 5.5 defaults to medium, other models to high
     this.effort = o.effort ?? 'medium'
     this.maxChars = o.maxChars ?? 200_000
   }

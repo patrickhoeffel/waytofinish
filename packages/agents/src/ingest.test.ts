@@ -35,7 +35,7 @@ describe('CommitmentExtractor', () => {
     await new CommitmentExtractor({ client }).extract({ user, source: 'gmail', observedAt: '2026-10-04T12:00:00Z', text: 'hi' })
     const req = calls[0]
     expect(req.tools).toBeUndefined()
-    expect(req.model).toBe('claude-opus-5')
+    expect(req.model).toBe('claude-opus-5-5')
     expect(req.fallbacks).toBe('default')
     expect(req.betas).toContain('server-side-fallback-2026-07-01')
     expect(req.system[0].text).toBe(EXTRACTION_SYSTEM)

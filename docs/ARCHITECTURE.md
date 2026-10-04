@@ -141,7 +141,7 @@ The PKCE verifier and discovery results live in `oauth_flows` for the ten minute
 
 `CommitmentExtractor` in `packages/agents` makes one Claude call per ingested item.
 
-- **Model:** `claude-opus-5` at `medium` effort, overridable with `WEFTOTUM_EXTRACTION_MODEL`.
+- **Model:** `claude-opus-5-5` at `medium` effort, overridable with `WEFTOTUM_EXTRACTION_MODEL`.
 - **Output:** structured outputs against a zod schema (title, summary, direction, counterpart, due date,
   priority, confidence, evidence quote). No free text is parsed.
 - **No tools on the request.** This is the hijack defence. A hostile email has nothing to call.
