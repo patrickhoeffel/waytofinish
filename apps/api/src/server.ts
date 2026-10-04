@@ -17,7 +17,7 @@ if (verifier instanceof LocalVerifier && config.mode === 'postgres') {
   console.warn('FIREBASE_PROJECT_ID unset: running with the local single-user identity. Do not expose this to a network.')
 }
 
-const corsOrigins = (process.env.CORS_ORIGINS ?? 'http://localhost:5173,http://localhost:5174').split(',')
+const corsOrigins = (process.env.CORS_ORIGINS ?? 'http://localhost:5173,http://localhost:5175').split(',')
 const app = createApp(
   {
     db,

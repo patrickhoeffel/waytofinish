@@ -12,7 +12,7 @@ cp .env.example .env            # cloud mode needs Postgres + Temporal; local mo
 pnpm db:generate                # drizzle migrations from packages/schema
 WEFTOTUM_MODE=local pnpm -C apps/api dev      # API on :4017 with embedded PGlite
 pnpm -C apps/web dev            # web on :5173 (proxies /api)
-pnpm -C apps/admin dev          # admin on :5174
+pnpm -C apps/admin dev          # admin on :5175
 pnpm -C apps/worker dev         # Temporal worker (needs `temporal server start-dev`)
 pnpm -C apps/mobile dev         # Expo
 pnpm typecheck
