@@ -86,6 +86,15 @@ export const SetToolPolicy = z.object({
 })
 export type SetToolPolicy = z.infer<typeof SetToolPolicy>
 
+export const SyncResult = z.object({
+  fetched: z.number().int(),
+  proposed: z.number().int(),
+  duplicates: z.number().int(),
+  skipped: z.number().int(),
+  errors: z.array(z.string()),
+})
+export type SyncResult = z.infer<typeof SyncResult>
+
 export const AuthorizeResult = z.object({
   authorizationUrl: z.string().optional(),
   authorized: z.literal(true).optional(),
@@ -106,8 +115,16 @@ export const CatalogEntry = z.object({
   transport: McpTransport,
   /** Default endpoint for hosted servers; empty when the user must supply one. */
   endpoint: z.string(),
-  /** How the user authenticates: MCP OAuth 2.1 flow, pasted API key, or nothing. */
-  auth: z.enum(['oauth', 'api_key', 'none']),
+  /**
+   * How the user authenticates: MCP OAuth 2.1 flow, Google sign-in run by Weftotum (Google does not
+   * support dynamic client registration), pasted API key, or nothing.
+   */
+  auth: z.enum(['oauth', 'google', 'api_key', 'none']),
+  /** One connection per account is normal for this connector (e.g. several Gmail accounts). */
+  multiAccount: z.boolean().default(false),
+  /** False when there is no way to connect yet; `note` says why. */
+  available: z.boolean().default(true),
+  note: z.string().optional(),
   /** Ingestion cadence hint for the Temporal schedule, in minutes. 0 = actions only. */
   pollMinutes: z.number().int().nonnegative(),
 })

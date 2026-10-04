@@ -1,9 +1,10 @@
 import { serve } from '@hono/node-server'
 import { createDb, dbConfigFromEnv } from '@weftotum/db'
-import { MemoryVault, PostgresVault } from '@weftotum/mcp'
+import { MemoryVault, PostgresVault, googleConfigFromEnv, loadRootEnv } from '@weftotum/mcp'
 import { createApp } from './app'
 import { FirebaseVerifier, LocalVerifier } from './auth/verifier'
 
+loadRootEnv()
 const config = dbConfigFromEnv()
 const { db } = await createDb(config)
 
@@ -27,8 +28,11 @@ const app = createApp(
     apiPublicUrl: process.env.API_PUBLIC_URL ?? `http://localhost:${process.env.API_PORT ?? 4017}`,
     webUrl: process.env.WEB_URL ?? 'http://localhost:5173',
     allowedReturnOrigins: corsOrigins,
+    google: googleConfigFromEnv(),
   },
   { corsOrigins },
 )
 const port = Number(process.env.API_PORT ?? 4017)
-serve({ fetch: app.fetch, port }, () => console.log(`weftotum api (${config.mode}) listening on :${port}`))
+serve({ fetch: app.fetch, port }, () =>
+  console.log(`weftotum api (${config.mode}) listening on :${port}; google ${googleConfigFromEnv() ? 'configured' : 'not configured'}; anthropic ${process.env.ANTHROPIC_API_KEY ? 'key set' : 'no key'}`),
+)

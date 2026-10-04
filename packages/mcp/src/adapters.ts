@@ -1,0 +1,130 @@
+import type { Client } from '@modelcontextprotocol/sdk/client/index.js'
+
+/**
+ * Turns "what's new on this connector" into plain-text items the extractor can read. One adapter per
+ * catalog slug, written against the tools of that product's official MCP server:
+ *   Gmail (gmailmcp.googleapis.com):  search_threads, get_thread
+ *   Chat  (chatmcp.googleapis.com):   search_conversations, list_messages
+ */
+export type FetchedItem = { externalId: string; externalUrl?: string; observedAt: string; text: string; raw?: unknown }
+export type Adapter = (client: Pick<Client, 'callTool'>, o: { since: Date | null; max: number; account?: string }) => Promise<FetchedItem[]>
+
+export async function callJson<T>(client: Pick<Client, 'callTool'>, name: string, args: Record<string, unknown>): Promise<T> {
+  const r = await client.callTool({ name, arguments: args })
+  const texts = Array.isArray(r.content) ? r.content.flatMap((c) => (c.type === 'text' ? [c.text] : [])) : []
+  if (r.isError) throw new Error(`${name} failed: ${texts.join(' ') || 'unknown error'}`)
+  if (r.structuredContent) return r.structuredContent as T
+  if (!texts[0]) throw new Error(`${name} returned no content`)
+  return JSON.parse(texts[0]) as T
+}
+
+const toIso = (d: string | undefined) => {
+  const t = d ? Date.parse(d) : NaN
+  return Number.isNaN(t) ? new Date().toISOString() : new Date(t).toISOString()
+}
+
+// ---- Gmail ----
+
+type GmailMessage = {
+  id: string
+  snippet?: string
+  subject?: string
+  sender?: string
+  toRecipients?: string[]
+  ccRecipients?: string[]
+  date?: string
+  plaintextBody?: string
+  labelIds?: string[]
+}
+type GmailThread = { id: string; messages?: GmailMessage[] }
+
+/** Most recent messages of a thread a model needs to see; older ones are summarised by count. */
+const THREAD_TAIL = 8
+
+export function renderThread(t: GmailThread): string {
+  const msgs = t.messages ?? []
+  const shown = msgs.slice(-THREAD_TAIL)
+  const head = msgs.length > shown.length ? [`(${msgs.length - shown.length} earlier messages in this thread not shown)`, ''] : []
+  const body = shown.map((m) =>
+    [
+      `From: ${m.sender ?? ''}`,
+      `To: ${(m.toRecipients ?? []).join(', ')}`,
+      m.ccRecipients?.length ? `Cc: ${m.ccRecipients.join(', ')}` : null,
+      `Date: ${m.date ?? ''}`,
+      `Subject: ${m.subject ?? ''}`,
+      '',
+      (m.plaintextBody ?? m.snippet ?? '').trim(),
+    ]
+      .filter((l) => l !== null)
+      .join('\n'),
+  )
+  return [...head, ...body].join('\n\n---\n\n')
+}
+
+const gmail: Adapter = async (client, { since, max, account }) => {
+  // First sync looks back two days; later ones pick up from the last (Gmail accepts epoch seconds).
+  // Promotions and social rarely hold commitments and cost model calls, so they are skipped.
+  const window = since ? `after:${Math.floor(since.getTime() / 1000) - 60}` : 'newer_than:2d'
+  const { threads = [] } = await callJson<{ threads?: GmailThread[] }>(client, 'search_threads', {
+    query: `${window} -category:promotions -category:social`,
+    pageSize: Math.min(max, 50),
+  })
+  const items: FetchedItem[] = []
+  for (const summary of threads) {
+    const thread = await callJson<GmailThread>(client, 'get_thread', { threadId: summary.id, messageFormat: 'FULL_CONTENT' })
+    const last = thread.messages?.at(-1)
+    if (!last) continue
+    items.push({
+      // Keyed by thread *and* its newest message, so a new reply re-reads the thread once
+      externalId: `${thread.id}:${last.id}`,
+      externalUrl: `https://mail.google.com/mail/${account ? `?authuser=${encodeURIComponent(account)}` : ''}#all/${thread.id}`,
+      observedAt: toIso(last.date),
+      text: renderThread(thread),
+      raw: { threadId: thread.id, messageIds: thread.messages?.map((m) => m.id), labels: last.labelIds ?? [] },
+    })
+  }
+  return items
+}
+
+// ---- Google Chat ----
+
+type Conversation = { conversationId: string; displayName?: string; conversationType?: string; lastActiveTimestamp?: string }
+type ChatMessage = {
+  messageId: string
+  threadId?: string
+  plaintextBody?: string
+  sender?: { displayName?: string; email?: string }
+  createTime?: string
+}
+
+const googleChat: Adapter = async (client, { since, max }) => {
+  const sinceIso = (since ?? new Date(Date.now() - 2 * 86_400_000)).toISOString()
+  const { conversations = [] } = await callJson<{ conversations?: Conversation[] }>(client, 'search_conversations', { pageSize: 100 })
+  const active = conversations.filter((c) => !c.lastActiveTimestamp || c.lastActiveTimestamp >= sinceIso)
+  const items: FetchedItem[] = []
+  for (const conv of active) {
+    if (items.length >= max) break
+    const { messages = [] } = await callJson<{ messages?: ChatMessage[] }>(client, 'list_messages', {
+      conversationId: conv.conversationId,
+      startTime: sinceIso,
+      pageSize: Math.min(50, max - items.length),
+    })
+    const where = conv.conversationType === 'DIRECT_MESSAGE' ? `Direct message${conv.displayName ? ` with ${conv.displayName}` : ''}` : `Space: ${conv.displayName ?? conv.conversationId}`
+    const spaceId = conv.conversationId.split('/')[1]
+    for (const m of messages) {
+      const text = m.plaintextBody?.trim()
+      if (!text) continue
+      const who = m.sender?.displayName ? `${m.sender.displayName}${m.sender.email ? ` <${m.sender.email}>` : ''}` : (m.sender?.email ?? 'unknown')
+      items.push({
+        externalId: m.messageId,
+        ...(spaceId ? { externalUrl: `https://chat.google.com/room/${spaceId}` } : {}),
+        observedAt: toIso(m.createTime),
+        text: `${where}\nFrom: ${who}\nSent: ${m.createTime ?? ''}\n\n${text}`,
+        raw: { conversationId: conv.conversationId, threadId: m.threadId ?? null },
+      })
+    }
+  }
+  return items
+}
+
+export const ADAPTERS: Record<string, Adapter> = { gmail, 'google-chat': googleChat }

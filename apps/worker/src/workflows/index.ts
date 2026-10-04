@@ -1,22 +1,18 @@
 import { condition, defineSignal, proxyActivities, setHandler } from '@temporalio/workflow'
 import type * as activities from '../activities'
 
-const { fetchNewItems, extractAndPropose, decidePolicy, executeAction } = proxyActivities<typeof activities>({
+const { syncOne, decidePolicy, executeAction } = proxyActivities<typeof activities>({
   startToCloseTimeout: '2 minutes',
   retry: { maximumAttempts: 3 },
 })
 
 /**
  * Ingestion: runs on a Temporal Schedule per connected server at the catalog's cadence.
- * Fetch, then extract each item. Idempotent because the extractor de-duplicates on provenance.
+ * Idempotent: items already extracted are skipped by the ingested_items ledger, and the cursor only
+ * advances when a pass completes, so a retry resumes where the failed pass started.
  */
-export async function pollConnector(input: { userId: string; serverId: string; source: string }) {
-  const items = await fetchNewItems({ userId: input.userId, serverId: input.serverId })
-  let proposed = 0
-  for (const item of items) {
-    proposed += await extractAndPropose({ userId: input.userId, serverId: input.serverId, source: input.source, item })
-  }
-  return { fetched: items.length, proposed }
+export async function pollConnector(input: { userId: string; serverId: string }) {
+  return syncOne(input)
 }
 
 export const approvalSignal = defineSignal<[{ approved: boolean }]>('approval')

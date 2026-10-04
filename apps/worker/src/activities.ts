@@ -1,9 +1,8 @@
 import { and, eq, inArray } from 'drizzle-orm'
 import { createDb, dbConfigFromEnv, type Db } from '@weftotum/db'
-import { Graph } from '@weftotum/graph'
 import { MemoryVault, PostgresVault, connect, policyFor, type CredentialVault } from '@weftotum/mcp'
-import { CommitmentExtractor, ingestItem } from '@weftotum/agents'
-import { agentActions, mcpServers, users } from '@weftotum/schema'
+import { CommitmentExtractor, syncConnection } from '@weftotum/agents'
+import { agentActions, mcpServers } from '@weftotum/schema'
 
 let shared: { db: Db; vault: CredentialVault; extractor: CommitmentExtractor } | undefined
 async function deps() {
@@ -22,39 +21,15 @@ async function deps() {
  */
 
 /** Pull new items from one connector. Returns plain-text items for the extractor. */
-export type FetchedItem = { externalId: string; externalUrl?: string; observedAt: string; text: string; raw?: unknown }
-
-export async function fetchNewItems(input: { userId: string; serverId: string }): Promise<FetchedItem[]> {
-  const { db, vault } = await deps()
-  const [server] = await db.select().from(mcpServers).where(and(eq(mcpServers.id, input.serverId), eq(mcpServers.userId, input.userId))).limit(1)
-  if (!server || server.status !== 'connected') return []
-  const client = await connect({ id: server.id, userId: input.userId, transport: server.transport, endpoint: server.endpoint }, vault)
-  try {
-    // Connector-specific "list recent" tools are mapped per catalog slug. Until a connector is
-    // wired, this is a no-op that still exercises the workflow and the handshake.
-    return []
-  } finally {
-    await client.close()
-    await db.update(mcpServers).set({ lastSyncedAt: new Date() }).where(eq(mcpServers.id, server.id))
-  }
-}
-
 /**
- * Run the extractor over one item and write proposed commitments to the graph.
- * Returns how many were proposed. Model errors throw so Temporal retries them; refusals and
- * unparseable output are final for that item and are logged, not retried.
+ * One poll of one connection: fetch through its MCP server, extract, write proposed commitments.
+ * Shared with "Sync now" on the Setup page so both paths behave the same.
  */
-export async function extractAndPropose(input: { userId: string; serverId: string | null; source: string; item: FetchedItem }) {
-  const { db, extractor } = await deps()
-  const [u] = await db.select().from(users).where(eq(users.id, input.userId)).limit(1)
-  if (!u) return 0
-  const graph = new Graph(db, input.userId)
-  const outcome = await ingestItem.run(
-    { userId: u.id, user: { name: u.displayName, email: u.email, timezone: u.timezone }, graph, extractor },
-    { serverId: input.serverId, source: input.source, ...input.item },
-  )
-  if (outcome.status === 'skipped') console.warn(`extract skipped ${input.item.externalId}: ${outcome.reason} ${outcome.detail ?? ''}`)
-  return outcome.status === 'proposed' ? outcome.created.length : 0
+export async function syncOne(input: { userId: string; serverId: string }) {
+  const { db, vault, extractor } = await deps()
+  const r = await syncConnection({ db, vault, extractor, userId: input.userId, serverId: input.serverId })
+  if (r.errors.length) throw new Error(`sync had ${r.errors.length} failed items: ${r.errors.slice(0, 3).join('; ')}`)
+  return r
 }
 
 /** Policy gate. Returns what the workflow should do with a proposed action. */

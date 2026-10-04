@@ -1,6 +1,9 @@
 import { fileURLToPath } from 'node:url'
 import { NativeConnection, Worker } from '@temporalio/worker'
+import { loadRootEnv } from '@weftotum/mcp'
 import * as activities from './activities'
+
+loadRootEnv()
 
 export const TASK_QUEUE = 'weftotum'
 

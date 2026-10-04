@@ -85,3 +85,4 @@ export const ingestItem: Agent<IngestItemInput, IngestOutcome> = {
     return { status: 'proposed', created, belowThreshold: result.commitments.length - keep.length }
   },
 }
+export * from './sync'

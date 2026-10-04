@@ -3,6 +3,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js'
 import type { AdvertisedTool, McpTransport } from '@weftotum/schema'
 import { oauthRedirectUrl } from './config'
+import { googleAccessToken } from './google'
 import { WeftotumOAuthProvider } from './oauth'
 import type { CredentialVault } from './vault'
 
@@ -10,7 +11,7 @@ export type ServerRef = { id: string; userId: string; transport: McpTransport; e
 
 /**
  * Opens an MCP session to one configured server.
- *  - If the user pasted an API key, it goes in the Authorization header.
+ *  - A Google connection or a pasted API key goes in the Authorization header as a bearer.
  *  - Otherwise the SDK's OAuth provider attaches the stored access token and refreshes it when the
  *    server says 401. If there are no tokens at all, the connect fails with UnauthorizedError and the
  *    setup page must run the Authorize flow.
@@ -18,9 +19,11 @@ export type ServerRef = { id: string; userId: string; transport: McpTransport; e
  */
 export async function connect(server: ServerRef, vault: CredentialVault, opts: { redirectUrl?: string } = {}): Promise<Client> {
   const client = new Client({ name: 'weftotum', version: '0.0.1' })
-  const apiKey = await vault.get(server.userId, server.id, 'api_key')
-  const requestInit: RequestInit = apiKey ? { headers: { Authorization: `Bearer ${apiKey.value}` } } : {}
-  const authProvider = apiKey
+  // Bearer, in order of preference: a Google access token (minted from the stored refresh token),
+  // a pasted API key, otherwise the MCP OAuth provider.
+  const bearer = (await googleAccessToken(vault, server.userId, server.id)) ?? (await vault.get(server.userId, server.id, 'api_key'))?.value ?? null
+  const requestInit: RequestInit = bearer ? { headers: { Authorization: `Bearer ${bearer}` } } : {}
+  const authProvider = bearer
     ? undefined
     : new WeftotumOAuthProvider({ vault, userId: server.userId, serverId: server.id, redirectUrl: opts.redirectUrl ?? oauthRedirectUrl() })
   const url = new URL(server.endpoint)

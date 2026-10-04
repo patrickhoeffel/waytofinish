@@ -6,6 +6,7 @@ import { requireUser, type AppEnv } from './auth/middleware'
 import { adminRoutes } from './routes/admin'
 import { commitmentRoutes } from './routes/commitments'
 import { oauthCallbackRoutes, setupRoutes } from './routes/setup'
+import { googleCallbackRoutes, googleRoutes } from './routes/google'
 import { makeDeps, type BaseDeps } from './deps'
 
 /**
@@ -22,11 +23,14 @@ export function createApp(base: BaseDeps, opts: { corsOrigins?: string[] } = {})
   app.get('/health', (c) => c.json({ ok: true, service: 'weftotum-api' }))
   // Browser redirect target for MCP OAuth; carries no bearer token, so it sits outside the auth gate
   app.route('/api/setup/oauth', oauthCallbackRoutes(deps))
+  app.route('/api/setup/google', googleCallbackRoutes(deps))
 
   const authed = new Hono<AppEnv>()
   authed.use(requireUser(deps.db, deps.verifier, deps.superuserEmail))
   authed.get('/me', (c) => c.json(c.get('user')))
+  authed.get('/setup/capabilities', (c) => c.json({ google: deps.google !== null }))
   authed.route('/commitments', commitmentRoutes(deps))
+  authed.route('/setup/google', googleRoutes(deps))
   authed.route('/setup', setupRoutes(deps))
   authed.route('/admin', adminRoutes(deps))
   app.route('/api', authed)

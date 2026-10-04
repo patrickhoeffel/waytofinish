@@ -1,7 +1,7 @@
 import type { z } from 'zod'
 import {
   AddMcpServer, AdminUserView, AuditEventView, AuthorizeResult, CatalogEntry, CommitmentView, ConnectorHealth,
-  CreateCommitment, McpServerView, SetCredential, SetToolPolicy, UpdateCommitment,
+  CreateCommitment, McpServerView, SetCredential, SetToolPolicy, SyncResult, UpdateCommitment,
 } from '@weftotum/schema'
 
 /**
@@ -36,6 +36,11 @@ export class ApiClient {
   }
 
   setup = {
+    capabilities: () => this.call(zod.object({ google: zod.boolean() }), 'GET', '/api/setup/capabilities'),
+    /** Starts Google sign-in for a new account (catalogSlug) or an existing connection (serverId). */
+    googleStart: (input: { catalogSlug?: string; serverId?: string; returnTo?: string }) =>
+      this.call(zod.object({ authorizationUrl: zod.string() }), 'POST', '/api/setup/google/start', input),
+    sync: (id: string) => this.call(SyncResult, 'POST', `/api/setup/servers/${id}/sync`),
     catalog: () => this.call(CatalogEntry.array(), 'GET', '/api/setup/catalog'),
     servers: () => this.call(McpServerView.array(), 'GET', '/api/setup/servers'),
     addServer: (input: AddMcpServer) => this.call(McpServerView, 'POST', '/api/setup/servers', input),

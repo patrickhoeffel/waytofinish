@@ -1,146 +1,200 @@
 import { useEffect, useState } from 'react'
 import type { CatalogEntry, McpServerView, ToolPolicy } from '@weftotum/schema'
+import { ApiError } from '@weftotum/ui-core'
 import { api } from '../api'
 
+type Notice = { kind: 'ok' | 'err'; text: string } | null
+
+/** API errors arrive as JSON bodies; show the message, not the envelope. */
+function message(e: unknown): string {
+  if (e instanceof ApiError) {
+    const body = e.message.replace(/^API \d+: /, '')
+    try { return (JSON.parse(body) as { error?: string }).error ?? body } catch { return body }
+  }
+  return e instanceof Error ? e.message : String(e)
+}
+
 /**
- * Setup: pick a connector from the catalog (or paste any MCP server URL), authorize it with OAuth or
- * an API key, test it, then decide per tool whether agents may use it on their own, must ask, or
- * may not use it at all.
+ * Setup: connect sources. Google products sign in with Google, once per account. Other connectors
+ * take an MCP server URL and sign in with OAuth or an API key. Each connection then lists its tools
+ * so you decide per tool whether agents may use it on their own, must ask, or may not use it at all.
  */
 export function SetupPage() {
   const [catalog, setCatalog] = useState<CatalogEntry[]>([])
   const [servers, setServers] = useState<McpServerView[]>([])
+  const [googleReady, setGoogleReady] = useState<boolean | null>(null)
   const [slug, setSlug] = useState('custom')
   const [endpoint, setEndpoint] = useState('')
   const [label, setLabel] = useState('')
   const [apiKey, setApiKey] = useState('')
-  const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState<Notice>(null)
+  const [busy, setBusy] = useState<string | null>(null)
 
-  const refresh = () => api.setup.servers().then(setServers).catch((e) => setNotice({ kind: 'err', text: String(e) }))
+  const refresh = () => api.setup.servers().then(setServers).catch((e) => setNotice({ kind: 'err', text: message(e) }))
   useEffect(() => {
-    api.setup.catalog().then(setCatalog).catch((e) => setNotice({ kind: 'err', text: String(e) }))
+    api.setup.catalog().then(setCatalog).catch((e) => setNotice({ kind: 'err', text: message(e) }))
+    api.setup.capabilities().then((c) => setGoogleReady(c.google)).catch(() => setGoogleReady(false))
     void refresh()
-    // Returning from an authorization server
     const q = new URLSearchParams(window.location.search)
-    if (q.get('connected')) setNotice({ kind: 'ok', text: 'Connection authorized.' })
-    if (q.get('oauth_error')) setNotice({ kind: 'err', text: `Authorization failed: ${q.get('oauth_error')}` })
+    if (q.get('connected')) setNotice({ kind: 'ok', text: 'Connected.' })
+    if (q.get('oauth_error')) setNotice({ kind: 'err', text: q.get('oauth_error')! })
     if (q.has('connected') || q.has('oauth_error')) window.history.replaceState(null, '', window.location.pathname)
   }, [])
 
-  const entry = catalog.find((c) => c.slug === slug)
+  const isGoogle = (c: CatalogEntry) => c.auth === 'google' || c.slug === 'gmail' || c.slug.startsWith('google-')
+  const google = catalog.filter(isGoogle)
+  const others = catalog.filter((c) => !isGoogle(c))
+  const entry = others.find((c) => c.slug === slug)
+  const returnTo = `${window.location.origin}/setup`
 
-  async function startAuth(id: string) {
-    setBusy(true)
-    try {
-      const r = await api.setup.authorize(id, `${window.location.origin}/setup`)
-      if (r.authorizationUrl) {
-        window.location.assign(r.authorizationUrl)
-        return
-      }
-      setNotice({ kind: 'ok', text: 'Already authorized.' })
-      await refresh()
-    } catch (e) {
-      setNotice({ kind: 'err', text: String(e) })
-      await refresh()
-    } finally {
-      setBusy(false)
-    }
+  async function run(key: string, f: () => Promise<void>) {
+    setBusy(key)
+    setNotice(null)
+    try { await f() } catch (e) { setNotice({ kind: 'err', text: message(e) }) } finally { setBusy(null) }
   }
 
-  async function add() {
-    if (!entry) return
-    setBusy(true)
-    try {
-      const server = await api.setup.addServer({
-        label: label || entry.name,
-        catalogSlug: entry.slug,
-        transport: entry.transport,
-        endpoint: endpoint || entry.endpoint,
-      })
+  const signInWithGoogle = (input: { catalogSlug?: string; serverId?: string }) =>
+    run(input.serverId ?? input.catalogSlug ?? 'google', async () => {
+      const { authorizationUrl } = await api.setup.googleStart({ ...input, returnTo })
+      window.location.assign(authorizationUrl)
+    })
+
+  const startOAuth = (id: string) =>
+    run(id, async () => {
+      const r = await api.setup.authorize(id, returnTo)
+      if (r.authorizationUrl) return window.location.assign(r.authorizationUrl)
+      setNotice({ kind: 'ok', text: 'Already authorized.' })
+      await refresh()
+    })
+
+  const add = () =>
+    run('add', async () => {
+      if (!entry) return
+      const server = await api.setup.addServer({ label: label || entry.name, catalogSlug: entry.slug, transport: entry.transport, endpoint: endpoint || entry.endpoint })
       setLabel(''); setEndpoint('')
       if (entry.auth === 'api_key' && apiKey) {
         await api.setup.setCredential(server.id, { kind: 'api_key', value: apiKey })
         setApiKey('')
-        await api.setup.testServer(server.id)
-        await refresh()
-      } else if (entry.auth === 'oauth') {
-        await startAuth(server.id)
-      } else {
-        await api.setup.testServer(server.id)
-        await refresh()
       }
-    } catch (e) {
-      setNotice({ kind: 'err', text: String(e) })
-    } finally {
-      setBusy(false)
-    }
-  }
+      if (entry.auth === 'oauth') return startOAuth(server.id)
+      await api.setup.testServer(server.id)
+      await refresh()
+    })
+
+  const sync = (s: McpServerView) =>
+    run(s.id, async () => {
+      const r = await api.setup.sync(s.id)
+      const parts = [`${r.fetched} new`, `${r.proposed} proposed`]
+      if (r.duplicates) parts.push(`${r.duplicates} already seen`)
+      if (r.skipped) parts.push(`${r.skipped} skipped`)
+      setNotice(r.errors.length ? { kind: 'err', text: `${s.label}: ${parts.join(', ')}. ${r.errors.length} failed: ${r.errors[0]}` } : { kind: 'ok', text: `${s.label}: ${parts.join(', ')}.` })
+      await refresh()
+    })
 
   return (
     <section aria-labelledby="setup-heading">
       <h2 id="setup-heading">Connections</h2>
       <p className="muted">Every connection is an MCP server. Credentials are stored encrypted and never leave your account.</p>
+
       <div className="card">
+        <h3 style={{ marginTop: 0 }}>Google</h3>
+        {googleReady === false && (
+          <p className="muted alert" role="alert">Google sign-in is not configured on this server. See docs/GOOGLE_SETUP.md.</p>
+        )}
+        <ul>
+          {google.map((g) => (
+            <li key={g.slug} className="row" style={{ padding: '6px 0', flexWrap: 'wrap' }}>
+              <div style={{ flex: 1, minWidth: 220 }}>
+                <strong>{g.name}</strong>
+                <div className="muted">{g.available ? g.description : g.note}</div>
+              </div>
+              {g.available ? (
+                <button className="primary" disabled={!googleReady || busy !== null} onClick={() => signInWithGoogle({ catalogSlug: g.slug })}>
+                  {servers.some((s) => s.catalogSlug === g.slug) && g.multiAccount ? 'Add another account' : 'Sign in with Google'}
+                </button>
+              ) : (
+                <span className="pill">Not available yet</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      <div className="card">
+        <h3 style={{ marginTop: 0 }}>Other connectors</h3>
         <div className="row" style={{ flexWrap: 'wrap' }}>
           <select aria-label="Connector" value={slug} onChange={(e) => setSlug(e.target.value)}>
-            {catalog.map((c) => <option key={c.slug} value={c.slug}>{c.name}</option>)}
+            {others.map((c) => <option key={c.slug} value={c.slug} disabled={!c.available}>{c.name}{c.available ? '' : ' (not available yet)'}</option>)}
           </select>
-          <input aria-label="Label" placeholder="Label (e.g. Work Gmail)" value={label} onChange={(e) => setLabel(e.target.value)} />
+          <input aria-label="Label" placeholder="Label" value={label} onChange={(e) => setLabel(e.target.value)} />
           <input aria-label="Server URL" placeholder="MCP server URL" value={endpoint} onChange={(e) => setEndpoint(e.target.value)} style={{ flex: 1, minWidth: 220 }} />
-          {entry?.auth === 'api_key' && (
-            <input aria-label="API key" type="password" placeholder="API key" value={apiKey} onChange={(e) => setApiKey(e.target.value)} />
-          )}
-          <button className="primary" onClick={add} disabled={busy || !entry || (!endpoint && !entry.endpoint)}>
+          {entry?.auth === 'api_key' && <input aria-label="API key" type="password" placeholder="API key" value={apiKey} onChange={(e) => setApiKey(e.target.value)} />}
+          <button className="primary" onClick={add} disabled={busy !== null || !entry?.available || (!endpoint && !entry.endpoint)}>
             {entry?.auth === 'oauth' ? 'Connect & authorize' : 'Connect'}
           </button>
         </div>
-        {entry && (
-          <p className="muted">
-            {entry.description}{' '}
-            {entry.auth === 'oauth' ? 'You will be sent to the provider to sign in.' : entry.auth === 'api_key' ? 'Needs an API key.' : ''}
-          </p>
-        )}
+        {entry && <p className="muted">{entry.description}</p>}
       </div>
-      {notice && (
-        <p role={notice.kind === 'err' ? 'alert' : 'status'} className={notice.kind === 'err' ? 'muted alert' : 'muted notice'}>
-          {notice.text}
-        </p>
-      )}
-      <ul>{servers.map((s) => <Server key={s.id} s={s} busy={busy} onChange={refresh} onAuthorize={() => startAuth(s.id)} />)}</ul>
+
+      {notice && <p role={notice.kind === 'err' ? 'alert' : 'status'} className={notice.kind === 'err' ? 'muted alert' : 'muted notice'}>{notice.text}</p>}
+
+      <ul>
+        {servers.map((s) => (
+          <Server
+            key={s.id}
+            s={s}
+            entry={catalog.find((c) => c.slug === s.catalogSlug)}
+            busy={busy === s.id}
+            disabled={busy !== null}
+            onChange={refresh}
+            onAuthorize={() => (catalog.find((c) => c.slug === s.catalogSlug)?.auth === 'google' ? signInWithGoogle({ serverId: s.id }) : startOAuth(s.id))}
+            onSync={() => sync(s)}
+          />
+        ))}
+      </ul>
       {servers.length === 0 && <p className="muted">No connections yet.</p>}
     </section>
   )
 }
 
-function Server({ s, busy, onChange, onAuthorize }: { s: McpServerView; busy: boolean; onChange: () => void; onAuthorize: () => void }) {
-  const test = () => api.setup.testServer(s.id).then(onChange, onChange)
-  const remove = () => api.setup.removeServer(s.id).then(onChange)
-  const setPolicy = (toolName: string, policy: ToolPolicy) => api.setup.setPolicy(s.id, { toolName, policy }).then(onChange)
+function Server(p: { s: McpServerView; entry: CatalogEntry | undefined; busy: boolean; disabled: boolean; onChange: () => void; onAuthorize: () => void; onSync: () => void }) {
+  const { s } = p
+  const test = () => api.setup.testServer(s.id).then(p.onChange, p.onChange)
+  const remove = () => api.setup.removeServer(s.id).then(p.onChange)
+  const setPolicy = (toolName: string, policy: ToolPolicy) => api.setup.setPolicy(s.id, { toolName, policy }).then(p.onChange)
+  const canSync = s.status === 'connected' && (p.entry?.pollMinutes ?? 0) > 0
   return (
     <li className="card">
-      <div className="row">
-        <strong style={{ flex: 1 }}>{s.label}</strong>
+      <div className="row" style={{ flexWrap: 'wrap' }}>
+        <div style={{ flex: 1, minWidth: 200 }}>
+          <strong>{s.label}</strong>
+          <div className="muted">
+            {p.entry?.name ?? 'Custom'} · {s.lastSyncedAt ? `synced ${new Date(s.lastSyncedAt).toLocaleString()}` : 'never synced'}
+          </div>
+        </div>
         <span className={`pill ${s.status === 'connected' ? 'ok' : s.status === 'error' ? 'err' : ''}`}>{s.status.replace('_', ' ')}</span>
-        {s.status !== 'connected' && <button onClick={onAuthorize} disabled={busy}>Authorize</button>}
-        <button onClick={test} disabled={busy}>Test</button>
-        <button onClick={remove} disabled={busy}>Remove</button>
+        {canSync && <button className="primary" onClick={p.onSync} disabled={p.disabled}>{p.busy ? 'Syncing…' : 'Sync now'}</button>}
+        {s.status !== 'connected' && <button onClick={p.onAuthorize} disabled={p.disabled}>{p.entry?.auth === 'google' ? 'Sign in again' : 'Authorize'}</button>}
+        <button onClick={test} disabled={p.disabled}>Test</button>
+        <button onClick={remove} disabled={p.disabled}>Remove</button>
       </div>
-      <div className="muted">{s.endpoint}</div>
       {s.lastError && <div className="muted alert">{s.lastError}</div>}
       {s.advertisedTools.length > 0 && (
-        <ul style={{ marginTop: 8 }}>
-          {s.advertisedTools.map((t) => (
-            <li key={t.name} className="row" style={{ padding: '4px 0' }}>
-              <code style={{ flex: 1 }}>{t.name}</code>
-              <select aria-label={`Policy for ${t.name}`} defaultValue="ask" onChange={(e) => setPolicy(t.name, e.target.value as ToolPolicy)}>
-                <option value="ask">Ask me first</option>
-                <option value="autonomous">Allow on its own</option>
-                <option value="disabled">Never</option>
-              </select>
-            </li>
-          ))}
-        </ul>
+        <details style={{ marginTop: 8 }}>
+          <summary className="muted">{s.advertisedTools.length} tools · what agents may do</summary>
+          <ul style={{ marginTop: 8 }}>
+            {s.advertisedTools.map((t) => (
+              <li key={t.name} className="row" style={{ padding: '4px 0' }}>
+                <code style={{ flex: 1 }} title={t.description}>{t.name}</code>
+                <select aria-label={`Policy for ${t.name}`} defaultValue="ask" onChange={(e) => setPolicy(t.name, e.target.value as ToolPolicy)}>
+                  <option value="ask">Ask me first</option>
+                  <option value="autonomous">Allow on its own</option>
+                  <option value="disabled">Never</option>
+                </select>
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
     </li>
   )

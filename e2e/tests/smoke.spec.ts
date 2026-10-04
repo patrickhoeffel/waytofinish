@@ -14,5 +14,7 @@ test('task list is the home page and accepts a commitment', async ({ page }) => 
 test('setup page lists the connector catalog', async ({ page }) => {
   await page.goto('/setup')
   await expect(page.getByRole('heading', { name: 'Connections' })).toBeVisible()
-  await expect(page.getByLabel('Connector')).toContainText('Gmail')
+  await expect(page.getByText('Sign in with Google').first()).toBeVisible()
+  await expect(page.getByText('Gmail', { exact: true })).toBeVisible()
+  await expect(page.getByText('Google Messages (SMS)')).toBeVisible()
 })

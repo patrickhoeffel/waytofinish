@@ -154,6 +154,13 @@ The PKCE verifier and discovery results live in `oauth_flows` for the ten minute
   direction, confidence and evidence in `props`, and linked to a person node (`owed_to` or `assigned_to`)
   matched by email first, then name.
 
+## Google connectors
+
+Gmail and Google Chat use Google's official MCP servers (see `docs/GOOGLE_SETUP.md`). Google does not
+support dynamic client registration, so Weftotum runs Google sign-in itself with its own OAuth client
+and PKCE, stores one refresh token per Google account in the vault, and mints a short-lived access
+token as the bearer on every MCP connection. One connection per account, labelled with its email.
+
 ## Ingestion
 
 MCP is strong for actions and on-demand reads and weak for push. So: a Temporal Schedule per connected
@@ -169,4 +176,5 @@ offers them.
 - Embeddings for `nodes.embedding`.
 - An eval set for the extractor before tuning its prompt, effort, or model.
 - Connector-specific "list recent" tool mappings per catalog slug.
-- Apple Messages and Google Messages have no usable APIs; deferred.
+- Apple Messages and Google Messages have no usable APIs; best effort later via a local companion.
+- Google Calendar adapter (server URL is already in the catalog).

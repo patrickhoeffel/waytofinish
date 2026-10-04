@@ -2,8 +2,9 @@ import { and, eq } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { zValidator } from '@hono/zod-validator'
 import { z } from 'zod'
-import { AddMcpServer, SetCredential, SetToolPolicy, mcpServers, type AuthorizeResult, type McpServerView } from '@weftotum/schema'
+import { AddMcpServer, SetCredential, SetToolPolicy, mcpServers, type AuthorizeResult, type McpServerView, type SyncResult } from '@weftotum/schema'
 import { CATALOG, beginAuthorization, completeAuthorization, probe, setPolicy } from '@weftotum/mcp'
+import { CommitmentExtractor, syncConnection } from '@weftotum/agents'
 import type { Deps } from '../deps'
 import type { AppEnv } from '../auth/middleware'
 
@@ -68,6 +69,26 @@ export function setupRoutes(deps: Deps) {
       const updated = await refreshStatus(deps, row, redirectUrl)
       return c.json(toView(updated), updated.status === 'connected' ? 200 : 502)
     })
+    /**
+     * Pull what is new right now and extract commitments, without waiting for the Temporal schedule.
+     * Needs Anthropic credentials (ANTHROPIC_API_KEY) for the extractor.
+     */
+    .post('/servers/:id/sync', async (c) => {
+      const user = c.get('user')
+      let extractor: Pick<CommitmentExtractor, 'extract'>
+      try {
+        extractor = deps.extractor ?? new CommitmentExtractor(process.env.WEFTOTUM_EXTRACTION_MODEL ? { model: process.env.WEFTOTUM_EXTRACTION_MODEL } : {})
+      } catch (err) {
+        return c.json({ error: `The extractor needs Anthropic credentials: ${err instanceof Error ? err.message : String(err)}` }, 503)
+      }
+      try {
+        const result: SyncResult = await syncConnection({ db: deps.db, vault: deps.vault, extractor, userId: user.id, serverId: c.req.param('id') })
+        await deps.audit(user.id, 'user', 'mcp.server.synced', c.req.param('id'), { ...result, errors: result.errors.length })
+        return c.json(result)
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 502)
+      }
+    })
     .put('/servers/:id/policies', zValidator('json', SetToolPolicy), async (c) => {
       const [row] = await deps.db.select({ id: mcpServers.id }).from(mcpServers).where(own(c.get('user').id, c.req.param('id'))).limit(1)
       if (!row) return c.json({ error: 'not found' }, 404)
@@ -114,7 +135,7 @@ export function oauthCallbackRoutes(deps: Deps) {
 }
 
 /** Handshake with the server and record the outcome plus its tool list on the row. */
-async function refreshStatus(deps: Deps, row: typeof mcpServers.$inferSelect, redirectUrl: string) {
+export async function refreshStatus(deps: Deps, row: typeof mcpServers.$inferSelect, redirectUrl: string) {
   try {
     const tools = await probe({ id: row.id, userId: row.userId, transport: row.transport, endpoint: row.endpoint }, deps.vault, { redirectUrl })
     const [updated] = await deps.db
@@ -134,7 +155,7 @@ async function refreshStatus(deps: Deps, row: typeof mcpServers.$inferSelect, re
   }
 }
 
-function toView(row: typeof mcpServers.$inferSelect): McpServerView {
+export function toView(row: typeof mcpServers.$inferSelect): McpServerView {
   return {
     id: row.id,
     label: row.label,
