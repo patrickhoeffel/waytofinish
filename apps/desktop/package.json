@@ -1,0 +1,26 @@
+{
+  "name": "@weftotum/desktop",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --passWithNoTests",
+    "build": "tsc -p tsconfig.build.json",
+    "dev": "tsc -p tsconfig.build.json && electron ."
+  },
+  "main": "dist/main.js",
+  "dependencies": {
+    "@hono/node-server": "^2.1.3",
+    "@weftotum/api": "workspace:*",
+    "@weftotum/db": "workspace:*",
+    "@weftotum/mcp": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.4",
+    "electron": "^44.5.1"
+  }
+}

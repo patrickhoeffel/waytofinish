@@ -1,0 +1,123 @@
+# Weftotum architecture
+
+Weftotum ("weave the whole") is a personal, agentic task manager. The task list is the center of the
+app. A swarm of agents reads the user's messages, calendars, tickets and feeds through MCP, weaves what
+it finds into a knowledge graph of the user's commitments, and acts on the user's behalf under an
+explicit trust policy.
+
+## Decisions (2026-10-04)
+
+| Area | Decision | Why |
+| --- | --- | --- |
+| Repo | pnpm workspaces + Turborepo monorepo | one toolchain, shared types end to end |
+| Backend | TypeScript on Node (Hono) | embeds in the desktop shell; same language as every front end |
+| Jobs | Temporal | durable retries, long waits, human-in-the-loop pauses |
+| Database | Postgres (server) and PGlite (embedded) through Drizzle | one schema serves cloud and local mode |
+| Web | React + Vite | |
+| Mobile | React Native (Expo) | shares API client, contracts, state and tokens with web; components are native |
+| Desktop | Electron shell over the web build | cloud shell ships first; local mode designed in from day one |
+| Integrations | MCP | actions and on-demand reads; ingestion is Temporal polling the same servers |
+| Identity | Firebase Auth (cloud); fixed single user (local) | self-registration for free; first matching email becomes superuser |
+| Tests | Playwright (web, desktop), Maestro (mobile) | |
+| Tenancy | one person = one tenant | personal app; business licences attach to individuals |
+
+## Packages
+
+```
+apps/web         Vite + React. Tasks (home) and Setup pages.
+apps/admin       Vite + React, web only, superuser only. Users, activity, connector fleet. Links out to CI and deploys.
+apps/mobile      Expo + React Native. Same ApiClient and contracts as web.
+apps/desktop     Electron. cloud mode loads the hosted web app; local mode runs the API in-process on PGlite.
+apps/api         Hono. `createApp()` is a library; `server.ts` mounts it for cloud mode.
+apps/worker      Temporal worker. Workflows: pollConnector (ingestion), performAction (trust gate).
+packages/schema  Drizzle tables + zod contracts. The single source of truth for shapes.
+packages/db      createDb({mode:'postgres'|'pglite'}). Migrations.
+packages/graph   Commitments graph queries, always scoped to one user.
+packages/mcp     Catalog, MCP client, credential vault, tool policy.
+packages/agents  Agent interface and the extractor (placeholder until model calls are added).
+packages/ui-core Typed ApiClient and design tokens shared by every front end.
+e2e              Playwright, runs the web app against the API in local mode (no external services).
+```
+
+Database libraries (`drizzle-orm`, `pg`, `@electric-sql/pglite`) live in the root `package.json` on
+purpose. Drizzle's types break when two copies exist, and pnpm will make two copies if peers differ.
+
+## The graph
+
+Nodes are typed by `kind` (open vocabulary; natively understood kinds are in `NodeKind`):
+`commitment`, `event`, `person`, `organization`, `project`, `message`, `document`, `place`, `topic`.
+
+A **commitment** is a node plus a `commitments` row carrying status, due/start/end, priority and
+who it is owed to. Status is `proposed` when an agent extracted it and the user has not yet accepted it.
+
+Edges carry a `relation` (open vocabulary; natively understood relations are in `Relation`):
+
+| from | relation | to | meaning |
+| --- | --- | --- | --- |
+| commitment | owed_to | person | I promised this to them |
+| commitment | requested_by | person | they asked me for it |
+| commitment | assigned_to | person | delegated; I am waiting on them |
+| commitment, event | part_of | project | |
+| commitment | blocks | commitment | |
+| commitment | scheduled_as | event | the time I blocked to do it |
+| commitment | prepares_for | event | prep for a meeting |
+| commitment | follows_up | event, message | produced by that meeting or thread |
+| person | attends | event | |
+| person | works_at | organization | |
+| event, organization | located_at | place | |
+| any | mentioned_in | message, document | where the agent saw it |
+| message, document | about | topic, project, person | |
+| document | attached_to | message, event | |
+| any | derived_from | any | the agent inferred this from that |
+
+`sources` records provenance: which MCP server and which upstream id each node came from, with the
+raw payload for re-processing. Ingestion de-duplicates on (server, externalId) before extracting.
+
+## Cloud mode vs local mode
+
+| | cloud (ships first) | local (designed in) |
+| --- | --- | --- |
+| database | server Postgres + pgvector | PGlite in the user's data directory |
+| identity | Firebase ID token, verified by firebase-admin | fixed uid `local`, no network sign-in |
+| credentials | `credentials` table, AES-256-GCM with CREDENTIAL_MASTER_KEY | OS keychain vault (not yet built; MemoryVault placeholder) |
+| API | `apps/api/server.ts` on a port | `createApp()` inside the Electron process on 127.0.0.1 |
+| MCP transports | streamable_http, sse | plus stdio (desktop spawns local servers) |
+| jobs | Temporal cluster | open question: bundle Temporal dev server, or an in-process scheduler |
+
+## Trust and security
+
+Users hand this app the most sensitive data they have, and agents act in their name. Rules:
+
+1. **Every outward action goes through the policy gate.** `performAction` checks the per-tool policy:
+   `autonomous`, `ask` (default), or `disabled`. `ask` parks the Temporal workflow until the user
+   signals a decision. Nothing an agent returns can skip this; the gate is in the worker, not the agent.
+2. **Ingested content is data, never instructions.** Email bodies, Slack threads and web pages are the
+   prompt-injection surface. Extractors run with no action tools at all. Only `performAction`, fed by
+   an approved plan, holds action tools. This split is structural, not a prompt instruction.
+3. **Credentials never sit beside the data that describes them.** The `mcp_servers` row has no secrets.
+   The vault encrypts per user; in local mode secrets go to the OS keychain.
+4. **One tenant per user, enforced in `Graph`.** Every query takes the userId in the constructor.
+   No cross-user context ever reaches a model.
+5. **Audit everything privileged or outward.** `audit_events` feeds the admin console and the user's own
+   history. Actions keep their rationale, arguments, result and Temporal workflow id.
+6. **Least privilege at the connector.** OAuth scopes requested per catalog entry are the minimum for the
+   tools the user enabled. Disabling a tool should revoke the scope when the provider allows it.
+7. **Admin is a role, not a backdoor.** Superusers see accounts, activity and fleet health. They do not
+   read user graphs. Add an explicit, audited, user-consented support mode if that is ever needed.
+
+## Ingestion
+
+MCP is strong for actions and on-demand reads and weak for push. So: a Temporal Schedule per connected
+server, at the cadence in the catalog, runs `pollConnector`. It fetches recent items through the server's
+tools, de-duplicates on provenance, and runs the extractor. Webhooks feed the same path where a provider
+offers them.
+
+## Open items
+
+- OAuth 2.1 flow (MCP authorization spec) behind `/setup/servers/:id/authorize`.
+- Firebase Web SDK in web/admin/mobile; `setTokenSource` is the hook.
+- Keychain vault for local mode.
+- Local-mode job runner.
+- Real extractor with structured output; embeddings for `nodes.embedding`.
+- Connector-specific "list recent" tool mappings per catalog slug.
+- Apple Messages and Google Messages have no usable APIs; deferred.

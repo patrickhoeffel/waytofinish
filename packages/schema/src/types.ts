@@ -1,0 +1,166 @@
+import { z } from 'zod'
+
+/** Node kinds the app understands natively. The column is free text so agents can add more. */
+export const NodeKind = z.enum([
+  'commitment',
+  'event',
+  'person',
+  'organization',
+  'project',
+  'message',
+  'document',
+  'place',
+  'topic',
+])
+export type NodeKind = z.infer<typeof NodeKind>
+
+export const CommitmentStatus = z.enum(['proposed', 'open', 'in_progress', 'waiting', 'done', 'dropped'])
+export type CommitmentStatus = z.infer<typeof CommitmentStatus>
+
+export const ToolPolicy = z.enum(['autonomous', 'ask', 'disabled'])
+export type ToolPolicy = z.infer<typeof ToolPolicy>
+
+export const McpTransport = z.enum(['streamable_http', 'sse', 'stdio'])
+export type McpTransport = z.infer<typeof McpTransport>
+
+export const ConnectionStatus = z.enum(['pending_auth', 'connected', 'error', 'disabled'])
+export type ConnectionStatus = z.infer<typeof ConnectionStatus>
+
+// ---- API contracts (shared by api, web, mobile, desktop) ----
+
+export const CommitmentView = z.object({
+  id: z.uuid(),
+  title: z.string(),
+  summary: z.string().nullable(),
+  status: CommitmentStatus,
+  dueAt: z.iso.datetime().nullable(),
+  startsAt: z.iso.datetime().nullable(),
+  endsAt: z.iso.datetime().nullable(),
+  isAllDay: z.boolean(),
+  priority: z.number().int(),
+  updatedAt: z.iso.datetime(),
+})
+export type CommitmentView = z.infer<typeof CommitmentView>
+
+export const CreateCommitment = z.object({
+  title: z.string().min(1).max(500),
+  summary: z.string().max(5000).optional(),
+  dueAt: z.iso.datetime().optional(),
+  priority: z.number().int().min(-2).max(2).default(0),
+})
+export type CreateCommitment = z.infer<typeof CreateCommitment>
+
+export const UpdateCommitment = z.object({
+  title: z.string().min(1).max(500).optional(),
+  summary: z.string().max(5000).nullable().optional(),
+  status: CommitmentStatus.optional(),
+  dueAt: z.iso.datetime().nullable().optional(),
+  priority: z.number().int().min(-2).max(2).optional(),
+})
+export type UpdateCommitment = z.infer<typeof UpdateCommitment>
+
+export const McpServerView = z.object({
+  id: z.uuid(),
+  label: z.string(),
+  catalogSlug: z.string().nullable(),
+  transport: McpTransport,
+  endpoint: z.string(),
+  status: ConnectionStatus,
+  lastError: z.string().nullable(),
+  advertisedTools: z.array(z.object({ name: z.string(), description: z.string().optional() })),
+  lastSyncedAt: z.iso.datetime().nullable(),
+})
+export type McpServerView = z.infer<typeof McpServerView>
+
+export const AddMcpServer = z.object({
+  label: z.string().min(1).max(100),
+  catalogSlug: z.string().optional(),
+  transport: McpTransport,
+  endpoint: z.string().min(1),
+})
+export type AddMcpServer = z.infer<typeof AddMcpServer>
+
+export const SetToolPolicy = z.object({
+  toolName: z.string().min(1),
+  policy: ToolPolicy,
+})
+export type SetToolPolicy = z.infer<typeof SetToolPolicy>
+
+/** An entry in the built-in connector catalog shown on the setup page. */
+export const CatalogEntry = z.object({
+  slug: z.string(),
+  name: z.string(),
+  description: z.string(),
+  transport: McpTransport,
+  /** Default endpoint for hosted servers; empty when the user must supply one. */
+  endpoint: z.string(),
+  /** How the user authenticates: MCP OAuth 2.1 flow, pasted API key, or nothing. */
+  auth: z.enum(['oauth', 'api_key', 'none']),
+  /** Ingestion cadence hint for the Temporal schedule, in minutes. 0 = actions only. */
+  pollMinutes: z.number().int().nonnegative(),
+})
+export type CatalogEntry = z.infer<typeof CatalogEntry>
+
+// ---- Admin console contracts ----
+
+export const UserRole = z.enum(['user', 'superuser'])
+export type UserRole = z.infer<typeof UserRole>
+
+export const AdminUserView = z.object({
+  id: z.uuid(),
+  email: z.string(),
+  displayName: z.string().nullable(),
+  role: UserRole,
+  disabledAt: z.iso.datetime().nullable(),
+  createdAt: z.iso.datetime(),
+  connectedServers: z.number().int(),
+})
+export type AdminUserView = z.infer<typeof AdminUserView>
+
+export const AuditEventView = z.object({
+  id: z.uuid(),
+  userId: z.uuid().nullable(),
+  actor: z.string(),
+  event: z.string(),
+  target: z.string().nullable(),
+  detail: z.record(z.string(), z.unknown()),
+  at: z.iso.datetime(),
+})
+export type AuditEventView = z.infer<typeof AuditEventView>
+
+/** Fleet view of MCP servers across all users, aggregated per catalog slug. */
+export const ConnectorHealth = z.object({
+  catalogSlug: z.string(),
+  total: z.number().int(),
+  connected: z.number().int(),
+  errored: z.number().int(),
+  lastSyncedAt: z.iso.datetime().nullable(),
+})
+export type ConnectorHealth = z.infer<typeof ConnectorHealth>
+
+/**
+ * Relations the app understands natively. `edges.relation` is free text so agents can coin new
+ * ones, but anything the UI renders or the scheduler reasons about should be one of these.
+ * Read each as "from --relation--> to".
+ */
+export const Relation = z.enum([
+  // commitments and events
+  'owed_to',        // commitment -> person        I promised this to them
+  'requested_by',   // commitment -> person        they asked me for it
+  'assigned_to',    // commitment -> person        delegated (I am waiting on them)
+  'part_of',        // commitment|event -> project
+  'blocks',         // commitment -> commitment
+  'scheduled_as',   // commitment -> event         the time I blocked to do it
+  'prepares_for',   // commitment -> event         prep work for a meeting
+  'follows_up',     // commitment -> event|message produced by that meeting or thread
+  // people and places
+  'attends',        // person -> event
+  'works_at',       // person -> organization
+  'located_at',     // event|organization -> place
+  // evidence
+  'mentioned_in',   // any -> message|document     where the agent saw it
+  'about',          // message|document -> topic|project|person
+  'attached_to',    // document -> message|event
+  'derived_from',   // any -> any                  the agent inferred this node from that one
+])
+export type Relation = z.infer<typeof Relation>

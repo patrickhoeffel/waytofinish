@@ -1,0 +1,17 @@
+node_modules/
+dist/
+build/
+.turbo/
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+coverage/
+playwright-report/
+test-results/
+.expo/
+ios/
+android/
+.pglite*/
+*.tsbuildinfo

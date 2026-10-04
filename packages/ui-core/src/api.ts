@@ -1,0 +1,59 @@
+import type { z } from 'zod'
+import {
+  AddMcpServer, AdminUserView, AuditEventView, CatalogEntry, CommitmentView, ConnectorHealth,
+  CreateCommitment, McpServerView, SetToolPolicy, UpdateCommitment,
+} from '@weftotum/schema'
+
+/**
+ * Typed API client shared by web, mobile, desktop and admin. Responses are validated against the
+ * same zod contracts the server uses, so a drift shows up as a parse error, not a blank screen.
+ */
+export type TokenSource = () => Promise<string | null>
+
+export class ApiClient {
+  constructor(private readonly baseUrl: string, private readonly token: TokenSource) {}
+
+  private async call<T>(schema: z.ZodType<T>, method: string, path: string, body?: unknown): Promise<T> {
+    const token = await this.token()
+    const res = await fetch(`${this.baseUrl}${path}`, {
+      method,
+      headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    if (!res.ok) throw new ApiError(res.status, await res.text())
+    if (res.status === 204) return schema.parse(undefined)
+    return schema.parse(await res.json())
+  }
+
+  commitments = {
+    list: () => this.call(CommitmentView.array(), 'GET', '/api/commitments'),
+    create: (input: CreateCommitment) => this.call(CommitmentView, 'POST', '/api/commitments', input),
+    update: (id: string, patch: UpdateCommitment) => this.call(CommitmentView, 'PATCH', `/api/commitments/${id}`, patch),
+  }
+
+  setup = {
+    catalog: () => this.call(CatalogEntry.array(), 'GET', '/api/setup/catalog'),
+    servers: () => this.call(McpServerView.array(), 'GET', '/api/setup/servers'),
+    addServer: (input: AddMcpServer) => this.call(McpServerView, 'POST', '/api/setup/servers', input),
+    testServer: (id: string) => this.call(McpServerView, 'POST', `/api/setup/servers/${id}/test`),
+    setPolicy: (id: string, input: SetToolPolicy) => this.call(OkSchema, 'PUT', `/api/setup/servers/${id}/policies`, input),
+    removeServer: (id: string) => this.call(VoidSchema, 'DELETE', `/api/setup/servers/${id}`),
+  }
+
+  admin = {
+    users: () => this.call(AdminUserView.array(), 'GET', '/api/admin/users'),
+    updateUser: (id: string, patch: { role?: 'user' | 'superuser'; disabled?: boolean }) => this.call(OkSchema, 'PATCH', `/api/admin/users/${id}`, patch),
+    activity: () => this.call(AuditEventView.array(), 'GET', '/api/admin/activity'),
+    connectors: () => this.call(ConnectorHealth.array(), 'GET', '/api/admin/connectors'),
+  }
+}
+
+export class ApiError extends Error {
+  constructor(public readonly status: number, body: string) {
+    super(`API ${status}: ${body}`)
+  }
+}
+
+import { z as zod } from 'zod'
+const OkSchema = zod.object({ ok: zod.literal(true) })
+const VoidSchema = zod.undefined()

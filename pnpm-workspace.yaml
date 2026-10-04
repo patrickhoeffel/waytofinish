@@ -1,0 +1,11 @@
+packages:
+  - apps/*
+  - packages/*
+allowBuilds:
+  '@firebase/util': true
+  '@swc/core': true
+  '@temporalio/core-bridge': true
+  '@electric-sql/pglite': true
+  esbuild: true
+  electron: true
+  protobufjs: true

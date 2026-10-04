@@ -1,0 +1,34 @@
+import { Hono } from 'hono'
+import { cors } from 'hono/cors'
+import { logger } from 'hono/logger'
+import { secureHeaders } from 'hono/secure-headers'
+import { requireUser, type AppEnv } from './auth/middleware'
+import { adminRoutes } from './routes/admin'
+import { commitmentRoutes } from './routes/commitments'
+import { setupRoutes } from './routes/setup'
+import { makeDeps, type Deps } from './deps'
+
+/**
+ * The API as a library. `server.ts` mounts it on a port for cloud mode; the desktop shell imports
+ * it and serves it in-process for local mode. Nothing in here knows which.
+ */
+export function createApp(base: Pick<Deps, 'db' | 'vault' | 'verifier' | 'superuserEmail'>, opts: { corsOrigins?: string[] } = {}) {
+  const deps = makeDeps(base)
+  const app = new Hono<AppEnv>()
+  app.use(logger())
+  app.use(secureHeaders())
+  if (opts.corsOrigins) app.use(cors({ origin: opts.corsOrigins, allowHeaders: ['Authorization', 'Content-Type'] }))
+
+  app.get('/health', (c) => c.json({ ok: true, service: 'weftotum-api' }))
+
+  const authed = new Hono<AppEnv>()
+  authed.use(requireUser(deps.db, deps.verifier, deps.superuserEmail))
+  authed.get('/me', (c) => c.json(c.get('user')))
+  authed.route('/commitments', commitmentRoutes(deps))
+  authed.route('/setup', setupRoutes(deps))
+  authed.route('/admin', adminRoutes(deps))
+  app.route('/api', authed)
+  return app
+}
+
+export type App = ReturnType<typeof createApp>
