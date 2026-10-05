@@ -6,7 +6,7 @@ Weftotum talks to Google through Google's official remote MCP servers:
 | --- | --- | --- |
 | Gmail | `https://gmailmcp.googleapis.com/mcp/v1` | connect and sync |
 | Google Chat | `https://chatmcp.googleapis.com/mcp/v1` | connect and sync; Google Workspace accounts only |
-| Google Calendar | `https://calendarmcp.googleapis.com/mcp/v1` | not wired yet |
+| Google Calendar | `https://calendarmcp.googleapis.com/mcp/v1` | connect; read through the Calendar API for the strip |
 | Google Messages | none | no API; planned via a phone companion |
 
 Google's servers need your own Google Cloud project and OAuth client. Google does not support the
@@ -22,6 +22,7 @@ sends the resulting access token to Google's MCP server.
    gcloud services enable \
      gmail.googleapis.com gmailmcp.googleapis.com \
      chat.googleapis.com chatmcp.googleapis.com \
+     calendar-json.googleapis.com calendarmcp.googleapis.com \
      people.googleapis.com drive.googleapis.com \
      --project=PROJECT_ID
    ```
@@ -33,6 +34,7 @@ sends the resulting access token to Google's MCP server.
    - Gmail: `gmail.readonly`, `gmail.compose`
    - Chat: `chat.spaces.readonly`, `chat.memberships.readonly`, `chat.messages.readonly`,
      `chat.messages.create`, `chat.users.readstate`
+   - Calendar: `calendar.readonly`
    - Identity: `openid`, `email`, `profile`
 6. **Create an OAuth client** (Clients, Create client): type **Web application**. Authorised redirect URI:
 

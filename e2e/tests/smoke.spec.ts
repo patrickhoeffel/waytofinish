@@ -80,3 +80,25 @@ test('setup page lists the connector catalog', async ({ page }) => {
   await expect(page.getByText('Gmail', { exact: true })).toBeVisible()
   await expect(page.getByText('Google Messages (SMS)')).toBeVisible()
 })
+
+test('calendar strip spans the top and shows task due markers', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  const strip = page.getByRole('region', { name: 'Calendar' })
+  await expect(strip).toBeVisible()
+  const box = await strip.boundingBox()
+  expect(box!.width).toBeGreaterThan(1400)
+  await expect(strip.getByRole('link', { name: 'Connect Google Calendar' })).toBeVisible()
+
+  const title = `Call dentist ${Date.now()}`
+  await page.getByLabel('New commitment').fill(title)
+  await page.getByRole('button', { name: 'Add' }).click()
+  await page.getByRole('button', { name: `Move ${title} to later` }).click()
+  await page.getByRole('menuitem', { name: 'In 3 hours' }).click()
+  await strip.getByRole('radiogroup', { name: 'Calendar range' }).getByRole('radio', { name: 'Week' }).click()
+  await expect(strip.getByRole('button', { name: `Task due: ${title}` })).toBeAttached()
+
+  await strip.getByRole('button', { name: 'Hide calendar' }).click()
+  await expect(strip.locator('.cal-scroll')).toHaveCount(0)
+  await strip.getByRole('button', { name: 'Show calendar' }).click()
+})

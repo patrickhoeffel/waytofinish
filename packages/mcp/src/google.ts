@@ -27,6 +27,8 @@ export const GOOGLE_SCOPES: Record<string, string[]> = {
     'https://www.googleapis.com/auth/chat.messages.create',
     'https://www.googleapis.com/auth/chat.users.readstate',
   ],
+  // Read-only for now: enough for the calendar strip. Scheduling will need calendar.events.
+  'google-calendar': ['https://www.googleapis.com/auth/calendar.readonly'],
 }
 const IDENTITY_SCOPES = ['openid', 'email', 'profile']
 

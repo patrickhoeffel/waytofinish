@@ -1,0 +1,100 @@
+import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js'
+
+/**
+ * Google Calendar through its REST API (read-only), for the calendar strip. Reads the calendars the
+ * user has selected in Google Calendar, expands recurring events, and returns one window of time.
+ */
+const BASE = 'https://www.googleapis.com/calendar/v3'
+
+export type CalEvent = {
+  id: string
+  iCalUID: string | null
+  title: string
+  start: string
+  end: string
+  allDay: boolean
+  location: string | null
+  url: string | null
+  meetUrl: string | null
+  attendees: number
+  response: 'accepted' | 'tentative' | 'declined' | 'needsAction' | null
+  calendar: { id: string; name: string; account: string; color: string | null }
+}
+
+type ApiCalendar = { id: string; summary?: string; summaryOverride?: string; backgroundColor?: string; selected?: boolean; primary?: boolean; accessRole?: string; hidden?: boolean }
+type When = { dateTime?: string; date?: string }
+type ApiEvent = {
+  id: string
+  iCalUID?: string
+  status?: string
+  summary?: string
+  start?: When
+  end?: When
+  location?: string
+  htmlLink?: string
+  hangoutLink?: string
+  conferenceData?: { entryPoints?: { entryPointType?: string; uri?: string }[] }
+  attendees?: { self?: boolean; responseStatus?: string }[]
+  eventType?: string
+}
+
+async function get<T>(fetchFn: FetchLike, token: string, url: string): Promise<T> {
+  const res = await fetchFn(url, { headers: { authorization: `Bearer ${token}` } })
+  if (!res.ok) {
+    let msg = `${res.status}`
+    try { msg = ((await res.json()) as { error?: { message?: string } }).error?.message ?? msg } catch { /* not json */ }
+    throw new Error(`Calendar API ${res.status}: ${msg}`)
+  }
+  return (await res.json()) as T
+}
+
+/** All-day dates are calendar dates, not instants; anchor them to local midnight in the given zone offset-free form. */
+const toIso = (w: When | undefined) => (w?.dateTime ? new Date(w.dateTime).toISOString() : w?.date ?? '')
+
+export async function calendarEvents(o: { token: string; account: string; from: Date; to: Date; fetchFn?: FetchLike }): Promise<CalEvent[]> {
+  const fetchFn = o.fetchFn ?? fetch
+  const { items: cals = [] } = await get<{ items?: ApiCalendar[] }>(fetchFn, o.token, `${BASE}/users/me/calendarList?minAccessRole=reader`)
+  const shown = cals.filter((c) => (c.selected ?? c.primary) && !c.hidden)
+  const out: CalEvent[] = []
+  for (const cal of shown) {
+    const u = new URL(`${BASE}/calendars/${encodeURIComponent(cal.id)}/events`)
+    u.searchParams.set('timeMin', o.from.toISOString())
+    u.searchParams.set('timeMax', o.to.toISOString())
+    u.searchParams.set('singleEvents', 'true')
+    u.searchParams.set('orderBy', 'startTime')
+    u.searchParams.set('maxResults', '250')
+    const { items = [] } = await get<{ items?: ApiEvent[] }>(fetchFn, o.token, u.toString())
+    for (const e of items) {
+      if (e.status === 'cancelled' || e.eventType === 'workingLocation') continue
+      const me = e.attendees?.find((a) => a.self)
+      const declined = me?.responseStatus === 'declined'
+      if (declined) continue
+      out.push({
+        id: `${cal.id}:${e.id}`,
+        iCalUID: e.iCalUID ?? null,
+        title: e.summary?.trim() || '(no title)',
+        start: toIso(e.start),
+        end: toIso(e.end),
+        allDay: !e.start?.dateTime,
+        location: e.location ?? null,
+        url: e.htmlLink ?? null,
+        meetUrl: e.hangoutLink ?? e.conferenceData?.entryPoints?.find((p) => p.entryPointType === 'video')?.uri ?? null,
+        attendees: e.attendees?.length ?? 0,
+        response: (me?.responseStatus as CalEvent['response']) ?? null,
+        calendar: { id: cal.id, name: cal.summaryOverride ?? cal.summary ?? cal.id, account: o.account, color: cal.backgroundColor ?? null },
+      })
+    }
+  }
+  return out
+}
+
+/** The same meeting often sits on several of the user's calendars; keep one copy, preferring an accepted one. */
+export function dedupeEvents(events: CalEvent[]): CalEvent[] {
+  const best = new Map<string, CalEvent>()
+  for (const e of events) {
+    const key = e.iCalUID ? `${e.iCalUID}|${e.start}` : e.id
+    const prev = best.get(key)
+    if (!prev || (prev.response !== 'accepted' && e.response === 'accepted')) best.set(key, e)
+  }
+  return [...best.values()].sort((a, b) => a.start.localeCompare(b.start))
+}

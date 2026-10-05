@@ -2,7 +2,7 @@ import type { z } from 'zod'
 import {
   AddMcpServer, AdminUserView, AuditEventView, AuthorizeResult, CatalogEntry, CommitmentView, ConnectorHealth,
   CreateCommitment, McpServerView, SetCredential, SetToolPolicy, SyncResult, UpdateCommitment,
-  Conversation, DraftReply, SourceGroup, TargetGroup, TaskContext, type SourceGrouping,
+  CalendarWindow, Conversation, DraftReply, SourceGroup, TargetGroup, TaskContext, type SourceGrouping,
 } from '@weftotum/schema'
 
 /**
@@ -61,6 +61,11 @@ export class ApiClient {
     conversation: (messageId: string) => this.call(Conversation, 'GET', `/api/workspace/messages/${messageId}/conversation`),
     draft: (messageId: string, taskId?: string) => this.call(DraftReply, 'POST', `/api/workspace/messages/${messageId}/draft`, taskId ? { taskId } : {}),
     reply: (messageId: string, body: string) => this.call(zod.object({ ok: zod.literal(true), to: zod.string() }), 'POST', `/api/workspace/messages/${messageId}/reply`, { body }),
+  }
+
+  calendar = {
+    events: (from: Date, to: Date) =>
+      this.call(CalendarWindow, 'GET', `/api/calendar/events?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`),
   }
 
   admin = {

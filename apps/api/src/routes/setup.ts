@@ -3,7 +3,7 @@ import { Hono } from 'hono'
 import { zValidator } from '@hono/zod-validator'
 import { z } from 'zod'
 import { AddMcpServer, SetCredential, SetToolPolicy, mcpServers, type AuthorizeResult, type McpServerView, type SyncResult } from '@weftotum/schema'
-import { CATALOG, beginAuthorization, completeAuthorization, probe, setPolicy } from '@weftotum/mcp'
+import { CATALOG, beginAuthorization, completeAuthorization, googleAccessToken, probe, setPolicy } from '@weftotum/mcp'
 import { CommitmentExtractor, syncConnection } from '@weftotum/agents'
 import type { Deps } from '../deps'
 import type { AppEnv } from '../auth/middleware'
@@ -137,7 +137,11 @@ export function oauthCallbackRoutes(deps: Deps) {
 /** Handshake with the server and record the outcome plus its tool list on the row. */
 export async function refreshStatus(deps: Deps, row: typeof mcpServers.$inferSelect, redirectUrl: string) {
   try {
-    const tools = await probe({ id: row.id, userId: row.userId, transport: row.transport, endpoint: row.endpoint }, deps.vault, { redirectUrl })
+    // Calendar is read through its REST API (the Calendar MCP server is preview-gated), so the
+    // connection check reads the calendar list instead of asking the MCP server for tools.
+    const tools = row.catalogSlug === 'google-calendar'
+      ? await checkCalendar(deps, row)
+      : await probe({ id: row.id, userId: row.userId, transport: row.transport, endpoint: row.endpoint }, deps.vault, { redirectUrl })
     const [updated] = await deps.db
       .update(mcpServers)
       .set({ status: 'connected', lastError: null, advertisedTools: tools, updatedAt: new Date() })
@@ -153,6 +157,18 @@ export async function refreshStatus(deps: Deps, row: typeof mcpServers.$inferSel
       .returning()
     return updated ?? row
   }
+}
+
+async function checkCalendar(deps: Deps, row: typeof mcpServers.$inferSelect) {
+  const token = await googleAccessToken(deps.vault, row.userId, row.id)
+  if (!token) throw new Error('needs to sign in again')
+  const res = await fetch('https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=1', { headers: { authorization: `Bearer ${token}` } })
+  if (!res.ok) {
+    let msg = `${res.status}`
+    try { msg = ((await res.json()) as { error?: { message?: string } }).error?.message ?? msg } catch { /* not json */ }
+    throw new Error(`Calendar API ${res.status}: ${msg}`)
+  }
+  return []
 }
 
 export function toView(row: typeof mcpServers.$inferSelect): McpServerView {

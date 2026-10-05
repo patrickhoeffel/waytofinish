@@ -276,3 +276,29 @@ export type SendReply = z.infer<typeof SendReply>
 
 export const DraftReply = z.object({ text: z.string() })
 export type DraftReply = z.infer<typeof DraftReply>
+
+// ---- Calendar strip ----
+
+export const CalendarEvent = z.object({
+  id: z.string(),
+  title: z.string(),
+  start: z.string(),
+  end: z.string(),
+  allDay: z.boolean(),
+  location: z.string().nullable(),
+  url: z.string().nullable(),
+  meetUrl: z.string().nullable(),
+  attendees: z.number().int(),
+  /** The user's own response, when invited */
+  response: z.enum(['accepted', 'tentative', 'declined', 'needsAction']).nullable(),
+  calendar: z.object({ id: z.string(), name: z.string(), account: z.string(), color: z.string().nullable() }),
+})
+export type CalendarEvent = z.infer<typeof CalendarEvent>
+
+export const CalendarWindow = z.object({
+  events: z.array(CalendarEvent),
+  /** Connections that could not be read, so the strip can say so instead of looking empty */
+  errors: z.array(z.object({ account: z.string(), error: z.string() })),
+  connected: z.number().int(),
+})
+export type CalendarWindow = z.infer<typeof CalendarWindow>

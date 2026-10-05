@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { CommitmentView, SourceGrouping } from '@weftotum/schema'
 import { api } from '../api'
+import { CalendarStrip } from '../components/CalendarStrip'
 import { SourcesPanel, type SourceFilter } from '../components/SourcesPanel'
 import { TaskList, type Disposition } from '../components/TaskList'
 import { Workspace, type Pomodoro, type WorkspaceMode } from '../components/Workspace'
@@ -61,6 +62,7 @@ export function HomePage() {
 
   return (
     <div className="home">
+      <CalendarStrip tasks={tasks ?? []} onSelectTask={selectTask} />
       <div className="tabs" role="tablist" aria-label="Columns">
         {(['sources', 'tasks', 'workspace'] as const).map((t) => (
           <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{t[0]!.toUpperCase() + t.slice(1)}</button>

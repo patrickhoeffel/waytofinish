@@ -98,6 +98,13 @@ is audited. Gmail replies go to the last sender (not reply-all). Generate drafts
 into the box; it never sends. These use the products' REST APIs while the Workspace MCP servers are
 preview-gated; Gmail's MCP server has no send tool, only drafts.
 
+**Calendar strip.** A horizontally scrolling timeline spans the top of the page in Day or Week view,
+with Previous, Today and Next, a current-time line, and a diamond for every task due in the window
+(click to open the task). Events come live from every connected Google Calendar account, read-only,
+de-duplicated when the same meeting sits on several calendars; declined and cancelled events are
+hidden, unanswered invites are dashed. Clicking an event shows time, place, people, the video link,
+and a link to Google Calendar. The strip collapses and remembers it.
+
 Narrow screens (under 1024px) show one column at a time with tabs.
 
 ## Themes
