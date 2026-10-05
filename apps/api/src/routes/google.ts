@@ -42,6 +42,10 @@ export function googleRoutes(deps: Deps) {
         const entry = catalogEntry(slug)
         const endpoint = GOOGLE_MCP_ENDPOINT[slug]
         if (!entry || entry.auth !== 'google' || !endpoint || !entry.available || !GOOGLE_SCOPES[slug]) return c.json({ error: `${slug} is not a Google connector` }, 400)
+        // Clear out connections from earlier sign-ins that were abandoned before Google redirected back
+        await deps.db
+          .delete(mcpServers)
+          .where(and(eq(mcpServers.userId, user.id), eq(mcpServers.catalogSlug, slug), eq(mcpServers.status, 'pending_auth')))
         ;[server] = await deps.db
           .insert(mcpServers)
           .values({ userId: user.id, label: `${entry.name} (signing in…)`, catalogSlug: slug, transport: 'streamable_http', endpoint })
