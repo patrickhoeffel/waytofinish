@@ -35,7 +35,7 @@ function packLanes(events: CalendarEvent[]) {
  * The calendar strip across the top of the app: a horizontally scrolling timeline of the day or week,
  * with events from every connected Google Calendar, task due times as markers, and a now line.
  */
-export function CalendarStrip({ tasks, onSelectTask }: { tasks: CommitmentView[]; onSelectTask: (id: string) => void }) {
+export function CalendarStrip({ tasks, onSelectTask, version }: { tasks: CommitmentView[]; onSelectTask: (id: string) => void; version: number }) {
   const [zoom, setZoom] = useState<Zoom>(() => { try { return (localStorage.getItem('weftotum.calzoom') as Zoom) || 'day' } catch { return 'day' } })
   const [anchor, setAnchor] = useState(() => new Date())
   const [data, setData] = useState<CalendarWindow | null>(null)
@@ -51,9 +51,9 @@ export function CalendarStrip({ tasks, onSelectTask }: { tasks: CommitmentView[]
   const x = (d: Date) => ((d.getTime() - from.getTime()) / 3_600_000) * px
 
   useEffect(() => {
-    setData(null)
     api.calendar.events(from, to).then(setData, () => setData({ events: [], errors: [{ account: '', error: 'Could not load the calendar' }], connected: 0 }))
-  }, [from.getTime(), zoom])
+  }, [from.getTime(), zoom, version])
+  useEffect(() => setData(null), [from.getTime(), zoom])
 
   // Scroll to now (or the start of the working day) whenever the window changes
   useEffect(() => {
@@ -66,7 +66,7 @@ export function CalendarStrip({ tasks, onSelectTask }: { tasks: CommitmentView[]
 
   const timed = useMemo(() => packLanes((data?.events ?? []).filter((e) => !e.allDay)), [data])
   const allDay = (data?.events ?? []).filter((e) => e.allDay)
-  const due = tasks.filter((t) => t.dueAt && instant(t.dueAt) >= from && instant(t.dueAt) < to)
+  const due = tasks.filter((t) => t.kind !== 'meeting' && t.dueAt && instant(t.dueAt) >= from && instant(t.dueAt) < to)
   const lanes = Math.min(MAX_LANES, Math.max(1, ...timed.map((t) => t.lane + 1)))
   const now = new Date()
 
@@ -90,6 +90,7 @@ export function CalendarStrip({ tasks, onSelectTask }: { tasks: CommitmentView[]
         <Segmented label="Calendar range" value={zoom} options={[{ value: 'day', label: 'Day' }, { value: 'week', label: 'Week' }]} onChange={setZoomSaved} />
         <span className="spacer" />
         {data?.errors.map((e) => <span key={e.account} className="small alert truncate" title={e.error}>{e.account ? `${e.account}: ` : ''}{e.error}</span>)}
+        {!data && <span className="small muted" role="status">Loading calendar…</span>}
         {data && data.connected === 0 && <Link className="small" to="/setup">Connect Google Calendar</Link>}
       </div>
 

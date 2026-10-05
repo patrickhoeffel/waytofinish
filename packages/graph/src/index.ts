@@ -21,6 +21,28 @@ import {
 } from '@weftotum/schema'
 
 const OPEN: CommitmentStatus[] = ['proposed', 'open', 'in_progress', 'waiting']
+const ALL: CommitmentStatus[] = ['proposed', 'open', 'in_progress', 'waiting', 'done', 'dropped']
+
+/** A calendar event as calendar sync hands it to the graph. */
+export type EventInput = {
+  /** Stable across syncs: the iCalUID plus start for recurring instances */
+  key: string
+  serverId: string
+  title: string
+  start: string
+  end: string
+  location: string | null
+  url: string | null
+  meetUrl: string | null
+  attendees: number
+  response: string | null
+  calendar: string
+  /** All-day events are stored for the strip but get no meeting task */
+  allDay?: boolean
+  account?: string
+  color?: string | null
+}
+type EventProps = Omit<EventInput, 'title'> & { cancelled?: boolean }
 
 /** "Dana Ruiz <dana@x.com>", "dana@x.com" or "Dana Ruiz" into parts. */
 export function parsePerson(s: string): { name: string | null; email: string | null } {
@@ -82,7 +104,10 @@ export class Graph {
     const views = rows.map(toCommitmentView)
     if (views.length === 0) return views
     const ws = await this.loadWorkspace()
-    return views.map((v) => ({ ...v, source: ws.taskSystem(v.id), project: ws.taskProject(v.id)?.name ?? null }))
+    return views.map((v) => {
+      const m = ws.taskMeeting(v.id)
+      return { ...v, source: ws.taskSystem(v.id), project: ws.taskProject(v.id)?.name ?? null, kind: m?.kind ?? 'task', meetingId: m?.eventId ?? null, meetingTitle: m?.title ?? null }
+    })
   }
 
   async getCommitment(id: string): Promise<CommitmentView | null> {
@@ -304,6 +329,144 @@ export class Graph {
     return rows.map((r) => r.title)
   }
 
+  // ---- meetings ----
+
+  /**
+   * Stores a calendar event and keeps its meeting task in step: one task per event, linked
+   * `scheduled_as`. A moved meeting moves its task; a renamed one renames it unless the user has
+   * retitled the task. Done or dropped tasks are left alone.
+   */
+  async upsertEvent(e: EventInput): Promise<{ eventId: string; taskId: string | null; created: boolean }> {
+    const { title, ...rest } = e
+    const props: EventProps = { ...rest, cancelled: false }
+    const [existing] = await this.db
+      .select()
+      .from(nodes)
+      .where(and(eq(nodes.userId, this.userId), eq(nodes.kind, 'event'), sql`${nodes.props}->>'key' = ${e.key}`, sql`${nodes.props}->>'serverId' = ${e.serverId}`))
+      .limit(1)
+    let eventId: string
+    const oldTitle = existing?.title
+    if (existing) {
+      await this.db.update(nodes).set({ title, props, updatedAt: new Date() }).where(eq(nodes.id, existing.id))
+      eventId = existing.id
+    } else {
+      const [n] = await this.db.insert(nodes).values({ userId: this.userId, kind: 'event', title, props }).returning()
+      if (!n) throw new Error('insert returned no event')
+      eventId = n.id
+    }
+
+    if (e.allDay) return { eventId, taskId: null, created: false }
+
+    const [link] = await this.db.select({ taskId: edges.fromId }).from(edges).where(and(eq(edges.userId, this.userId), eq(edges.toId, eventId), eq(edges.relation, 'scheduled_as'))).limit(1)
+    const times = { startsAt: new Date(e.start), endsAt: new Date(e.end), dueAt: new Date(e.start) }
+    if (link) {
+      const current = await this.getCommitment(link.taskId)
+      if (current && !['done', 'dropped'].includes(current.status)) {
+        await this.db.update(commitments).set({ ...times, updatedAt: new Date() }).where(eq(commitments.nodeId, link.taskId))
+        if (oldTitle !== undefined && current.title === oldTitle && oldTitle !== title) {
+          await this.db.update(nodes).set({ title, updatedAt: new Date() }).where(eq(nodes.id, link.taskId))
+        }
+      }
+      return { eventId, taskId: link.taskId, created: false }
+    }
+    const taskId = await this.db.transaction(async (tx) => {
+      const [node] = await tx.insert(nodes).values({ userId: this.userId, kind: 'commitment', title, props: { kind: 'meeting' } }).returning()
+      if (!node) throw new Error('insert returned no node')
+      await tx.insert(commitments).values({ nodeId: node.id, userId: this.userId, status: 'open', priority: 0, ...times })
+      return node.id
+    })
+    await this.link(taskId, eventId, 'scheduled_as')
+    return { eventId, taskId, created: true }
+  }
+
+  /**
+   * A meeting that has ended has been attended: its task moves to Completed, timed at the meeting's
+   * end. Only untouched open meeting tasks are completed; in-progress or waiting ones are left alone.
+   */
+  async completeEndedMeetings(now = new Date()): Promise<number> {
+    const rows = await this.db
+      .select({ id: commitments.nodeId, endsAt: commitments.endsAt })
+      .from(commitments)
+      .innerJoin(edges, and(eq(edges.fromId, commitments.nodeId), eq(edges.relation, 'scheduled_as')))
+      .where(and(eq(commitments.userId, this.userId), eq(commitments.status, 'open'), sql`${commitments.endsAt} < ${now}`))
+    for (const r of rows) {
+      await this.db.update(commitments).set({ status: 'done', completedAt: r.endsAt ?? now, updatedAt: new Date() }).where(eq(commitments.nodeId, r.id))
+    }
+    return rows.length
+  }
+
+  /** Stored events in a window, in the calendar strip's shape. */
+  async eventsBetween(from: Date, to: Date) {
+    const rows = await this.db
+      .select()
+      .from(nodes)
+      .where(and(eq(nodes.userId, this.userId), eq(nodes.kind, 'event'), sql`${nodes.props}->>'start' < ${to.toISOString()}`, sql`coalesce(${nodes.props}->>'end', ${nodes.props}->>'start') > ${from.toISOString()}`))
+    return rows
+      .map((n) => ({ n, p: n.props as EventProps }))
+      .filter(({ p }) => !p.cancelled)
+      .map(({ n, p }) => ({
+        id: n.id,
+        title: n.title,
+        start: p.start,
+        end: p.end,
+        allDay: !!p.allDay,
+        location: p.location,
+        url: p.url,
+        meetUrl: p.meetUrl,
+        attendees: p.attendees,
+        response: (p.response as 'accepted' | 'tentative' | 'declined' | 'needsAction' | null) ?? null,
+        calendar: { id: p.calendar, name: p.calendar, account: p.account ?? '', color: p.color ?? null },
+      }))
+      .sort((a, b) => a.start.localeCompare(b.start))
+  }
+
+  /**
+   * Events of one connection inside a synced window that the calendar no longer returns were
+   * cancelled, declined or moved out of range. Their open meeting tasks are dropped; prep and
+   * follow-ups stay, since the user may still want them.
+   */
+  async retireMissingEvents(serverId: string, from: Date, to: Date, seenKeys: Set<string>): Promise<number> {
+    const rows = await this.db
+      .select()
+      .from(nodes)
+      .where(and(eq(nodes.userId, this.userId), eq(nodes.kind, 'event'), sql`${nodes.props}->>'serverId' = ${serverId}`))
+    let retired = 0
+    for (const n of rows) {
+      const p = n.props as EventProps
+      const start = new Date(p.start)
+      if (start < from || start >= to || seenKeys.has(p.key) || p.cancelled) continue
+      await this.db.update(nodes).set({ props: { ...p, cancelled: true }, updatedAt: new Date() }).where(eq(nodes.id, n.id))
+      const links = await this.db.select({ taskId: edges.fromId }).from(edges).where(and(eq(edges.toId, n.id), eq(edges.relation, 'scheduled_as')))
+      for (const l of links) {
+        await this.db.update(commitments).set({ status: 'dropped', updatedAt: new Date() }).where(and(eq(commitments.nodeId, l.taskId), inArray(commitments.status, OPEN)))
+      }
+      retired++
+    }
+    return retired
+  }
+
+  /**
+   * Adds a prep or follow-up task linked to a meeting. Prep is due 30 minutes before it starts,
+   * follow-up a day after it ends. `taskId` may be the meeting task or any task already linked to it.
+   */
+  async addLinkedTask(taskId: string, kind: 'prep' | 'followup', title?: string): Promise<CommitmentView | null> {
+    const ws = await this.loadWorkspace()
+    const m = ws.taskMeeting(taskId)
+    if (!m) return null
+    const ev = ws.node(m.eventId)
+    const p = ev?.props as EventProps | undefined
+    if (!ev || !p) return null
+    const due = kind === 'prep' ? new Date(new Date(p.start).getTime() - 30 * 60_000) : new Date(new Date(p.end).getTime() + 24 * 3_600_000)
+    const created = await this.createCommitment(
+      { title: title ?? `${kind === 'prep' ? 'Prep for' : 'Follow up on'} ${ev.title}`, dueAt: due.toISOString(), priority: 0 },
+      { by: 'user' },
+    )
+    await this.link(created.id, m.eventId, kind === 'prep' ? 'prepares_for' : 'follows_up')
+    const project = ws.taskProject(m.taskId ?? '')
+    if (project) await this.link(created.id, project.id, 'part_of')
+    return created
+  }
+
   /** Left column: ingested items grouped by system, sender or project. */
   async groupSources(by: SourceGrouping): Promise<SourceGroup[]> {
     const ws = await this.loadWorkspace()
@@ -386,6 +549,35 @@ export class Graph {
       waitingOn: ref(ws.out(id, 'assigned_to')[0]),
       project: proj ? { id: proj.id, name: proj.name } : null,
       messages: ws.out(id, 'mentioned_in').map((m) => ws.messageView(m)).filter((m): m is MessageView => !!m),
+      ...(await this.meetingContext(ws, id)),
+    }
+  }
+
+  private async meetingContext(ws: Awaited<ReturnType<Graph['loadWorkspace']>>, id: string) {
+    const m = ws.taskMeeting(id)
+    const ev = m ? ws.node(m.eventId) : undefined
+    if (!m || !ev) return { meeting: null, prep: [], followups: [] }
+    const p = ev.props as EventProps
+    const all = await this.listCommitments({ status: ALL, limit: 1000 })
+    const byId = new Map(all.map((t) => [t.id, t]))
+    const pick = (rel: string) => ws.into(m.eventId, rel).map((t) => byId.get(t)).filter((t): t is CommitmentView => !!t && t.status !== 'dropped')
+    return {
+      meeting: {
+        eventId: m.eventId,
+        taskId: m.taskId,
+        title: ev.title,
+        start: p.start,
+        end: p.end,
+        location: p.location,
+        url: p.url,
+        meetUrl: p.meetUrl,
+        attendees: p.attendees,
+        response: p.response,
+        calendar: p.calendar,
+        cancelled: !!p.cancelled,
+      },
+      prep: pick('prepares_for'),
+      followups: pick('follows_up'),
     }
   }
 
@@ -409,8 +601,8 @@ export class Graph {
    */
   private async loadWorkspace() {
     const [allNodes, allEdges, servers, live, me] = await Promise.all([
-      this.db.select().from(nodes).where(and(eq(nodes.userId, this.userId), inArray(nodes.kind, ['message', 'person', 'project', 'commitment']))),
-      this.db.select().from(edges).where(and(eq(edges.userId, this.userId), inArray(edges.relation, ['mentioned_in', 'sent_by', 'part_of', 'owed_to', 'assigned_to']))),
+      this.db.select().from(nodes).where(and(eq(nodes.userId, this.userId), inArray(nodes.kind, ['message', 'person', 'project', 'commitment', 'event']))),
+      this.db.select().from(edges).where(and(eq(edges.userId, this.userId), inArray(edges.relation, ['mentioned_in', 'sent_by', 'part_of', 'owed_to', 'assigned_to', 'scheduled_as', 'prepares_for', 'follows_up']))),
       this.db.select().from(mcpServers).where(eq(mcpServers.userId, this.userId)),
       this.db.select({ id: commitments.nodeId }).from(commitments).where(and(eq(commitments.userId, this.userId), inArray(commitments.status, OPEN))),
       this.db.select({ displayName: users.displayName }).from(users).where(eq(users.id, this.userId)).limit(1),
@@ -471,9 +663,19 @@ export class Graph {
       if (ch.type === 'dm') return list ? `DM with ${list}` : 'Direct message'
       return list ? `Group chat with ${list}` : 'Group chat'
     }
+    const taskMeeting = (taskId: string): { kind: 'meeting' | 'prep' | 'followup'; eventId: string; taskId: string | null; title: string } | null => {
+      for (const [rel, kind] of [['scheduled_as', 'meeting'], ['prepares_for', 'prep'], ['follows_up', 'followup']] as const) {
+        const ev = out(taskId, rel)[0]
+        const n = ev ? byId.get(ev) : undefined
+        if (ev && n) return { kind, eventId: ev, taskId: kind === 'meeting' ? taskId : (into(ev, 'scheduled_as')[0] ?? null), title: n.title }
+      }
+      return null
+    }
     return {
       messages,
       out,
+      into,
+      taskMeeting,
       node: (id: string) => byId.get(id),
       person: (id: string) => {
         const n = byId.get(id)
@@ -486,7 +688,11 @@ export class Graph {
       taskSystem: (taskId: string) => {
         const m = out(taskId, 'mentioned_in')[0]
         const v = m ? messageView(m) : null
-        return v ? v.system : null
+        if (v) return v.system
+        const ev = out(taskId, 'scheduled_as')[0]
+        const srvId = ev ? (byId.get(ev)?.props as EventProps | undefined)?.serverId : undefined
+        const srv = srvId ? serverById.get(srvId) : undefined
+        return srv ? { slug: srv.catalogSlug ?? 'google-calendar', label: srv.label } : null
       },
       taskProject: (taskId: string) => {
         const p = out(taskId, 'part_of')[0]

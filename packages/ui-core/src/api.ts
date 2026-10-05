@@ -58,12 +58,14 @@ export class ApiClient {
     sources: (groupBy: SourceGrouping) => this.call(SourceGroup.array(), 'GET', `/api/workspace/sources?groupBy=${groupBy}`),
     targets: (groupBy: SourceGrouping) => this.call(TargetGroup.array(), 'GET', `/api/workspace/targets?groupBy=${groupBy}`),
     task: (id: string) => this.call(TaskContext, 'GET', `/api/workspace/tasks/${id}`),
+    addLinked: (id: string, kind: 'prep' | 'followup', title?: string) => this.call(CommitmentView, 'POST', `/api/workspace/tasks/${id}/linked`, title ? { kind, title } : { kind }),
     conversation: (messageId: string) => this.call(Conversation, 'GET', `/api/workspace/messages/${messageId}/conversation`),
     draft: (messageId: string, taskId?: string) => this.call(DraftReply, 'POST', `/api/workspace/messages/${messageId}/draft`, taskId ? { taskId } : {}),
     reply: (messageId: string, body: string) => this.call(zod.object({ ok: zod.literal(true), to: zod.string() }), 'POST', `/api/workspace/messages/${messageId}/reply`, { body }),
   }
 
   calendar = {
+    sync: () => this.call(zod.object({ accounts: zod.array(zod.record(zod.string(), zod.unknown())) }), 'POST', '/api/calendar/sync'),
     events: (from: Date, to: Date) =>
       this.call(CalendarWindow, 'GET', `/api/calendar/events?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`),
   }

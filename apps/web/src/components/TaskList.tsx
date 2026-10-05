@@ -3,9 +3,9 @@ import type { CommitmentView, UpdateCommitment } from '@weftotum/schema'
 import { api } from '../api'
 import { Icon } from './Icon'
 import type { SourceFilter } from './SourcesPanel'
-import { fmtWhen, fromLocalInput, isOverdue, laterOptions, toLocalInput } from './time'
+import { fmtRange, fmtWhen, fromLocalInput, isOverdue, laterOptions, toLocalInput } from './time'
 
-export type Disposition = 'reply' | 'generate' | 'begin'
+export type Disposition = 'reply' | 'generate' | 'begin' | 'prep' | 'followup'
 
 /**
  * Center column: the ordered task list. Each row is editable inline and has a disposition rail on
@@ -27,8 +27,17 @@ export function TaskList(p: {
   const [showDone, setShowDone] = useState(false)
 
   const visible = (p.tasks ?? []).filter((t) => !p.filter || p.filter.taskIds.includes(t.id))
-  const proposed = visible.filter((t) => t.status === 'proposed')
-  const active = visible.filter((t) => t.status !== 'proposed')
+  // Prep and follow-ups nest under their meeting when the meeting is in the list
+  const meetingRows = new Map(visible.filter((t) => t.kind === 'meeting' && t.meetingId).map((t) => [t.meetingId!, t.id]))
+  const childrenOf = new Map<string, CommitmentView[]>()
+  for (const t of visible) {
+    const parent = (t.kind === 'prep' || t.kind === 'followup') && t.meetingId ? meetingRows.get(t.meetingId) : undefined
+    if (parent) childrenOf.set(parent, [...(childrenOf.get(parent) ?? []), t])
+  }
+  const nested = new Set([...childrenOf.values()].flat().map((t) => t.id))
+  const proposed = visible.filter((t) => t.status === 'proposed' && !nested.has(t.id))
+  const active = visible.filter((t) => t.status !== 'proposed' && !nested.has(t.id))
+  const [editId, setEditId] = useState<string | null>(null)
 
   async function add(e: FormEvent) {
     e.preventDefault()
@@ -42,9 +51,20 @@ export function TaskList(p: {
 
   const update = (id: string, patch: UpdateCommitment) => api.commitments.update(id, patch).then(p.onChanged, (e) => setError(String(e)))
 
-  const row = (t: CommitmentView) => (
-    <TaskRow key={t.id} t={t} selected={p.selectedId === t.id} onSelect={() => p.onSelect(t.id)} update={(patch) => update(t.id, patch)} onDisposition={(d) => p.onDisposition(t, d)} sourceUrl={p.sourceUrl(t)} />
+  const addLinked = async (t: CommitmentView, kind: 'prep' | 'followup') => {
+    try {
+      const created = await api.workspace.addLinked(t.id, kind)
+      setEditId(created.id)
+      p.onChanged()
+    } catch (err) { setError(String(err)) }
+  }
+
+  const one = (t: CommitmentView, child = false) => (
+    <TaskRow key={t.id} t={t} child={child} selected={p.selectedId === t.id} startEditing={editId === t.id} onEditDone={() => setEditId(null)}
+      onSelect={() => p.onSelect(t.id)} update={(patch) => update(t.id, patch)}
+      onDisposition={(d) => (d === 'prep' || d === 'followup' ? void addLinked(t, d) : p.onDisposition(t, d))} sourceUrl={p.sourceUrl(t)} />
   )
+  const row = (t: CommitmentView) => [one(t), ...(childrenOf.get(t.id) ?? []).map((c) => one(c, true))]
 
   return (
     <section className="panel center" aria-labelledby="tasks-heading">
@@ -102,27 +122,41 @@ export function TaskList(p: {
   )
 }
 
-function TaskRow({ t, selected, onSelect, update, onDisposition, sourceUrl }: {
+function TaskRow({ t, child, selected, startEditing, onEditDone, onSelect, update, onDisposition, sourceUrl }: {
   t: CommitmentView
+  child: boolean
+  startEditing: boolean
+  onEditDone: () => void
   selected: boolean
   onSelect: () => void
   update: (patch: UpdateCommitment) => Promise<unknown>
   onDisposition: (d: Disposition) => void
   sourceUrl: string | null
 }) {
-  const [editing, setEditing] = useState(false)
+  const [editing, setEditingState] = useState(startEditing)
+  useEffect(() => { if (startEditing) setEditingState(true) }, [startEditing])
+  const setEditing = (v: boolean) => { setEditingState(v); if (!v) onEditDone() }
   const [later, setLater] = useState(false)
   const proposed = t.status === 'proposed'
+  const meeting = t.kind === 'meeting'
+  const linkedToMeeting = meeting || t.kind === 'prep' || t.kind === 'followup'
   const hasConversation = !!t.source && ['gmail', 'google-chat'].includes(t.source.slug)
 
   if (editing) return <TaskEditor t={t} onDone={() => setEditing(false)} update={update} />
 
   return (
-    <li className={`task${selected ? ' selected' : ''}${proposed ? ' proposed' : ''}${t.status === 'in_progress' ? ' working' : ''}`}>
+    <li className={`task${selected ? ' selected' : ''}${proposed ? ' proposed' : ''}${t.status === 'in_progress' ? ' working' : ''}${meeting ? ' meeting' : ''}${child ? ' child' : ''}`}>
       <div className="task-main" onClick={onSelect}>
-        <button className="title as-text" onClick={(e) => { e.stopPropagation(); setEditing(true) }} title="Edit">{t.title}</button>
+        <button className="title as-text" onClick={(e) => { e.stopPropagation(); setEditing(true) }} title="Edit">
+          {meeting && <span className="kind-icon" aria-label="Meeting"><Icon name="calendar" size={13} /></span>}
+          {t.kind === 'prep' && <span className="kind-tag">Prep</span>}
+          {t.kind === 'followup' && <span className="kind-tag">Follow-up</span>}
+          {t.title}
+        </button>
         <span className="meta small">
-          {t.dueAt && <span className={isOverdue(t.dueAt) ? 'alert' : ''}>{isOverdue(t.dueAt) ? 'overdue · ' : 'due '}{fmtWhen(t.dueAt)}</span>}
+          {meeting && t.startsAt && <span className={t.endsAt && isOverdue(t.endsAt) ? 'muted' : ''}>{fmtRange(t.startsAt, t.endsAt)}</span>}
+          {!meeting && t.dueAt && <span className={isOverdue(t.dueAt) ? 'alert' : ''}>{isOverdue(t.dueAt) ? 'overdue · ' : 'due '}{fmtWhen(t.dueAt)}</span>}
+          {!child && (t.kind === 'prep' || t.kind === 'followup') && t.meetingTitle && <span className="badge">for {t.meetingTitle}</span>}
           {t.source && <span className="badge">{t.source.label}</span>}
           {t.project && <span className="badge project">{t.project}</span>}
           {t.status === 'in_progress' && <span className="badge ok">in progress</span>}
@@ -139,7 +173,7 @@ function TaskRow({ t, selected, onSelect, update, onDisposition, sourceUrl }: {
         ) : (
           <button className="icon ok" aria-label={`Mark ${t.title} complete`} title="Mark as complete" onClick={() => update({ status: 'done' })}><Icon name="check" size={14} /></button>
         )}
-        <span className="menu-anchor">
+        {!meeting && <span className="menu-anchor">
           <button className="icon" aria-label={`Move ${t.title} to later`} aria-expanded={later} title="Move to later" onClick={() => setLater(!later)}><Icon name="clock" size={14} /></button>
           {later && (
             <span className="menu" role="menu">
@@ -148,11 +182,13 @@ function TaskRow({ t, selected, onSelect, update, onDisposition, sourceUrl }: {
               ))}
             </span>
           )}
-        </span>
+        </span>}
         {sourceUrl && <a className="icon" href={sourceUrl} target="_blank" rel="noreferrer" aria-label={`Open ${t.title} in source app`} title="Open in source app"><Icon name="external" size={14} /></a>}
         {hasConversation && <button className="icon" aria-label={`Reply here about ${t.title}`} title="Reply here" onClick={() => onDisposition('reply')}><Icon name="reply" size={14} /></button>}
         {hasConversation && <button className="icon" aria-label={`Generate a response for ${t.title}`} title="Generate proposed response" onClick={() => onDisposition('generate')}><Icon name="sparkle" size={14} /></button>}
-        {!proposed && <button className="icon" aria-label={`Begin ${t.title}`} title="Begin task (Pomodoro)" onClick={() => onDisposition('begin')}><Icon name="play" size={14} /></button>}
+        {linkedToMeeting && <button className="icon" aria-label={`Add prep for ${t.meetingTitle ?? t.title}`} title="Add prep" onClick={() => onDisposition('prep')}><Icon name="prep" size={14} /></button>}
+        {linkedToMeeting && <button className="icon" aria-label={`Add follow-up for ${t.meetingTitle ?? t.title}`} title="Add follow-up" onClick={() => onDisposition('followup')}><Icon name="followup" size={14} /></button>}
+        {!proposed && !meeting && <button className="icon" aria-label={`Begin ${t.title}`} title="Begin task (Pomodoro)" onClick={() => onDisposition('begin')}><Icon name="play" size={14} /></button>}
         <button className="icon" aria-label={`Edit ${t.title}`} title="Edit" onClick={() => setEditing(true)}><Icon name="edit" size={14} /></button>
       </div>
     </li>

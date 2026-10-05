@@ -2,7 +2,7 @@ import { eq } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { zValidator } from '@hono/zod-validator'
 import { z } from 'zod'
-import { SendReply, SourceGrouping, mcpServers, users, type Conversation } from '@weftotum/schema'
+import { AddLinkedTask, SendReply, SourceGrouping, mcpServers, users, type Conversation } from '@weftotum/schema'
 import { catalogEntry, chatConversation, gmailConversation, googleAccessToken, loadGoogleTokens, sendChatReply, sendGmailReply } from '@weftotum/mcp'
 import { ReplyDrafter } from '@weftotum/agents'
 import type { Deps } from '../deps'
@@ -47,6 +47,12 @@ export function workspaceRoutes(deps: Deps) {
     .get('/tasks/:id', async (c) => {
       const ctx = await deps.graphFor(c.get('user').id).taskContext(c.req.param('id'))
       return ctx ? c.json(ctx) : c.json({ error: 'not found' }, 404)
+    })
+    /** Adds a prep or follow-up task linked to the meeting behind this task. */
+    .post('/tasks/:id/linked', zValidator('json', AddLinkedTask), async (c) => {
+      const body = c.req.valid('json')
+      const created = await deps.graphFor(c.get('user').id).addLinkedTask(c.req.param('id'), body.kind, body.title)
+      return created ? c.json(created, 201) : c.json({ error: 'this task is not linked to a meeting' }, 404)
     })
     .get('/messages/:id/conversation', async (c) => {
       const r = await resolve(c.get('user').id, c.req.param('id'))

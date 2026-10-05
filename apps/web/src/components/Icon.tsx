@@ -10,6 +10,10 @@ const paths: Record<string, string> = {
   list: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01',
   edit: 'M4 20h4L19 9l-4-4L4 16zM14 6l4 4',
   undo: 'M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3',
+  prep: 'M9 4h6v3H9zM7 5H5v15h14V5h-2M9 12h6M9 16h4',
+  followup: 'M4 12h12M12 6l6 6-6 6M20 5v14',
+  video: 'M3 7h12v10H3zM15 10l6-3v10l-6-3',
+  calendar: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4',
 }
 
 export function Icon({ name, size = 16 }: { name: keyof typeof paths | string; size?: number }) {

@@ -4,12 +4,24 @@ import { zValidator } from '@hono/zod-validator'
 import { z } from 'zod'
 import { mcpServers, type CalendarWindow } from '@weftotum/schema'
 import { calendarEvents, dedupeEvents, googleAccessToken, loadGoogleTokens, type CalEvent } from '@weftotum/mcp'
+import { syncCalendar } from '@weftotum/agents'
 import type { Deps } from '../deps'
 import type { AppEnv } from '../auth/middleware'
 
 /** Events across every connected Google Calendar account, for one window of time (max 31 days). */
 export function calendarRoutes(deps: Deps) {
-  return new Hono<AppEnv>().get(
+  return new Hono<AppEnv>()
+  /** Turns calendar events into meeting tasks for every connected Calendar account. No model calls. */
+  .post('/sync', async (c) => {
+    const user = c.get('user')
+    const conns = await deps.db.select().from(mcpServers).where(and(eq(mcpServers.userId, user.id), eq(mcpServers.catalogSlug, 'google-calendar')))
+    const out = await Promise.all(conns.map(async (s) => {
+      try { return { account: s.label, ...(await syncCalendar({ db: deps.db, vault: deps.vault, userId: user.id, server: s })) } }
+      catch (err) { return { account: s.label, error: err instanceof Error ? err.message : String(err) } }
+    }))
+    return c.json({ accounts: out })
+  })
+  .get(
     '/events',
     zValidator('query', z.object({ from: z.iso.datetime(), to: z.iso.datetime() }).refine((q) => {
       const span = Date.parse(q.to) - Date.parse(q.from)
@@ -19,6 +31,18 @@ export function calendarRoutes(deps: Deps) {
       const user = c.get('user')
       const { from, to } = c.req.valid('query')
       const conns = await deps.db.select().from(mcpServers).where(and(eq(mcpServers.userId, user.id), eq(mcpServers.catalogSlug, 'google-calendar')))
+
+      // Inside the synced range (yesterday through two weeks out) the stored events are current to
+      // the last sync, which runs every ten minutes; serve those instead of waiting on Google.
+      const syncedFrom = new Date(); syncedFrom.setHours(0, 0, 0, 0); syncedFrom.setDate(syncedFrom.getDate() - 1)
+      const syncedTo = new Date(syncedFrom.getTime() + 15 * 86_400_000)
+      const fresh = conns.length > 0 && conns.every((s) => s.lastSyncedAt && Date.now() - s.lastSyncedAt.getTime() < 30 * 60_000)
+      if (fresh && new Date(from) >= syncedFrom && new Date(to) <= syncedTo) {
+        const events = await deps.graphFor(user.id).eventsBetween(new Date(from), new Date(to))
+        const view: CalendarWindow = { events, errors: [], connected: conns.length }
+        return c.json(view)
+      }
+
       const all: CalEvent[] = []
       const errors: CalendarWindow['errors'] = []
       await Promise.all(

@@ -4,7 +4,7 @@ import { ApiError } from '@weftotum/ui-core'
 import { api } from '../api'
 import { Icon } from './Icon'
 import { GROUPINGS, Segmented } from './Segmented'
-import { fmtWhen } from './time'
+import { fmtRange, fmtWhen } from './time'
 
 export type WorkspaceMode = 'task' | SourceGrouping
 export type Pomodoro = { taskId: string; phase: 'focus' | 'break'; endsAt: number; paused: number | null }
@@ -108,11 +108,12 @@ function TaskView(p: Parameters<typeof Workspace>[0]) {
             {ctx.waitingOn && <><dt>Waiting on</dt><dd>{ctx.waitingOn.name}{ctx.waitingOn.email && <span className="muted"> · {ctx.waitingOn.email}</span>}</dd></>}
             {ctx.project && <><dt>Project</dt><dd>{ctx.project.name}</dd></>}
             {ctx.messages[0] && <><dt>Via</dt><dd>{ctx.messages[0].system.label}</dd></>}
-            {!ctx.messages.length && <><dt>Source</dt><dd>Added by you</dd></>}
+            {!ctx.messages.length && !ctx.meeting && <><dt>Source</dt><dd>Added by you</dd></>}
           </dl>
           {ctx.task.summary && <p className="small">{ctx.task.summary}</p>}
           {ctx.evidence && <blockquote className="small">“{ctx.evidence}”</blockquote>}
           {p.pomodoro?.taskId === ctx.task.id && <PomodoroTimer value={p.pomodoro} onChange={p.onPomodoro} />}
+          {ctx.meeting && <MeetingCard ctx={ctx} onSelectTask={p.onSelectTask} onChanged={p.onChanged} />}
           {ctx.messages.length > 1 && (
             <div className="row wrap small">
               {ctx.messages.map((m) => <button key={m.id} className={activeMessage === m.id ? 'primary' : ''} onClick={() => setActiveMessage(m.id)}>{m.title}</button>)}
@@ -121,6 +122,43 @@ function TaskView(p: Parameters<typeof Workspace>[0]) {
         </div>
       )}
       {activeMessage && <ConversationView messageId={activeMessage} taskId={p.taskId} intent={p.intent} onSent={p.onChanged} />}
+    </div>
+  )
+}
+
+function MeetingCard({ ctx, onSelectTask, onChanged }: { ctx: TaskContext; onSelectTask: (id: string) => void; onChanged: () => void }) {
+  const m = ctx.meeting!
+  const [busy, setBusy] = useState(false)
+  const add = async (kind: 'prep' | 'followup') => {
+    setBusy(true)
+    try { const t = await api.workspace.addLinked(ctx.task.id, kind); onChanged(); onSelectTask(t.id) } finally { setBusy(false) }
+  }
+  const item = (t: CommitmentView) => (
+    <li key={t.id}>
+      <button className={`message${t.id === ctx.task.id ? ' selected' : ''}`} onClick={() => onSelectTask(t.id)}>
+        <span className={`truncate${t.status === 'done' ? ' done-text' : ''}`}>{t.title}</span>
+        <span className="muted small">{t.status === 'done' ? `done ${fmtWhen(t.completedAt)}` : t.dueAt ? `due ${fmtWhen(t.dueAt)}` : t.status}</span>
+      </button>
+    </li>
+  )
+  return (
+    <div className="meeting-card">
+      <div className="row between">
+        <span className="small strong"><Icon name="calendar" size={13} /> {fmtRange(m.start, m.end)}</span>
+        {m.cancelled && <span className="pill err small">cancelled</span>}
+      </div>
+      {m.taskId && m.taskId !== ctx.task.id && <button className="link small" onClick={() => onSelectTask(m.taskId!)}>{m.title}</button>}
+      <div className="small muted">{m.calendar}{m.attendees > 1 ? ` · ${m.attendees} people` : ''}{m.location ? ` · ${m.location}` : ''}{m.response === 'needsAction' ? ' · not yet answered' : ''}</div>
+      <div className="row wrap">
+        {m.meetUrl && <a className="small" href={m.meetUrl} target="_blank" rel="noreferrer"><Icon name="video" size={13} /> Join</a>}
+        {m.url && <a className="small" href={m.url} target="_blank" rel="noreferrer">Open in Google Calendar</a>}
+      </div>
+      <div className="linked">
+        <div className="row between"><span className="section-label">Prep</span><button className="small" disabled={busy} onClick={() => void add('prep')}>Add prep</button></div>
+        <ul className="messages flush">{ctx.prep.map(item)}{ctx.prep.length === 0 && <li className="muted small">None yet.</li>}</ul>
+        <div className="row between"><span className="section-label">Follow-ups</span><button className="small" disabled={busy} onClick={() => void add('followup')}>Add follow-up</button></div>
+        <ul className="messages flush">{ctx.followups.map(item)}{ctx.followups.length === 0 && <li className="muted small">None yet.</li>}</ul>
+      </div>
     </div>
   )
 }

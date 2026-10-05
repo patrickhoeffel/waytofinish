@@ -37,6 +37,14 @@ export function HomePage() {
   }, [])
   useEffect(reload, [reload])
 
+  // Calendar meetings become tasks: sync on load and every ten minutes (no model calls involved)
+  useEffect(() => {
+    const run = () => api.calendar.sync().then(reload, () => {})
+    void run()
+    const t = setInterval(run, 10 * 60_000)
+    return () => clearInterval(t)
+  }, [reload])
+
   // Source links for the "Open in source app" disposition, from the task's first message
   useEffect(() => {
     if (!tasks) return
@@ -55,14 +63,14 @@ export function HomePage() {
       if (t.status !== 'in_progress') await api.commitments.update(t.id, { status: 'in_progress' })
       setPomodoro({ taskId: t.id, phase: 'focus', endsAt: Date.now() + 25 * 60_000, paused: null })
       reload()
-    } else {
+    } else if (d === 'reply' || d === 'generate') {
       setIntent({ kind: d, nonce: Date.now() })
     }
   }
 
   return (
     <div className="home">
-      <CalendarStrip tasks={tasks ?? []} onSelectTask={selectTask} />
+      <CalendarStrip tasks={tasks ?? []} onSelectTask={selectTask} version={version} />
       <div className="tabs" role="tablist" aria-label="Columns">
         {(['sources', 'tasks', 'workspace'] as const).map((t) => (
           <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{t[0]!.toUpperCase() + t.slice(1)}</button>

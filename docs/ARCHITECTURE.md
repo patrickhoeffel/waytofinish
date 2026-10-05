@@ -105,6 +105,15 @@ de-duplicated when the same meeting sits on several calendars; declined and canc
 hidden, unanswered invites are dashed. Clicking an event shows time, place, people, the video link,
 and a link to Google Calendar. The strip collapses and remembers it.
 
+**Meetings.** Calendar sync (every ten minutes while the app is open, no model calls) stores each
+event from yesterday through two weeks out as an `event` node. Every timed event you have not declined
+becomes its own meeting task, linked `scheduled_as`; it moves when the meeting moves, is renamed with it
+unless you retitled it, is dropped if the meeting disappears, and moves to Completed when it ends.
+Prep and follow-ups are separate tasks linked `prepares_for` / `follows_up` to the same event, due 30
+minutes before and a day after by default. The task list nests them under their meeting; the workspace
+shows the meeting with its prep and follow-ups. The strip draws from the stored events (instant) and
+only asks Google for weeks outside the synced range.
+
 Narrow screens (under 1024px) show one column at a time with tabs.
 
 ## Themes

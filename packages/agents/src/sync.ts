@@ -1,7 +1,7 @@
 import { and, eq } from 'drizzle-orm'
 import type { Db } from '@weftotum/db'
 import { Graph } from '@weftotum/graph'
-import { ADAPTERS, chatViaRest, connect, gmailViaRest, googleAccessToken, googleProfileName, isPreviewGated, loadGoogleTokens, type CredentialVault, type FetchedItem } from '@weftotum/mcp'
+import { ADAPTERS, calendarEvents, chatViaRest, connect, gmailViaRest, googleAccessToken, googleProfileName, isPreviewGated, loadGoogleTokens, type CredentialVault, type FetchedItem } from '@weftotum/mcp'
 import { mcpServers, users, type SyncResult } from '@weftotum/schema'
 import type { CommitmentExtractor } from './extractor'
 import { ingestItem } from './index'
@@ -23,6 +23,7 @@ export async function syncConnection(o: {
 }): Promise<SyncResult> {
   const [server] = await o.db.select().from(mcpServers).where(and(eq(mcpServers.id, o.serverId), eq(mcpServers.userId, o.userId))).limit(1)
   if (!server) throw new Error('connection not found')
+  if (server.catalogSlug === 'google-calendar') return syncCalendar({ ...o, server })
   const adapter = server.catalogSlug ? ADAPTERS[server.catalogSlug] : undefined
   if (!adapter) throw new Error(`no ingestion for ${server.catalogSlug ?? 'custom servers'} yet`)
   let [u] = await o.db.select().from(users).where(eq(users.id, o.userId)).limit(1)
@@ -95,5 +96,45 @@ export async function syncConnection(o: {
   if (result.errors.length === 0) {
     await o.db.update(mcpServers).set({ lastSyncedAt: startedAt, updatedAt: new Date() }).where(eq(mcpServers.id, server.id))
   }
+  return result
+}
+
+/**
+ * Calendar sync needs no model: every event you have not declined, from yesterday through the next
+ * two weeks, is stored as an event node, and each timed one gets its own meeting task. Meetings that
+ * have ended move to Completed. Events that disappear from the
+ * window drop their meeting task. Reported as fetched events and newly created meeting tasks.
+ */
+export async function syncCalendar(o: { db: Db; vault: CredentialVault; userId: string; server: typeof mcpServers.$inferSelect; days?: number }): Promise<SyncResult> {
+  const token = await googleAccessToken(o.vault, o.userId, o.server.id)
+  const account = (await loadGoogleTokens(o.vault, o.userId, o.server.id))?.email ?? o.server.label
+  if (!token) throw new Error('this Calendar connection needs to sign in again')
+  const from = new Date(Date.now() - 86_400_000)
+  from.setHours(0, 0, 0, 0)
+  const to = new Date(from.getTime() + (1 + (o.days ?? 14)) * 86_400_000)
+  const events = await calendarEvents({ token, account, from, to })
+
+  const graph = new Graph(o.db, o.userId)
+  const seen = new Set<string>()
+  const result: SyncResult = { fetched: events.length, proposed: 0, duplicates: 0, skipped: 0, errors: [] }
+  for (const e of events) {
+    // The same recurring series repeats its iCalUID, so the instance start is part of the key
+    const key = `${e.iCalUID ?? e.id}|${e.start}`
+    if (seen.has(key)) { result.duplicates++; continue }
+    seen.add(key)
+    try {
+      const r = await graph.upsertEvent({
+        key, serverId: o.server.id, title: e.title, start: e.start, end: e.end, location: e.location, url: e.url,
+        meetUrl: e.meetUrl, attendees: e.attendees, response: e.response, calendar: e.calendar.name,
+        allDay: e.allDay, account: e.calendar.account, color: e.calendar.color,
+      })
+      if (r.created) result.proposed++
+    } catch (err) {
+      result.errors.push(`${e.title}: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+  result.skipped = await graph.retireMissingEvents(o.server.id, from, to, seen)
+  await graph.completeEndedMeetings()
+  if (result.errors.length === 0) await o.db.update(mcpServers).set({ lastSyncedAt: new Date(), updatedAt: new Date() }).where(eq(mcpServers.id, o.server.id))
   return result
 }

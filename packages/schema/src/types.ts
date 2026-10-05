@@ -43,6 +43,11 @@ export const CommitmentView = z.object({
   /** Where it came from, for the badge on the task list; null for tasks the user typed in */
   source: z.object({ slug: z.string(), label: z.string() }).nullable().optional(),
   project: z.string().nullable().optional(),
+  /** meeting: the calendar event itself; prep / followup: linked to a meeting; task: anything else */
+  kind: z.enum(['task', 'meeting', 'prep', 'followup']).optional(),
+  /** The event node this task is, or prepares for, or follows up */
+  meetingId: z.uuid().nullable().optional(),
+  meetingTitle: z.string().nullable().optional(),
 })
 export type CommitmentView = z.infer<typeof CommitmentView>
 
@@ -240,6 +245,25 @@ export type TargetGroup = z.infer<typeof TargetGroup>
 
 export const PersonRef = z.object({ id: z.uuid(), name: z.string(), email: z.string().nullable() })
 
+export const MeetingView = z.object({
+  eventId: z.uuid(),
+  taskId: z.uuid().nullable(),
+  title: z.string(),
+  start: z.string(),
+  end: z.string(),
+  location: z.string().nullable(),
+  url: z.string().nullable(),
+  meetUrl: z.string().nullable(),
+  attendees: z.number().int(),
+  response: z.string().nullable(),
+  calendar: z.string(),
+  cancelled: z.boolean(),
+})
+export type MeetingView = z.infer<typeof MeetingView>
+
+export const AddLinkedTask = z.object({ kind: z.enum(['prep', 'followup']), title: z.string().trim().min(1).max(500).optional() })
+export type AddLinkedTask = z.infer<typeof AddLinkedTask>
+
 export const TaskContext = z.object({
   task: CommitmentView,
   direction: z.enum(['i_owe', 'owed_to_me']).nullable(),
@@ -248,6 +272,10 @@ export const TaskContext = z.object({
   waitingOn: PersonRef.nullable(),
   project: z.object({ id: z.uuid(), name: z.string() }).nullable(),
   messages: z.array(MessageView),
+  /** The meeting this task is, prepares for, or follows up, with everything linked to it */
+  meeting: MeetingView.nullable(),
+  prep: z.array(CommitmentView),
+  followups: z.array(CommitmentView),
 })
 export type TaskContext = z.infer<typeof TaskContext>
 
