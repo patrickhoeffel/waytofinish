@@ -70,6 +70,15 @@ export type ExtractResult =
   | { ok: true; commitments: ExtractedItem[]; usage?: { input: number; cached: number; output: number } }
   | { ok: false; reason: 'refused' | 'unparseable' | 'too_long' | 'truncated'; detail?: string }
 
+/**
+ * Keys scoped to a user rather than a workspace must name the workspace on every request. The SDK
+ * only reads ANTHROPIC_WORKSPACE_ID for profile and federation credentials, so it is sent here.
+ */
+export function createAnthropicClient(env: Record<string, string | undefined> = process.env): Anthropic {
+  const workspace = env.ANTHROPIC_WORKSPACE_ID
+  return new Anthropic(workspace ? { defaultHeaders: { 'anthropic-workspace-id': workspace } } : {})
+}
+
 export const DEFAULT_EXTRACTION_MODEL = 'claude-opus-5-5'
 
 export class CommitmentExtractor {
@@ -79,7 +88,7 @@ export class CommitmentExtractor {
   private readonly maxChars: number
 
   constructor(o: ExtractorOptions = {}) {
-    this.client = o.client ?? new Anthropic()
+    this.client = o.client ?? createAnthropicClient()
     this.model = o.model ?? DEFAULT_EXTRACTION_MODEL
     // Set explicitly: Opus 5.5 defaults to medium, other models to high
     this.effort = o.effort ?? 'medium'
