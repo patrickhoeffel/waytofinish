@@ -32,7 +32,10 @@ export const IngestItemInput = z.object({
   text: z.string(),
   raw: z.unknown().optional(),
   meta: z
-    .object({ threadKey: z.string(), subject: z.string().optional(), from: z.string().optional(), conversation: z.string().optional(), snippet: z.string().optional() })
+    .object({
+      threadKey: z.string(), subject: z.string().optional(), from: z.string().optional(), conversation: z.string().optional(), snippet: z.string().optional(),
+      channel: z.object({ id: z.string(), name: z.string().nullable(), type: z.enum(['space', 'group', 'dm']) }).optional(),
+    })
     .optional(),
 })
 export type IngestItemInput = z.infer<typeof IngestItemInput>
@@ -77,6 +80,7 @@ export const ingestItem: Agent<IngestItemInput, IngestOutcome> = {
       from: input.meta?.from,
       conversation: input.meta?.conversation,
       snippet: input.meta?.snippet ?? input.text.slice(0, 280),
+      channel: input.meta?.channel,
     })
 
     const keep = result.commitments.filter((c) => c.confidence >= MIN_CONFIDENCE)

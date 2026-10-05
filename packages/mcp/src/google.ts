@@ -52,6 +52,8 @@ export type StoredGoogleTokens = {
   expires_at: number
   scope: string
   email: string
+  /** Google account display name, when the profile scope returned one */
+  name?: string
 }
 
 export function pkcePair() {
@@ -113,9 +115,9 @@ export async function exchangeGoogleCode(
   })
   if (!t.refresh_token) throw new GoogleAuthError('no_refresh_token', 'Google did not return a refresh token')
   const info = await fetchFn('https://openidconnect.googleapis.com/v1/userinfo', { headers: { authorization: `Bearer ${t.access_token}` } })
-  const { email } = (await info.json()) as { email?: string }
+  const { email, name } = (await info.json()) as { email?: string; name?: string }
   if (!email) throw new GoogleAuthError('no_email', 'could not read the account email')
-  return { access_token: t.access_token, refresh_token: t.refresh_token, expires_at: Date.now() + t.expires_in * 1000, scope: t.scope, email }
+  return { access_token: t.access_token, refresh_token: t.refresh_token, expires_at: Date.now() + t.expires_in * 1000, scope: t.scope, email, ...(name ? { name } : {}) }
 }
 
 export async function saveGoogleTokens(vault: CredentialVault, userId: string, serverId: string, t: StoredGoogleTokens) {
@@ -152,4 +154,11 @@ export async function googleAccessToken(
   const next: StoredGoogleTokens = { ...t, access_token: r.access_token, expires_at: Date.now() + r.expires_in * 1000, scope: r.scope ?? t.scope }
   await saveGoogleTokens(vault, userId, serverId, next)
   return next.access_token
+}
+
+/** The signed-in account's display name, for connections made before it was recorded. */
+export async function googleProfileName(token: string, fetchFn: FetchLike = fetch): Promise<string | null> {
+  const res = await fetchFn('https://openidconnect.googleapis.com/v1/userinfo', { headers: { authorization: `Bearer ${token}` } })
+  if (!res.ok) return null
+  return ((await res.json()) as { name?: string }).name ?? null
 }

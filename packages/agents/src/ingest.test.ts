@@ -150,6 +150,21 @@ describe('ingestItem', () => {
     expect(senders).toEqual(['Dana Ruiz', 'Pat'])
   })
 
+  it('shows each Chat space, group chat and DM as its own source', async () => {
+    await db.update(users).set({ displayName: 'Pat' }).where(eq(users.id, userId))
+    const extractor = new CommitmentExtractor({ client: stubClient({ commitments: [] }).client })
+    const chat = (id: string, from: string, channel: { id: string; name: string | null; type: 'space' | 'group' | 'dm' }) =>
+      ingestItem.run({ userId, user, graph, extractor }, { serverId: null, source: 'google-chat', externalId: `${channel.id}/messages/${id}`, observedAt: '2026-10-05T10:00:00Z', text: 'hi', meta: { threadKey: `${channel.id}/messages/${id}`, from, channel } })
+    await chat('1', 'Sam Lee', { id: 'spaces/LAUNCH', name: 'Launch', type: 'space' })
+    await chat('2', 'Joseph Lee', { id: 'spaces/GRP', name: null, type: 'group' })
+    await chat('3', 'Sanjay Mehta', { id: 'spaces/GRP', name: null, type: 'group' })
+    await chat('4', 'Pat', { id: 'spaces/GRP', name: null, type: 'group' })
+    await chat('5', 'Pat', { id: 'spaces/DM1', name: null, type: 'dm' })
+    await chat('6', 'Ana Ruiz', { id: 'spaces/DM1', name: null, type: 'dm' })
+    const labels = (await graph.groupSources('system')).filter((g) => g.sublabel?.startsWith('google-chat') || g.sublabel?.startsWith('Google Chat')).map((g) => [g.label, g.messages.length])
+    expect(labels.sort()).toEqual([['DM with Ana Ruiz', 2], ['Group chat with Joseph Lee, Sanjay Mehta', 3], ['Launch', 1]])
+  })
+
   it('extracts an item with no commitments only once', async () => {
     const empty = stubClient({ commitments: [] })
     const quiet = { ...item, externalId: 'newsletter-7' }

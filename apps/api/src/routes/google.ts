@@ -1,9 +1,9 @@
 import { randomBytes } from 'node:crypto'
-import { and, eq, gt, ne } from 'drizzle-orm'
+import { and, eq, gt, isNull, ne } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { zValidator } from '@hono/zod-validator'
 import { z } from 'zod'
-import { mcpServers, oauthFlows } from '@weftotum/schema'
+import { mcpServers, oauthFlows, users } from '@weftotum/schema'
 import {
   GOOGLE_MCP_ENDPOINT, GOOGLE_SCOPES, catalogEntry, exchangeGoogleCode, googleAuthUrl, loadGoogleTokens, pkcePair, saveGoogleTokens,
 } from '@weftotum/mcp'
@@ -108,6 +108,7 @@ export function googleCallbackRoutes(deps: Deps) {
       if (existing) await deps.db.delete(mcpServers).where(eq(mcpServers.id, server.id))
 
       await saveGoogleTokens(deps.vault, flow.userId, target.id, tokens)
+      if (tokens.name) await deps.db.update(users).set({ displayName: tokens.name }).where(and(eq(users.id, flow.userId), isNull(users.displayName)))
       const [labelled] = await deps.db.update(mcpServers).set({ label: tokens.email, updatedAt: new Date() }).where(eq(mcpServers.id, target.id)).returning()
       const checked = await refreshStatus(deps, labelled ?? target, redirectUri)
       await deps.audit(flow.userId, 'user', 'mcp.server.authorized', target.id, { provider: 'google', catalogSlug: target.catalogSlug, account: tokens.email })

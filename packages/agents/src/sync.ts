@@ -1,7 +1,7 @@
 import { and, eq } from 'drizzle-orm'
 import type { Db } from '@weftotum/db'
 import { Graph } from '@weftotum/graph'
-import { ADAPTERS, chatViaRest, connect, gmailViaRest, googleAccessToken, isPreviewGated, loadGoogleTokens, type CredentialVault, type FetchedItem } from '@weftotum/mcp'
+import { ADAPTERS, chatViaRest, connect, gmailViaRest, googleAccessToken, googleProfileName, isPreviewGated, loadGoogleTokens, type CredentialVault, type FetchedItem } from '@weftotum/mcp'
 import { mcpServers, users, type SyncResult } from '@weftotum/schema'
 import type { CommitmentExtractor } from './extractor'
 import { ingestItem } from './index'
@@ -25,8 +25,15 @@ export async function syncConnection(o: {
   if (!server) throw new Error('connection not found')
   const adapter = server.catalogSlug ? ADAPTERS[server.catalogSlug] : undefined
   if (!adapter) throw new Error(`no ingestion for ${server.catalogSlug ?? 'custom servers'} yet`)
-  const [u] = await o.db.select().from(users).where(eq(users.id, o.userId)).limit(1)
+  let [u] = await o.db.select().from(users).where(eq(users.id, o.userId)).limit(1)
   if (!u) throw new Error('user not found')
+  // The user's own name lets the extractor tell "I" from others and lets chat channels leave you out
+  if (!u.displayName && server.catalogSlug && ['gmail', 'google-chat'].includes(server.catalogSlug)) {
+    const token = await googleAccessToken(o.vault, o.userId, server.id).catch(() => null)
+    const name = token ? await googleProfileName(token).catch(() => null) : null
+    if (name) [u] = await o.db.update(users).set({ displayName: name }).where(eq(users.id, u.id)).returning()
+    if (!u) throw new Error('user not found')
+  }
 
   const startedAt = new Date()
   const max = o.max ?? 25

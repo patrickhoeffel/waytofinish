@@ -13,7 +13,7 @@ export type FetchedItem = {
   text: string
   raw?: unknown
   /** What the workspace shows and groups by. `threadKey` identifies the conversation across updates. */
-  meta?: { threadKey: string; subject?: string; from?: string; conversation?: string; snippet?: string }
+  meta?: { threadKey: string; subject?: string; from?: string; conversation?: string; snippet?: string; channel?: { id: string; name: string | null; type: 'space' | 'group' | 'dm' } }
 }
 export type Adapter = (client: Pick<Client, 'callTool'>, o: { since: Date | null; max: number; account?: string }) => Promise<FetchedItem[]>
 
@@ -109,6 +109,9 @@ type ChatMessage = {
   createTime?: string
 }
 
+/** Chat space types across the MCP server (NAMED_SPACE) and the REST API (SPACE). */
+export const chatType = (t: string | undefined): 'space' | 'group' | 'dm' => (t === 'DIRECT_MESSAGE' ? 'dm' : t === 'GROUP_CHAT' ? 'group' : 'space')
+
 const googleChat: Adapter = async (client, { since, max }) => {
   const sinceIso = (since ?? new Date(Date.now() - 2 * 86_400_000)).toISOString()
   const { conversations = [] } = await callJson<{ conversations?: Conversation[] }>(client, 'search_conversations', { pageSize: 100 })
@@ -133,7 +136,7 @@ const googleChat: Adapter = async (client, { since, max }) => {
         observedAt: toIso(m.createTime),
         text: `${where}\nFrom: ${who}\nSent: ${m.createTime ?? ''}\n\n${text}`,
         raw: { conversationId: conv.conversationId, threadId: m.threadId ?? null },
-        meta: { threadKey: m.messageId, from: who, conversation: where, snippet: snippetOf(text) },
+        meta: { threadKey: m.messageId, from: who, conversation: where, snippet: snippetOf(text), channel: { id: conv.conversationId, name: conv.displayName || null, type: chatType(conv.conversationType) } },
       })
     }
   }

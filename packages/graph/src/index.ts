@@ -6,6 +6,7 @@ import {
   edges,
   ingestedItems,
   mcpServers,
+  users,
   nodes,
   sources,
   type CommitmentStatus,
@@ -40,6 +41,20 @@ type MessageProps = {
   conversation: string | null
   snippet: string
   observedAt: string
+  channel?: { id: string; name: string | null; type: 'space' | 'group' | 'dm' } | undefined
+}
+
+/**
+ * Chat channel for a stored message. Older messages predate the channel field, so it is derived
+ * from the message name (spaces/X/messages/Y) and the "Space: ..." / "Direct message" text.
+ */
+function channelOf(p: MessageProps): { id: string; name: string | null; type: 'space' | 'group' | 'dm' } | null {
+  if (p.source !== 'google-chat') return null
+  if (p.channel) return p.channel
+  const id = p.externalId.split('/messages/')[0] ?? p.externalId
+  if (p.conversation?.startsWith('Direct message')) return { id, name: null, type: 'dm' }
+  const named = p.conversation?.replace(/^Space:\s*/, '') ?? null
+  return named && named !== id ? { id, name: named, type: 'space' } : { id, name: null, type: 'group' }
 }
 
 /**
@@ -232,7 +247,7 @@ export class Graph {
    * Records an ingested item as a `message` node, one per conversation thread: a new reply on a
    * Gmail thread updates the same node. Links its sender with `sent_by`.
    */
-  async upsertMessage(m: { serverId: string | null; source: string; threadKey: string; externalId: string; observedAt: string; url?: string | undefined; subject?: string | undefined; from?: string | undefined; conversation?: string | undefined; snippet?: string | undefined }): Promise<string> {
+  async upsertMessage(m: { serverId: string | null; source: string; threadKey: string; externalId: string; observedAt: string; url?: string | undefined; subject?: string | undefined; from?: string | undefined; conversation?: string | undefined; snippet?: string | undefined; channel?: MessageProps['channel'] }): Promise<string> {
     const props: MessageProps = {
       source: m.source,
       serverId: m.serverId,
@@ -243,6 +258,7 @@ export class Graph {
       conversation: m.conversation ?? null,
       snippet: m.snippet ?? '',
       observedAt: m.observedAt,
+      ...(m.channel ? { channel: m.channel } : {}),
     }
     const title = (m.subject || m.conversation || m.snippet || 'Message').slice(0, 200)
     const [existing] = await this.db
@@ -299,7 +315,10 @@ export class Graph {
     }
     for (const m of ws.messages) {
       if (by === 'system') {
-        add(`system:${m.serverKey}`, m.view.system.label, ws.systemName(m.view.system.slug), m.view)
+        // Chat: each space, group chat and DM is its own source. Other systems: one per account.
+        const ch = channelOf(m.props)
+        if (ch) add(`system:${m.serverKey}:${ch.id}`, ws.channelLabel(ch), `${ws.systemName(m.view.system.slug)} · ${m.view.system.label}`, m.view)
+        else add(`system:${m.serverKey}`, m.view.system.label, ws.systemName(m.view.system.slug), m.view)
       } else if (by === 'sender') {
         const senders = ws.out(m.id, 'sent_by')
         if (senders.length === 0) add('sender:unknown', 'Unknown sender', null, m.view)
@@ -389,12 +408,14 @@ export class Graph {
    * them, and connection labels. Per user this is small, so it is grouped in memory.
    */
   private async loadWorkspace() {
-    const [allNodes, allEdges, servers, live] = await Promise.all([
+    const [allNodes, allEdges, servers, live, me] = await Promise.all([
       this.db.select().from(nodes).where(and(eq(nodes.userId, this.userId), inArray(nodes.kind, ['message', 'person', 'project', 'commitment']))),
       this.db.select().from(edges).where(and(eq(edges.userId, this.userId), inArray(edges.relation, ['mentioned_in', 'sent_by', 'part_of', 'owed_to', 'assigned_to']))),
       this.db.select().from(mcpServers).where(eq(mcpServers.userId, this.userId)),
       this.db.select({ id: commitments.nodeId }).from(commitments).where(and(eq(commitments.userId, this.userId), inArray(commitments.status, OPEN))),
+      this.db.select({ displayName: users.displayName }).from(users).where(eq(users.id, this.userId)).limit(1),
     ])
+    const myName = me[0]?.displayName?.trim().toLowerCase() ?? null
     const byId = new Map(allNodes.map((n) => [n.id, n]))
     const serverById = new Map(servers.map((s) => [s.id, s]))
     const liveTasks = new Set(live.map((l) => l.id))
@@ -429,9 +450,27 @@ export class Graph {
     }
     const messages = allNodes
       .filter((n) => n.kind === 'message')
-      .map((n) => ({ id: n.id, serverKey: (n.props as MessageProps).serverId ?? (n.props as MessageProps).source, view: messageView(n.id)! }))
+      .map((n) => ({ id: n.id, props: n.props as MessageProps, serverKey: (n.props as MessageProps).serverId ?? (n.props as MessageProps).source, view: messageView(n.id)! }))
       .sort((a, b) => b.view.observedAt.localeCompare(a.view.observedAt))
       .slice(0, 500)
+
+    // Unnamed chats (DMs, group chats) are named after the other people seen in them
+    const others = new Map<string, string[]>()
+    for (const m of messages) {
+      const ch = channelOf(m.props)
+      const who = m.props.from?.trim()
+      if (!ch || !who || who.toLowerCase() === myName || who.startsWith('users/') || who === 'unknown') continue
+      const list = others.get(ch.id) ?? []
+      if (!list.includes(who)) list.push(who)
+      others.set(ch.id, list)
+    }
+    const channelLabel = (ch: { id: string; name: string | null; type: 'space' | 'group' | 'dm' }) => {
+      if (ch.name) return ch.name
+      const names = others.get(ch.id) ?? []
+      const list = names.length > 3 ? `${names.slice(0, 3).join(', ')} +${names.length - 3}` : names.join(', ')
+      if (ch.type === 'dm') return list ? `DM with ${list}` : 'Direct message'
+      return list ? `Group chat with ${list}` : 'Group chat'
+    }
     return {
       messages,
       out,
@@ -443,6 +482,7 @@ export class Graph {
       },
       messageView,
       systemName,
+      channelLabel,
       taskSystem: (taskId: string) => {
         const m = out(taskId, 'mentioned_in')[0]
         const v = m ? messageView(m) : null
