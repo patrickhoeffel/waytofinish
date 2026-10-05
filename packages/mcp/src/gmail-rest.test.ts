@@ -7,7 +7,9 @@ const json = (b: unknown) => new Response(JSON.stringify(b), { headers: { 'conte
 describe('Gmail REST fallback', () => {
   it('recognises the preview-program refusal and nothing else', () => {
     expect(isPreviewGated(new Error('search_threads failed: Access to this tool requires that your Google Cloud project (1) is enrolled in the Google Workspace Developer Preview Program.'))).toBe(true)
+    expect(isPreviewGated(new Error('search_conversations failed: Chat MCP access is not enabled for this project.'))).toBe(true)
     expect(isPreviewGated(new Error('search_threads failed: 401 unauthenticated'))).toBe(false)
+    expect(isPreviewGated(new Error('search_conversations failed: Google Chat app not found.'))).toBe(false)
   })
 
   it('produces the same items as the MCP adapter', async () => {

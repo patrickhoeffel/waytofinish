@@ -92,8 +92,8 @@ export const SyncResult = z.object({
   duplicates: z.number().int(),
   skipped: z.number().int(),
   errors: z.array(z.string()),
-  /** How the items were read: the connector's MCP server, or the temporary Gmail API fallback */
-  via: z.enum(['mcp', 'gmail-api']).optional(),
+  /** How the items were read: the connector's MCP server, or a temporary REST fallback */
+  via: z.enum(['mcp', 'gmail-api', 'chat-api']).optional(),
 })
 export type SyncResult = z.infer<typeof SyncResult>
 

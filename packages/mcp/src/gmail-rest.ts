@@ -15,8 +15,13 @@ type Header = { name: string; value: string }
 type Part = { mimeType?: string; filename?: string; body?: { data?: string }; parts?: Part[]; headers?: Header[] }
 type RawMessage = { id: string; threadId: string; labelIds?: string[]; snippet?: string; internalDate?: string; payload?: Part }
 
-/** The Gmail MCP server refuses unenrolled projects with this wording. */
-export const isPreviewGated = (err: unknown) => err instanceof Error && /Developer Preview Program/i.test(err.message)
+/**
+ * Google's Workspace MCP servers refuse projects outside the Developer Preview Program. Gmail says
+ * "...enrolled in the Google Workspace Developer Preview Program"; Chat says "Chat MCP access is not
+ * enabled for this project".
+ */
+export const isPreviewGated = (err: unknown) =>
+  err instanceof Error && /Developer Preview Program|MCP access is not enabled for this project/i.test(err.message)
 
 async function get<T>(fetchFn: FetchLike, token: string, url: string): Promise<T> {
   const res = await fetchFn(url, { headers: { authorization: `Bearer ${token}` } })

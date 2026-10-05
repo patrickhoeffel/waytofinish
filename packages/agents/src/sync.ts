@@ -1,7 +1,7 @@
 import { and, eq } from 'drizzle-orm'
 import type { Db } from '@weftotum/db'
 import { Graph } from '@weftotum/graph'
-import { ADAPTERS, connect, gmailViaRest, googleAccessToken, isPreviewGated, loadGoogleTokens, type CredentialVault, type FetchedItem } from '@weftotum/mcp'
+import { ADAPTERS, chatViaRest, connect, gmailViaRest, googleAccessToken, isPreviewGated, loadGoogleTokens, type CredentialVault, type FetchedItem } from '@weftotum/mcp'
 import { mcpServers, users, type SyncResult } from '@weftotum/schema'
 import type { CommitmentExtractor } from './extractor'
 import { ingestItem } from './index'
@@ -33,29 +33,33 @@ export async function syncConnection(o: {
   const account = (await loadGoogleTokens(o.vault, o.userId, server.id))?.email
   const opts = { since: server.lastSyncedAt, max, ...(account ? { account } : {}) }
 
-  // Gmail: GMAIL_INGEST=auto (default) tries Google's Gmail MCP server and falls back to the Gmail
-  // REST API only when Google says the project is not in the Developer Preview Program. "mcp" never
-  // falls back; "rest" skips MCP. Remove the fallback once the project is enrolled.
-  const gmailMode = process.env.GMAIL_INGEST ?? 'auto'
+  // Google's Gmail and Chat MCP servers require the Developer Preview Program. GMAIL_INGEST /
+  // CHAT_INGEST = auto (default) try MCP and fall back to the product's REST API only when Google says
+  // the project is not enrolled; "mcp" never falls back; "rest" skips MCP. Remove once enrolled.
+  const fallbacks: Record<string, { mode: string; via: 'gmail-api' | 'chat-api'; run: (token: string) => Promise<FetchedItem[]> }> = {
+    gmail: { mode: process.env.GMAIL_INGEST ?? 'auto', via: 'gmail-api', run: (token) => gmailViaRest({ token, ...opts }) },
+    'google-chat': { mode: process.env.CHAT_INGEST ?? 'auto', via: 'chat-api', run: (token) => chatViaRest({ token, ...opts }) },
+  }
+  const fallback = server.catalogSlug ? fallbacks[server.catalogSlug] : undefined
   const viaRest = async (): Promise<FetchedItem[]> => {
     const token = await googleAccessToken(o.vault, o.userId, server.id)
-    if (!token) throw new Error('this Gmail connection has no Google sign-in')
-    return gmailViaRest({ token, ...opts })
+    if (!token || !fallback) throw new Error('this connection has no Google sign-in')
+    return fallback.run(token)
   }
 
   let items: FetchedItem[]
-  let via: 'mcp' | 'gmail-api' = 'mcp'
-  if (server.catalogSlug === 'gmail' && gmailMode === 'rest') {
+  let via: 'mcp' | 'gmail-api' | 'chat-api' = 'mcp'
+  if (fallback?.mode === 'rest') {
     items = await viaRest()
-    via = 'gmail-api'
+    via = fallback.via
   } else {
     const client = await connect({ id: server.id, userId: o.userId, transport: server.transport, endpoint: server.endpoint }, o.vault)
     try {
       items = await adapter(client, opts)
     } catch (err) {
-      if (server.catalogSlug !== 'gmail' || gmailMode !== 'auto' || !isPreviewGated(err)) throw err
+      if (!fallback || fallback.mode !== 'auto' || !isPreviewGated(err)) throw err
       items = await viaRest()
-      via = 'gmail-api'
+      via = fallback.via
     } finally {
       await client.close()
     }

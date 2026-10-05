@@ -88,6 +88,7 @@ export function SetupPage() {
       if (r.duplicates) parts.push(`${r.duplicates} already seen`)
       if (r.skipped) parts.push(`${r.skipped} skipped`)
       if (r.via === 'gmail-api') parts.push('read through the Gmail API until the Gmail MCP server is available')
+      if (r.via === 'chat-api') parts.push('read through the Chat API until the Chat MCP server is available')
       setNotice(r.errors.length ? { kind: 'err', text: `${s.label}: ${parts.join(', ')}. ${r.errors.length} failed: ${r.errors[0]}` } : { kind: 'ok', text: `${s.label}: ${parts.join(', ')}.` })
       await refresh()
     })
