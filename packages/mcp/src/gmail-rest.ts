@@ -1,0 +1,110 @@
+import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js'
+import { renderThread, type FetchedItem } from './adapters'
+
+/**
+ * Temporary Gmail ingestion through the regular Gmail REST API, used while the Cloud project is not
+ * yet enrolled in Google's Workspace Developer Preview Program (which gates the Gmail MCP server).
+ * Same scope (gmail.readonly), same access token, same output as the MCP adapter, so the rest of the
+ * pipeline cannot tell the difference. Read-only: it only lists and reads threads.
+ *
+ * Remove once the project is enrolled and GMAIL_INGEST=auto has been seen using MCP.
+ */
+const BASE = 'https://gmail.googleapis.com/gmail/v1/users/me'
+
+type Header = { name: string; value: string }
+type Part = { mimeType?: string; filename?: string; body?: { data?: string }; parts?: Part[]; headers?: Header[] }
+type RawMessage = { id: string; threadId: string; labelIds?: string[]; snippet?: string; internalDate?: string; payload?: Part }
+
+/** The Gmail MCP server refuses unenrolled projects with this wording. */
+export const isPreviewGated = (err: unknown) => err instanceof Error && /Developer Preview Program/i.test(err.message)
+
+async function get<T>(fetchFn: FetchLike, token: string, url: string): Promise<T> {
+  const res = await fetchFn(url, { headers: { authorization: `Bearer ${token}` } })
+  if (!res.ok) {
+    let msg = `${res.status}`
+    try { msg = ((await res.json()) as { error?: { message?: string } }).error?.message ?? msg } catch { /* not json */ }
+    throw new Error(`Gmail API ${res.status}: ${msg}`)
+  }
+  return (await res.json()) as T
+}
+
+const b64 = (data: string) => Buffer.from(data, 'base64url').toString('utf8')
+
+function findPart(p: Part, mime: string): Part | undefined {
+  if (p.mimeType === mime && p.body?.data && !p.filename) return p
+  for (const c of p.parts ?? []) {
+    const hit = findPart(c, mime)
+    if (hit) return hit
+  }
+  return undefined
+}
+
+/** Enough HTML-to-text for the extractor: drop style/script, keep line breaks, decode common entities. */
+export function htmlToText(html: string): string {
+  return html
+    .replace(/<(style|script)[\s\S]*?<\/\1>/gi, '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|tr|li|h\d)>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
+export function bodyText(payload: Part | undefined): string {
+  if (!payload) return ''
+  const plain = findPart(payload, 'text/plain')
+  if (plain?.body?.data) return b64(plain.body.data).trim()
+  const html = findPart(payload, 'text/html')
+  if (html?.body?.data) return htmlToText(b64(html.body.data))
+  return payload.body?.data ? b64(payload.body.data).trim() : ''
+}
+
+const split = (v: string) => (v ? v.split(',').map((s) => s.trim()).filter(Boolean) : [])
+
+function toMcpShape(m: RawMessage) {
+  const h = (name: string) => m.payload?.headers?.find((x) => x.name.toLowerCase() === name)?.value ?? ''
+  const date = m.internalDate ? new Date(Number(m.internalDate)).toISOString() : h('date')
+  return {
+    id: m.id,
+    sender: h('from'),
+    toRecipients: split(h('to')),
+    ccRecipients: split(h('cc')),
+    subject: h('subject'),
+    date,
+    plaintextBody: bodyText(m.payload) || m.snippet || '',
+    labelIds: m.labelIds ?? [],
+  }
+}
+
+/** Same query, keys and rendering as the MCP Gmail adapter. */
+export async function gmailViaRest(o: { token: string; since: Date | null; max: number; account?: string; fetchFn?: FetchLike }): Promise<FetchedItem[]> {
+  const fetchFn = o.fetchFn ?? fetch
+  const window = o.since ? `after:${Math.floor(o.since.getTime() / 1000) - 60}` : 'newer_than:2d'
+  const u = new URL(`${BASE}/threads`)
+  u.searchParams.set('q', `${window} -category:promotions -category:social`)
+  u.searchParams.set('maxResults', String(Math.min(Math.max(o.max, 1), 50)))
+  const { threads = [] } = await get<{ threads?: { id: string }[] }>(fetchFn, o.token, u.toString())
+
+  const items: FetchedItem[] = []
+  for (const { id } of threads) {
+    const t = await get<{ id: string; messages?: RawMessage[] }>(fetchFn, o.token, `${BASE}/threads/${encodeURIComponent(id)}?format=full`)
+    const messages = (t.messages ?? []).map(toMcpShape)
+    const last = messages.at(-1)
+    if (!last) continue
+    items.push({
+      externalId: `${t.id}:${last.id}`,
+      externalUrl: `https://mail.google.com/mail/${o.account ? `?authuser=${encodeURIComponent(o.account)}` : ''}#all/${t.id}`,
+      observedAt: last.date || new Date().toISOString(),
+      text: renderThread({ id: t.id, messages }),
+      raw: { threadId: t.id, messageIds: messages.map((m) => m.id), labels: last.labelIds, via: 'gmail-api' },
+    })
+  }
+  return items
+}

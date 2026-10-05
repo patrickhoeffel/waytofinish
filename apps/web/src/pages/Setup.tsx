@@ -87,6 +87,7 @@ export function SetupPage() {
       const parts = [`${r.fetched} new`, `${r.proposed} proposed`]
       if (r.duplicates) parts.push(`${r.duplicates} already seen`)
       if (r.skipped) parts.push(`${r.skipped} skipped`)
+      if (r.via === 'gmail-api') parts.push('read through the Gmail API until the Gmail MCP server is available')
       setNotice(r.errors.length ? { kind: 'err', text: `${s.label}: ${parts.join(', ')}. ${r.errors.length} failed: ${r.errors[0]}` } : { kind: 'ok', text: `${s.label}: ${parts.join(', ')}.` })
       await refresh()
     })

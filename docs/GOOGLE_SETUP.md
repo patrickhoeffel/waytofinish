@@ -63,6 +63,12 @@ sync, skipping Promotions and Social. Commitments it finds appear on the task li
 
 ## Things to know
 
+- **Gmail MCP needs Google's Developer Preview Program.** Until the project is enrolled, Google's Gmail
+  MCP server refuses its tools. With `GMAIL_INGEST=auto` (the default), sync then reads the same
+  threads through the regular Gmail API with the same read-only scope, and switches back to MCP by
+  itself once enrollment is approved. Apply at https://developers.google.com/workspace/preview with a
+  Workspace account and the project number.
+
 - **Seven-day sign-ins.** While the consent screen is External and in Testing, Google expires refresh
   tokens after seven days. The connection then shows an error and a **Sign in again** button.
   Publishing the app removes the limit, but Gmail's scopes are restricted and need Google's verification.
