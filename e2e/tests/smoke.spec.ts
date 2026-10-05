@@ -1,14 +1,76 @@
 import { expect, test } from '@playwright/test'
 
-test('task list is the home page and accepts a commitment', async ({ page }) => {
+test('three columns with the task list in the middle', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
+  await expect(page.getByRole('heading', { name: 'Sources' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Commitments' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Workspace' })).toBeVisible()
+  const width = await page.locator('.col-tasks').evaluate((el) => el.getBoundingClientRect().width / window.innerWidth)
+  expect(width).toBeGreaterThan(0.39)
+  expect(width).toBeLessThan(0.41)
+})
+
+test('complete a task, find it under Completed, and uncomplete it', async ({ page }) => {
+  await page.goto('/')
   const title = `Call the weaver ${Date.now()}`
   await page.getByLabel('New commitment').fill(title)
   await page.getByRole('button', { name: 'Add' }).click()
-  await expect(page.getByText(title)).toBeVisible()
-  await page.locator('li', { hasText: title }).getByRole('button', { name: 'Done' }).click()
-  await expect(page.getByText(title)).toHaveCount(0)
+  await expect(page.locator('.tasks').getByText(title)).toBeVisible()
+
+  await page.getByRole('button', { name: `Mark ${title} complete` }).click()
+  await expect(page.locator('.tasks:not(.done)').getByText(title)).toHaveCount(0)
+  await page.getByRole('button', { name: /Completed tasks/ }).click()
+  const done = page.locator('.tasks.done li', { hasText: title })
+  await expect(done).toContainText('Completed today')
+
+  await page.getByRole('button', { name: `Uncomplete ${title}` }).click()
+  await expect(page.locator('.tasks:not(.done)').getByText(title)).toBeVisible()
+})
+
+test('edit a task inline', async ({ page }) => {
+  await page.goto('/')
+  const title = `Draft brief ${Date.now()}`
+  await page.getByLabel('New commitment').fill(title)
+  await page.getByRole('button', { name: 'Add' }).click()
+
+  await page.getByRole('button', { name: `Edit ${title}` }).click()
+  await page.getByLabel('Title').fill(`${title} v2`)
+  await page.getByLabel('Notes').fill('For the Thursday review')
+  await page.getByLabel('Title').press('Enter')
+  const row = page.locator('.task', { hasText: `${title} v2` })
+  await expect(row).toContainText('For the Thursday review')
+
+  await row.getByRole('button', { name: `${title} v2`, exact: true }).click()
+  await page.getByLabel('Title').fill('should not save')
+  await page.getByLabel('Title').press('Escape')
+  await expect(page.locator('.task', { hasText: `${title} v2` })).toBeVisible()
+})
+
+test('move to later sets a due date', async ({ page }) => {
+  await page.goto('/')
+  const title = `Renew passport ${Date.now()}`
+  await page.getByLabel('New commitment').fill(title)
+  await page.getByRole('button', { name: 'Add' }).click()
+  await page.getByRole('button', { name: `Move ${title} to later` }).click()
+  await page.getByRole('menuitem', { name: 'Tomorrow morning' }).click()
+  await expect(page.locator('.task', { hasText: title })).toContainText('due tomorrow 9:00')
+})
+
+test('workspace shows the selected task and switches groupings', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  const title = `Plan offsite ${Date.now()}`
+  await page.getByLabel('New commitment').fill(title)
+  await page.getByRole('button', { name: 'Add' }).click()
+  await page.locator('.task', { hasText: title }).locator('.task-main').click()
+  await expect(page.locator('.card.target')).toContainText(title)
+  await expect(page.locator('.card.target')).toContainText('Added by you')
+
+  await page.getByRole('radiogroup', { name: 'Workspace view' }).getByRole('radio', { name: 'Project' }).click()
+  await expect(page.locator('.col-workspace')).toContainText('No project')
+  await page.getByRole('radiogroup', { name: 'Group sources by' }).getByRole('radio', { name: 'People' }).click()
+  await expect(page.getByRole('radiogroup', { name: 'Group sources by' }).getByRole('radio', { name: 'People' })).toHaveAttribute('aria-checked', 'true')
 })
 
 test('setup page lists the connector catalog', async ({ page }) => {

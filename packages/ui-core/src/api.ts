@@ -2,6 +2,7 @@ import type { z } from 'zod'
 import {
   AddMcpServer, AdminUserView, AuditEventView, AuthorizeResult, CatalogEntry, CommitmentView, ConnectorHealth,
   CreateCommitment, McpServerView, SetCredential, SetToolPolicy, SyncResult, UpdateCommitment,
+  Conversation, DraftReply, SourceGroup, TargetGroup, TaskContext, type SourceGrouping,
 } from '@weftotum/schema'
 
 /**
@@ -31,6 +32,7 @@ export class ApiClient {
 
   commitments = {
     list: () => this.call(CommitmentView.array(), 'GET', '/api/commitments'),
+    completed: () => this.call(CommitmentView.array(), 'GET', '/api/commitments?status=done'),
     create: (input: CreateCommitment) => this.call(CommitmentView, 'POST', '/api/commitments', input),
     update: (id: string, patch: UpdateCommitment) => this.call(CommitmentView, 'PATCH', `/api/commitments/${id}`, patch),
   }
@@ -50,6 +52,15 @@ export class ApiClient {
     authorize: (id: string, returnTo?: string) => this.call(AuthorizeResult, 'POST', `/api/setup/servers/${id}/authorize`, returnTo ? { returnTo } : {}),
     setPolicy: (id: string, input: SetToolPolicy) => this.call(OkSchema, 'PUT', `/api/setup/servers/${id}/policies`, input),
     removeServer: (id: string) => this.call(VoidSchema, 'DELETE', `/api/setup/servers/${id}`),
+  }
+
+  workspace = {
+    sources: (groupBy: SourceGrouping) => this.call(SourceGroup.array(), 'GET', `/api/workspace/sources?groupBy=${groupBy}`),
+    targets: (groupBy: SourceGrouping) => this.call(TargetGroup.array(), 'GET', `/api/workspace/targets?groupBy=${groupBy}`),
+    task: (id: string) => this.call(TaskContext, 'GET', `/api/workspace/tasks/${id}`),
+    conversation: (messageId: string) => this.call(Conversation, 'GET', `/api/workspace/messages/${messageId}/conversation`),
+    draft: (messageId: string, taskId?: string) => this.call(DraftReply, 'POST', `/api/workspace/messages/${messageId}/draft`, taskId ? { taskId } : {}),
+    reply: (messageId: string, body: string) => this.call(zod.object({ ok: zod.literal(true), to: zod.string() }), 'POST', `/api/workspace/messages/${messageId}/reply`, { body }),
   }
 
   admin = {

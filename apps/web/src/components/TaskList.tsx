@@ -1,0 +1,205 @@
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import type { CommitmentView, UpdateCommitment } from '@weftotum/schema'
+import { api } from '../api'
+import { Icon } from './Icon'
+import type { SourceFilter } from './SourcesPanel'
+import { fmtWhen, fromLocalInput, isOverdue, laterOptions, toLocalInput } from './time'
+
+export type Disposition = 'reply' | 'generate' | 'begin'
+
+/**
+ * Center column: the ordered task list. Each row is editable inline and has a disposition rail on
+ * its right edge with the actions that make sense for that task. Completed tasks collect below.
+ */
+export function TaskList(p: {
+  tasks: CommitmentView[] | null
+  completed: CommitmentView[]
+  filter: SourceFilter
+  onClearFilter: () => void
+  selectedId: string | null
+  onSelect: (id: string) => void
+  onDisposition: (task: CommitmentView, d: Disposition) => void
+  sourceUrl: (task: CommitmentView) => string | null
+  onChanged: () => void
+}) {
+  const [title, setTitle] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [showDone, setShowDone] = useState(false)
+
+  const visible = (p.tasks ?? []).filter((t) => !p.filter || p.filter.taskIds.includes(t.id))
+  const proposed = visible.filter((t) => t.status === 'proposed')
+  const active = visible.filter((t) => t.status !== 'proposed')
+
+  async function add(e: FormEvent) {
+    e.preventDefault()
+    if (!title.trim()) return
+    try {
+      await api.commitments.create({ title: title.trim(), priority: 0 })
+      setTitle('')
+      p.onChanged()
+    } catch (err) { setError(String(err)) }
+  }
+
+  const update = (id: string, patch: UpdateCommitment) => api.commitments.update(id, patch).then(p.onChanged, (e) => setError(String(e)))
+
+  const row = (t: CommitmentView) => (
+    <TaskRow key={t.id} t={t} selected={p.selectedId === t.id} onSelect={() => p.onSelect(t.id)} update={(patch) => update(t.id, patch)} onDisposition={(d) => p.onDisposition(t, d)} sourceUrl={p.sourceUrl(t)} />
+  )
+
+  return (
+    <section className="panel center" aria-labelledby="tasks-heading">
+      <header className="panel-head">
+        <h2 id="tasks-heading">Commitments</h2>
+        {p.filter && (
+          <span className="chip">
+            {p.filter.label}
+            <button aria-label={`Clear filter ${p.filter.label}`} onClick={p.onClearFilter}><Icon name="x" size={12} /></button>
+          </span>
+        )}
+      </header>
+      <div className="panel-body">
+        <form onSubmit={add} className="row add">
+          <input aria-label="New commitment" placeholder="What needs doing?" value={title} onChange={(e) => setTitle(e.target.value)} />
+          <button className="primary" type="submit">Add</button>
+        </form>
+        {error && <p className="muted alert" role="alert">{error}</p>}
+        {p.tasks === null && <p className="muted">Loading…</p>}
+
+        {proposed.length > 0 && (
+          <>
+            <h3 className="section-label">Proposed by your agents</h3>
+            <ul className="tasks">{proposed.map(row)}</ul>
+          </>
+        )}
+        {active.length > 0 && <h3 className="section-label">To do</h3>}
+        <ul className="tasks">{active.map(row)}</ul>
+        {p.tasks?.length === 0 && <p className="muted">Nothing to do. Connect a source on the Setup page, or add something above.</p>}
+        {p.filter && visible.length === 0 && p.tasks && p.tasks.length > 0 && <p className="muted">No open tasks from {p.filter.label}.</p>}
+
+        <div className="completed">
+          <button className="section-toggle" aria-expanded={showDone} onClick={() => setShowDone(!showDone)}>
+            {showDone ? '▾' : '▸'} Completed tasks <span className="pill small">{p.completed.length}</span>
+          </button>
+          {showDone && (
+            <ul className="tasks done">
+              {p.completed.map((t) => (
+                <li key={t.id} className="task done">
+                  <div className="task-main">
+                    <span className="title">{t.title}</span>
+                    <span className="muted small">Completed {fmtWhen(t.completedAt)}</span>
+                  </div>
+                  <div className="rail">
+                    <button className="icon" aria-label={`Uncomplete ${t.title}`} title="Uncomplete" onClick={() => update(t.id, { status: 'open' })}><Icon name="undo" size={14} /></button>
+                  </div>
+                </li>
+              ))}
+              {p.completed.length === 0 && <li className="muted small">Nothing completed yet.</li>}
+            </ul>
+          )}
+        </div>
+      </div>
+    </section>
+  )
+}
+
+function TaskRow({ t, selected, onSelect, update, onDisposition, sourceUrl }: {
+  t: CommitmentView
+  selected: boolean
+  onSelect: () => void
+  update: (patch: UpdateCommitment) => Promise<unknown>
+  onDisposition: (d: Disposition) => void
+  sourceUrl: string | null
+}) {
+  const [editing, setEditing] = useState(false)
+  const [later, setLater] = useState(false)
+  const proposed = t.status === 'proposed'
+  const hasConversation = !!t.source && ['gmail', 'google-chat'].includes(t.source.slug)
+
+  if (editing) return <TaskEditor t={t} onDone={() => setEditing(false)} update={update} />
+
+  return (
+    <li className={`task${selected ? ' selected' : ''}${proposed ? ' proposed' : ''}${t.status === 'in_progress' ? ' working' : ''}`}>
+      <div className="task-main" onClick={onSelect}>
+        <button className="title as-text" onClick={(e) => { e.stopPropagation(); setEditing(true) }} title="Edit">{t.title}</button>
+        <span className="meta small">
+          {t.dueAt && <span className={isOverdue(t.dueAt) ? 'alert' : ''}>{isOverdue(t.dueAt) ? 'overdue · ' : 'due '}{fmtWhen(t.dueAt)}</span>}
+          {t.source && <span className="badge">{t.source.label}</span>}
+          {t.project && <span className="badge project">{t.project}</span>}
+          {t.status === 'in_progress' && <span className="badge ok">in progress</span>}
+          {t.priority > 0 && <span className="badge">{t.priority > 1 ? 'urgent' : 'high'}</span>}
+        </span>
+        {t.summary && <span className="small muted clamp2">{t.summary}</span>}
+      </div>
+      <div className="rail" aria-label={`Actions for ${t.title}`}>
+        {proposed ? (
+          <>
+            <button className="icon ok" aria-label={`Accept ${t.title}`} title="Accept" onClick={() => update({ status: 'open' })}><Icon name="check" size={14} /></button>
+            <button className="icon" aria-label={`Dismiss ${t.title}`} title="Dismiss" onClick={() => update({ status: 'dropped' })}><Icon name="x" size={14} /></button>
+          </>
+        ) : (
+          <button className="icon ok" aria-label={`Mark ${t.title} complete`} title="Mark as complete" onClick={() => update({ status: 'done' })}><Icon name="check" size={14} /></button>
+        )}
+        <span className="menu-anchor">
+          <button className="icon" aria-label={`Move ${t.title} to later`} aria-expanded={later} title="Move to later" onClick={() => setLater(!later)}><Icon name="clock" size={14} /></button>
+          {later && (
+            <span className="menu" role="menu">
+              {laterOptions().map((o) => (
+                <button role="menuitem" key={o.label} onClick={() => { setLater(false); void update({ dueAt: o.iso, ...(t.status === 'in_progress' ? { status: 'open' as const } : {}) }) }}>{o.label}</button>
+              ))}
+            </span>
+          )}
+        </span>
+        {sourceUrl && <a className="icon" href={sourceUrl} target="_blank" rel="noreferrer" aria-label={`Open ${t.title} in source app`} title="Open in source app"><Icon name="external" size={14} /></a>}
+        {hasConversation && <button className="icon" aria-label={`Reply here about ${t.title}`} title="Reply here" onClick={() => onDisposition('reply')}><Icon name="reply" size={14} /></button>}
+        {hasConversation && <button className="icon" aria-label={`Generate a response for ${t.title}`} title="Generate proposed response" onClick={() => onDisposition('generate')}><Icon name="sparkle" size={14} /></button>}
+        {!proposed && <button className="icon" aria-label={`Begin ${t.title}`} title="Begin task (Pomodoro)" onClick={() => onDisposition('begin')}><Icon name="play" size={14} /></button>}
+        <button className="icon" aria-label={`Edit ${t.title}`} title="Edit" onClick={() => setEditing(true)}><Icon name="edit" size={14} /></button>
+      </div>
+    </li>
+  )
+}
+
+function TaskEditor({ t, onDone, update }: { t: CommitmentView; onDone: () => void; update: (patch: UpdateCommitment) => Promise<unknown> }) {
+  const [title, setTitle] = useState(t.title)
+  const [summary, setSummary] = useState(t.summary ?? '')
+  const [due, setDue] = useState(toLocalInput(t.dueAt))
+  const [priority, setPriority] = useState(t.priority)
+  const ref = useRef<HTMLInputElement>(null)
+  useEffect(() => { ref.current?.focus(); ref.current?.select() }, [])
+
+  async function save() {
+    if (!title.trim()) return
+    await update({ title: title.trim(), summary: summary.trim() || null, dueAt: fromLocalInput(due), priority })
+    onDone()
+  }
+  const keys = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') { e.preventDefault(); onDone() }
+    if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT') { e.preventDefault(); void save() }
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void save() }
+  }
+
+  return (
+    <li className="task editing" onKeyDown={keys}>
+      <div className="task-main">
+        <input ref={ref} aria-label="Title" value={title} onChange={(e) => setTitle(e.target.value)} />
+        <textarea aria-label="Notes" placeholder="Notes" rows={2} value={summary} onChange={(e) => setSummary(e.target.value)} />
+        <div className="row wrap">
+          <label className="small muted">Due <input type="datetime-local" value={due} onChange={(e) => setDue(e.target.value)} /></label>
+          {due && <button className="link small" onClick={() => setDue('')}>No date</button>}
+          <label className="small muted">Priority{' '}
+            <select value={priority} onChange={(e) => setPriority(Number(e.target.value))}>
+              <option value={-1}>Low</option>
+              <option value={0}>Normal</option>
+              <option value={1}>High</option>
+              <option value={2}>Urgent</option>
+            </select>
+          </label>
+          <span className="spacer" />
+          <button onClick={onDone}>Cancel</button>
+          <button className="primary" onClick={() => void save()} disabled={!title.trim()}>Save</button>
+        </div>
+        <span className="muted small">Enter saves · Esc cancels</span>
+      </div>
+    </li>
+  )
+}

@@ -293,6 +293,9 @@ importers:
       '@weftotum/db':
         specifier: workspace:*
         version: link:../db
+      '@weftotum/mcp':
+        specifier: workspace:*
+        version: link:../mcp
       '@weftotum/schema':
         specifier: workspace:*
         version: link:../schema

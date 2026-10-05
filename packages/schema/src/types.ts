@@ -39,6 +39,10 @@ export const CommitmentView = z.object({
   isAllDay: z.boolean(),
   priority: z.number().int(),
   updatedAt: z.iso.datetime(),
+  completedAt: z.iso.datetime().nullable().optional(),
+  /** Where it came from, for the badge on the task list; null for tasks the user typed in */
+  source: z.object({ slug: z.string(), label: z.string() }).nullable().optional(),
+  project: z.string().nullable().optional(),
 })
 export type CommitmentView = z.infer<typeof CommitmentView>
 
@@ -193,5 +197,82 @@ export const Relation = z.enum([
   'about',          // message|document -> topic|project|person
   'attached_to',    // document -> message|event
   'derived_from',   // any -> any                  the agent inferred this node from that one
+  'sent_by',        // message -> person           who wrote it
 ])
 export type Relation = z.infer<typeof Relation>
+
+// ---- Three-column workspace ----
+
+export const SourceGrouping = z.enum(['system', 'sender', 'project'])
+export type SourceGrouping = z.infer<typeof SourceGrouping>
+
+/** One ingested item (an email thread, a chat message) as the left column shows it. */
+export const MessageView = z.object({
+  id: z.uuid(),
+  title: z.string(),
+  from: z.string().nullable(),
+  snippet: z.string(),
+  observedAt: z.string(),
+  url: z.string().nullable(),
+  system: z.object({ slug: z.string(), label: z.string() }),
+  taskIds: z.array(z.uuid()),
+})
+export type MessageView = z.infer<typeof MessageView>
+
+export const SourceGroup = z.object({
+  key: z.string(),
+  label: z.string(),
+  sublabel: z.string().nullable(),
+  messages: z.array(MessageView),
+  /** Every task linked to any message in the group; selecting the group filters the task list to these */
+  taskIds: z.array(z.uuid()),
+})
+export type SourceGroup = z.infer<typeof SourceGroup>
+
+/** The right column's grouped view: open tasks organised by where they are headed. */
+export const TargetGroup = z.object({
+  key: z.string(),
+  label: z.string(),
+  sublabel: z.string().nullable(),
+  taskIds: z.array(z.uuid()),
+})
+export type TargetGroup = z.infer<typeof TargetGroup>
+
+export const PersonRef = z.object({ id: z.uuid(), name: z.string(), email: z.string().nullable() })
+
+export const TaskContext = z.object({
+  task: CommitmentView,
+  direction: z.enum(['i_owe', 'owed_to_me']).nullable(),
+  evidence: z.string().nullable(),
+  owedTo: PersonRef.nullable(),
+  waitingOn: PersonRef.nullable(),
+  project: z.object({ id: z.uuid(), name: z.string() }).nullable(),
+  messages: z.array(MessageView),
+})
+export type TaskContext = z.infer<typeof TaskContext>
+
+/** A message in a live conversation pulled from the source system for the workspace. */
+export const ConversationEntry = z.object({
+  id: z.string(),
+  from: z.string(),
+  at: z.string(),
+  body: z.string(),
+  mine: z.boolean(),
+})
+export type ConversationEntry = z.infer<typeof ConversationEntry>
+
+export const Conversation = z.object({
+  system: z.object({ slug: z.string(), label: z.string() }),
+  title: z.string(),
+  url: z.string().nullable(),
+  entries: z.array(ConversationEntry),
+  /** Who a reply goes to, in words, or null when replying is not possible here */
+  replyTo: z.string().nullable(),
+})
+export type Conversation = z.infer<typeof Conversation>
+
+export const SendReply = z.object({ body: z.string().trim().min(1).max(50_000) })
+export type SendReply = z.infer<typeof SendReply>
+
+export const DraftReply = z.object({ text: z.string() })
+export type DraftReply = z.infer<typeof DraftReply>

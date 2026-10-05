@@ -6,7 +6,15 @@ import type { Client } from '@modelcontextprotocol/sdk/client/index.js'
  *   Gmail (gmailmcp.googleapis.com):  search_threads, get_thread
  *   Chat  (chatmcp.googleapis.com):   search_conversations, list_messages
  */
-export type FetchedItem = { externalId: string; externalUrl?: string; observedAt: string; text: string; raw?: unknown }
+export type FetchedItem = {
+  externalId: string
+  externalUrl?: string
+  observedAt: string
+  text: string
+  raw?: unknown
+  /** What the workspace shows and groups by. `threadKey` identifies the conversation across updates. */
+  meta?: { threadKey: string; subject?: string; from?: string; conversation?: string; snippet?: string }
+}
 export type Adapter = (client: Pick<Client, 'callTool'>, o: { since: Date | null; max: number; account?: string }) => Promise<FetchedItem[]>
 
 export async function callJson<T>(client: Pick<Client, 'callTool'>, name: string, args: Record<string, unknown>): Promise<T> {
@@ -17,6 +25,9 @@ export async function callJson<T>(client: Pick<Client, 'callTool'>, name: string
   if (!texts[0]) throw new Error(`${name} returned no content`)
   return JSON.parse(texts[0]) as T
 }
+
+/** First 280 characters on one line, for list previews. */
+export const snippetOf = (t: string | undefined) => (t ?? '').replace(/\s+/g, ' ').trim().slice(0, 280)
 
 const toIso = (d: string | undefined) => {
   const t = d ? Date.parse(d) : NaN
@@ -81,6 +92,7 @@ const gmail: Adapter = async (client, { since, max, account }) => {
       observedAt: toIso(last.date),
       text: renderThread(thread),
       raw: { threadId: thread.id, messageIds: thread.messages?.map((m) => m.id), labels: last.labelIds ?? [] },
+      meta: { threadKey: thread.id, subject: last.subject ?? thread.messages?.[0]?.subject ?? '', from: last.sender ?? '', snippet: snippetOf(last.plaintextBody ?? last.snippet) },
     })
   }
   return items
@@ -121,6 +133,7 @@ const googleChat: Adapter = async (client, { since, max }) => {
         observedAt: toIso(m.createTime),
         text: `${where}\nFrom: ${who}\nSent: ${m.createTime ?? ''}\n\n${text}`,
         raw: { conversationId: conv.conversationId, threadId: m.threadId ?? null },
+        meta: { threadKey: m.messageId, from: who, conversation: where, snippet: snippetOf(text) },
       })
     }
   }

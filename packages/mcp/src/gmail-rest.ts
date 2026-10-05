@@ -1,5 +1,5 @@
 import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js'
-import { renderThread, type FetchedItem } from './adapters'
+import { renderThread, snippetOf, type FetchedItem } from './adapters'
 
 /**
  * Temporary Gmail ingestion through the regular Gmail REST API, used while the Cloud project is not
@@ -109,6 +109,7 @@ export async function gmailViaRest(o: { token: string; since: Date | null; max: 
       observedAt: last.date || new Date().toISOString(),
       text: renderThread({ id: t.id, messages }),
       raw: { threadId: t.id, messageIds: messages.map((m) => m.id), labels: last.labelIds, via: 'gmail-api' },
+      meta: { threadKey: t.id, subject: last.subject || messages[0]?.subject || '', from: last.sender, snippet: snippetOf(last.plaintextBody) },
     })
   }
   return items

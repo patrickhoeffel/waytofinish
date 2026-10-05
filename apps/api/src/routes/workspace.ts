@@ -1,0 +1,107 @@
+import { eq } from 'drizzle-orm'
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { SendReply, SourceGrouping, mcpServers, users, type Conversation } from '@weftotum/schema'
+import { catalogEntry, chatConversation, gmailConversation, googleAccessToken, loadGoogleTokens, sendChatReply, sendGmailReply } from '@weftotum/mcp'
+import { ReplyDrafter } from '@weftotum/agents'
+import type { Deps } from '../deps'
+import type { AppEnv } from '../auth/middleware'
+
+/**
+ * The three-column workspace: source groupings (left), target groupings and task context (right),
+ * and live conversations with replies the user writes and sends.
+ */
+export function workspaceRoutes(deps: Deps) {
+  const groupBy = zValidator('query', z.object({ groupBy: SourceGrouping.default('system') }))
+
+  /** Message node, its connection, and a Google access token for it. */
+  async function resolve(userId: string, messageId: string) {
+    const message = await deps.graphFor(userId).getMessage(messageId)
+    if (!message) return { error: 'message not found' as const, status: 404 as const }
+    const serverId = message.props.serverId
+    const [server] = serverId ? await deps.db.select().from(mcpServers).where(eq(mcpServers.id, serverId)).limit(1) : []
+    if (!server || server.userId !== userId) return { error: 'the connection for this message was removed' as const, status: 404 as const }
+    const token = await googleAccessToken(deps.vault, userId, server.id)
+    const account = (await loadGoogleTokens(deps.vault, userId, server.id))?.email
+    if (!token || !account) return { error: 'this connection needs to sign in again' as const, status: 409 as const }
+    return { message, server, token, account }
+  }
+
+  async function conversation(r: Exclude<Awaited<ReturnType<typeof resolve>>, { error: string }>): Promise<Conversation | null> {
+    const system = { slug: r.server.catalogSlug ?? 'custom', label: r.server.label }
+    if (r.server.catalogSlug === 'gmail') {
+      const conv = await gmailConversation({ token: r.token, threadId: r.message.props.threadKey, account: r.account })
+      return { system, title: conv.subject || r.message.title, url: r.message.props.url, entries: conv.entries, replyTo: conv.reply?.to ?? null }
+    }
+    if (r.server.catalogSlug === 'google-chat') {
+      const conv = await chatConversation({ token: r.token, messageName: r.message.props.externalId })
+      return { system, title: conv.title, url: r.message.props.url, entries: conv.entries, replyTo: conv.title }
+    }
+    return null
+  }
+
+  return new Hono<AppEnv>()
+    .get('/sources', groupBy, async (c) => c.json(await deps.graphFor(c.get('user').id).groupSources(c.req.valid('query').groupBy)))
+    .get('/targets', groupBy, async (c) => c.json(await deps.graphFor(c.get('user').id).groupTargets(c.req.valid('query').groupBy)))
+    .get('/tasks/:id', async (c) => {
+      const ctx = await deps.graphFor(c.get('user').id).taskContext(c.req.param('id'))
+      return ctx ? c.json(ctx) : c.json({ error: 'not found' }, 404)
+    })
+    .get('/messages/:id/conversation', async (c) => {
+      const r = await resolve(c.get('user').id, c.req.param('id'))
+      if ('error' in r) return c.json({ error: r.error }, r.status)
+      try {
+        const view = await conversation(r)
+        if (!view) return c.json({ error: `conversations are not available for ${catalogEntry(r.server.catalogSlug ?? '')?.name ?? 'this connector'} yet` }, 501)
+        return c.json(view)
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 502)
+      }
+    })
+    /** Drafts a reply into the composer. Never sends. */
+    .post('/messages/:id/draft', zValidator('json', z.object({ taskId: z.uuid().optional() })), async (c) => {
+      const user = c.get('user')
+      const r = await resolve(user.id, c.req.param('id'))
+      if ('error' in r) return c.json({ error: r.error }, r.status)
+      try {
+        const conv = await conversation(r)
+        if (!conv) return c.json({ error: 'drafting is not available for this connector yet' }, 501)
+        const taskId = c.req.valid('json').taskId
+        const task = taskId ? (await deps.graphFor(user.id).taskContext(taskId))?.task : undefined
+        const [u] = await deps.db.select().from(users).where(eq(users.id, user.id)).limit(1)
+        const drafter = deps.drafter ?? new ReplyDrafter(process.env.WEFTOTUM_EXTRACTION_MODEL ? { model: process.env.WEFTOTUM_EXTRACTION_MODEL } : {})
+        const result = await drafter.draft({
+          user: { name: u?.displayName ?? null, email: r.account },
+          system: conv.system.label,
+          title: conv.title,
+          entries: conv.entries,
+          task: task ? { title: task.title, summary: task.summary } : undefined,
+        })
+        if (!result.ok) return c.json({ error: result.reason === 'refused' ? 'The model declined to draft this reply.' : 'The model returned an empty draft.' }, 422)
+        await deps.audit(user.id, 'agent:reply-drafter', 'message.reply.drafted', r.message.id, { chars: result.text.length })
+        return c.json({ text: result.text })
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 502)
+      }
+    })
+    /** Sends the user's own reply. Only ever called from the Send button, after the user confirms. */
+    .post('/messages/:id/reply', zValidator('json', SendReply), async (c) => {
+      const user = c.get('user')
+      const r = await resolve(user.id, c.req.param('id'))
+      if ('error' in r) return c.json({ error: r.error }, r.status)
+      const { body } = c.req.valid('json')
+      try {
+        let sent: { id: string; to: string }
+        if (r.server.catalogSlug === 'gmail') sent = await sendGmailReply({ token: r.token, threadId: r.message.props.threadKey, account: r.account, body })
+        else if (r.server.catalogSlug === 'google-chat') sent = await sendChatReply({ token: r.token, messageName: r.message.props.externalId, body })
+        else return c.json({ error: 'replies are not available for this connector yet' }, 501)
+        await deps.audit(user.id, 'user', 'message.reply.sent', r.message.id, { system: r.server.catalogSlug, account: r.account, to: sent.to, chars: body.length })
+        return c.json({ ok: true, to: sent.to })
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
+        await deps.audit(user.id, 'user', 'message.reply.failed', r.message.id, { system: r.server.catalogSlug, error: message })
+        return c.json({ error: message }, 502)
+      }
+    })
+}

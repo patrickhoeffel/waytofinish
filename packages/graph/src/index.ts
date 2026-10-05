@@ -1,16 +1,46 @@
 import { and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm'
 import type { Db } from '@weftotum/db'
+import { catalogEntry } from '@weftotum/mcp'
 import {
   commitments,
   edges,
   ingestedItems,
+  mcpServers,
   nodes,
   sources,
   type CommitmentStatus,
   type CommitmentView,
   type CreateCommitment,
+  type MessageView,
+  type SourceGroup,
+  type SourceGrouping,
+  type TargetGroup,
+  type TaskContext,
   type UpdateCommitment,
 } from '@weftotum/schema'
+
+const OPEN: CommitmentStatus[] = ['proposed', 'open', 'in_progress', 'waiting']
+
+/** "Dana Ruiz <dana@x.com>", "dana@x.com" or "Dana Ruiz" into parts. */
+export function parsePerson(s: string): { name: string | null; email: string | null } {
+  const m = s.match(/^\s*"?([^"<]*?)"?\s*<([^>]+)>\s*$/)
+  if (m) return { name: m[1]?.trim() || null, email: m[2]!.trim().toLowerCase() }
+  const t = s.trim()
+  if (/^[^\s@]+@[^\s@]+$/.test(t)) return { name: null, email: t.toLowerCase() }
+  return { name: t || null, email: null }
+}
+
+type MessageProps = {
+  source: string
+  serverId: string | null
+  threadKey: string
+  externalId: string
+  url: string | null
+  from: string | null
+  conversation: string | null
+  snippet: string
+  observedAt: string
+}
 
 /**
  * The commitments graph. Every query is scoped to one user because one person is one tenant.
@@ -22,19 +52,22 @@ export class Graph {
   // ---- commitments (the task list) ----
 
   async listCommitments(opts: { status?: CommitmentStatus[]; limit?: number } = {}): Promise<CommitmentView[]> {
-    const statuses = opts.status ?? ['proposed', 'open', 'in_progress', 'waiting']
+    const statuses = opts.status ?? OPEN
     const rows = await this.db
       .select({ node: nodes, c: commitments })
       .from(commitments)
       .innerJoin(nodes, eq(nodes.id, commitments.nodeId))
       .where(and(eq(commitments.userId, this.userId), inArray(commitments.status, statuses)))
       .orderBy(
-        sql`${commitments.dueAt} asc nulls last`,
-        desc(commitments.priority),
-        desc(nodes.updatedAt),
+        ...(statuses.length === 1 && statuses[0] === 'done'
+          ? [sql`${commitments.completedAt} desc nulls last`]
+          : [sql`${commitments.dueAt} asc nulls last`, desc(commitments.priority), desc(nodes.updatedAt)]),
       )
       .limit(opts.limit ?? 200)
-    return rows.map(toCommitmentView)
+    const views = rows.map(toCommitmentView)
+    if (views.length === 0) return views
+    const ws = await this.loadWorkspace()
+    return views.map((v) => ({ ...v, source: ws.taskSystem(v.id), project: ws.taskProject(v.id)?.name ?? null }))
   }
 
   async getCommitment(id: string): Promise<CommitmentView | null> {
@@ -193,6 +226,236 @@ export class Graph {
       .onConflictDoNothing()
   }
 
+  // ---- messages, projects and the workspace views ----
+
+  /**
+   * Records an ingested item as a `message` node, one per conversation thread: a new reply on a
+   * Gmail thread updates the same node. Links its sender with `sent_by`.
+   */
+  async upsertMessage(m: { serverId: string | null; source: string; threadKey: string; externalId: string; observedAt: string; url?: string | undefined; subject?: string | undefined; from?: string | undefined; conversation?: string | undefined; snippet?: string | undefined }): Promise<string> {
+    const props: MessageProps = {
+      source: m.source,
+      serverId: m.serverId,
+      threadKey: m.threadKey,
+      externalId: m.externalId,
+      url: m.url ?? null,
+      from: m.from || null,
+      conversation: m.conversation ?? null,
+      snippet: m.snippet ?? '',
+      observedAt: m.observedAt,
+    }
+    const title = (m.subject || m.conversation || m.snippet || 'Message').slice(0, 200)
+    const [existing] = await this.db
+      .select({ id: nodes.id })
+      .from(nodes)
+      .where(and(
+        eq(nodes.userId, this.userId),
+        eq(nodes.kind, 'message'),
+        sql`${nodes.props}->>'threadKey' = ${m.threadKey}`,
+        sql`coalesce(${nodes.props}->>'serverId', '') = ${m.serverId ?? ''}`,
+      ))
+      .limit(1)
+    let id: string
+    if (existing) {
+      await this.db.update(nodes).set({ title, props, updatedAt: new Date() }).where(eq(nodes.id, existing.id))
+      id = existing.id
+    } else {
+      const [created] = await this.db.insert(nodes).values({ userId: this.userId, kind: 'message', title, props }).returning()
+      if (!created) throw new Error('insert returned no message')
+      id = created.id
+    }
+    if (m.from) {
+      const person = await this.findOrCreatePerson(parsePerson(m.from))
+      await this.link(id, person, 'sent_by')
+    }
+    return id
+  }
+
+  async findOrCreateProject(name: string): Promise<string> {
+    const [hit] = await this.db
+      .select({ id: nodes.id })
+      .from(nodes)
+      .where(and(eq(nodes.userId, this.userId), eq(nodes.kind, 'project'), sql`lower(${nodes.title}) = lower(${name})`))
+      .limit(1)
+    if (hit) return hit.id
+    const [created] = await this.db.insert(nodes).values({ userId: this.userId, kind: 'project', title: name }).returning()
+    if (!created) throw new Error('insert returned no project')
+    return created.id
+  }
+
+  async projectNames(): Promise<string[]> {
+    const rows = await this.db.select({ title: nodes.title }).from(nodes).where(and(eq(nodes.userId, this.userId), eq(nodes.kind, 'project'))).orderBy(desc(nodes.updatedAt)).limit(100)
+    return rows.map((r) => r.title)
+  }
+
+  /** Left column: ingested items grouped by system, sender or project. */
+  async groupSources(by: SourceGrouping): Promise<SourceGroup[]> {
+    const ws = await this.loadWorkspace()
+    const groups = new Map<string, { label: string; sublabel: string | null; messages: MessageView[] }>()
+    const add = (key: string, label: string, sublabel: string | null, m: MessageView) => {
+      const g = groups.get(key) ?? { label, sublabel, messages: [] }
+      if (!g.messages.some((x) => x.id === m.id)) g.messages.push(m)
+      groups.set(key, g)
+    }
+    for (const m of ws.messages) {
+      if (by === 'system') {
+        add(`system:${m.serverKey}`, m.view.system.label, ws.systemName(m.view.system.slug), m.view)
+      } else if (by === 'sender') {
+        const senders = ws.out(m.id, 'sent_by')
+        if (senders.length === 0) add('sender:unknown', 'Unknown sender', null, m.view)
+        for (const p of senders) { const person = ws.person(p); if (person) add(`sender:${p}`, person.name, person.email, m.view) }
+      } else {
+        const projects = new Set(m.view.taskIds.map((t) => ws.taskProject(t)?.id).filter((x): x is string => !!x))
+        if (projects.size === 0) add('project:none', 'No project', null, m.view)
+        for (const p of projects) add(`project:${p}`, ws.node(p)?.title ?? 'Project', null, m.view)
+      }
+    }
+    return [...groups.entries()]
+      .map(([key, g]) => {
+        const messages = g.messages.sort((a, b) => b.observedAt.localeCompare(a.observedAt)).slice(0, 50)
+        return { key, label: g.label, sublabel: g.sublabel, messages, taskIds: [...new Set(g.messages.flatMap((m) => m.taskIds))] }
+      })
+      .sort((a, b) => (a.key.endsWith(':none') || a.key.endsWith(':unknown') ? 1 : 0) - (b.key.endsWith(':none') || b.key.endsWith(':unknown') ? 1 : 0) || (b.messages[0]?.observedAt ?? '').localeCompare(a.messages[0]?.observedAt ?? ''))
+  }
+
+  /** Right column, grouped mode: open tasks organised by where they are headed. */
+  async groupTargets(by: SourceGrouping): Promise<TargetGroup[]> {
+    const ws = await this.loadWorkspace()
+    const tasks = await this.listCommitmentsRaw(OPEN)
+    const groups = new Map<string, TargetGroup>()
+    const add = (key: string, label: string, sublabel: string | null, taskId: string) => {
+      const g = groups.get(key) ?? { key, label, sublabel, taskIds: [] }
+      g.taskIds.push(taskId)
+      groups.set(key, g)
+    }
+    for (const t of tasks) {
+      if (by === 'system') {
+        const sys = ws.taskSystem(t.id)
+        if (sys) add(`system:${sys.slug}:${sys.label}`, sys.label, ws.systemName(sys.slug), t.id)
+        else add('system:none', 'Added by you', null, t.id)
+      } else if (by === 'sender') {
+        const p = ws.out(t.id, 'owed_to')[0] ?? ws.out(t.id, 'assigned_to')[0]
+        const person = p ? ws.person(p) : null
+        if (person && p) add(`person:${p}`, person.name, person.email, t.id)
+        else add('person:none', 'No one in particular', null, t.id)
+      } else {
+        const proj = ws.taskProject(t.id)
+        if (proj) add(`project:${proj.id}`, proj.name, null, t.id)
+        else add('project:none', 'No project', null, t.id)
+      }
+    }
+    return [...groups.values()].sort((a, b) => (a.key.endsWith(':none') ? 1 : 0) - (b.key.endsWith(':none') ? 1 : 0) || b.taskIds.length - a.taskIds.length)
+  }
+
+  /** Right column, task mode: everything known about one task and where it came from. */
+  async taskContext(id: string): Promise<TaskContext | null> {
+    const task = (await this.listCommitments({ status: ['proposed', 'open', 'in_progress', 'waiting', 'done', 'dropped'], limit: 1000 })).find((t) => t.id === id)
+    if (!task) return null
+    const ws = await this.loadWorkspace()
+    const node = ws.node(id)
+    const props = (node?.props ?? {}) as { direction?: 'i_owe' | 'owed_to_me'; evidence?: string }
+    const ref = (pid: string | undefined) => {
+      const p = pid ? ws.person(pid) : null
+      return p && pid ? { id: pid, name: p.name, email: p.email } : null
+    }
+    const proj = ws.taskProject(id)
+    return {
+      task,
+      direction: props.direction ?? null,
+      evidence: props.evidence ?? null,
+      owedTo: ref(ws.out(id, 'owed_to')[0]),
+      waitingOn: ref(ws.out(id, 'assigned_to')[0]),
+      project: proj ? { id: proj.id, name: proj.name } : null,
+      messages: ws.out(id, 'mentioned_in').map((m) => ws.messageView(m)).filter((m): m is MessageView => !!m),
+    }
+  }
+
+  /** The stored message node, for the workspace to fetch its live conversation. */
+  async getMessage(id: string): Promise<{ id: string; title: string; props: MessageProps } | null> {
+    const [row] = await this.db.select().from(nodes).where(and(eq(nodes.id, id), eq(nodes.userId, this.userId), eq(nodes.kind, 'message'))).limit(1)
+    return row ? { id: row.id, title: row.title, props: row.props as MessageProps } : null
+  }
+
+  private async listCommitmentsRaw(statuses: CommitmentStatus[]) {
+    return this.db
+      .select({ id: commitments.nodeId })
+      .from(commitments)
+      .where(and(eq(commitments.userId, this.userId), inArray(commitments.status, statuses)))
+      .orderBy(sql`${commitments.dueAt} asc nulls last`, desc(commitments.priority))
+  }
+
+  /**
+   * One read of everything the workspace views need: messages, people, projects, the edges between
+   * them, and connection labels. Per user this is small, so it is grouped in memory.
+   */
+  private async loadWorkspace() {
+    const [allNodes, allEdges, servers, live] = await Promise.all([
+      this.db.select().from(nodes).where(and(eq(nodes.userId, this.userId), inArray(nodes.kind, ['message', 'person', 'project', 'commitment']))),
+      this.db.select().from(edges).where(and(eq(edges.userId, this.userId), inArray(edges.relation, ['mentioned_in', 'sent_by', 'part_of', 'owed_to', 'assigned_to']))),
+      this.db.select().from(mcpServers).where(eq(mcpServers.userId, this.userId)),
+      this.db.select({ id: commitments.nodeId }).from(commitments).where(and(eq(commitments.userId, this.userId), inArray(commitments.status, OPEN))),
+    ])
+    const byId = new Map(allNodes.map((n) => [n.id, n]))
+    const serverById = new Map(servers.map((s) => [s.id, s]))
+    const liveTasks = new Set(live.map((l) => l.id))
+    const outMap = new Map<string, string[]>()
+    const inMap = new Map<string, string[]>()
+    for (const e of allEdges) {
+      const k1 = `${e.fromId}|${e.relation}`, k2 = `${e.toId}|${e.relation}`
+      outMap.set(k1, [...(outMap.get(k1) ?? []), e.toId])
+      inMap.set(k2, [...(inMap.get(k2) ?? []), e.fromId])
+    }
+    const out = (id: string, rel: string) => outMap.get(`${id}|${rel}`) ?? []
+    const into = (id: string, rel: string) => inMap.get(`${id}|${rel}`) ?? []
+    const systemName = (slug: string) => catalogEntry(slug)?.name ?? slug
+    const systemOf = (p: MessageProps) => {
+      const srv = p.serverId ? serverById.get(p.serverId) : undefined
+      return srv ? { slug: srv.catalogSlug ?? p.source, label: srv.label } : { slug: p.source, label: systemName(p.source) }
+    }
+    const messageView = (id: string): MessageView | null => {
+      const n = byId.get(id)
+      if (!n || n.kind !== 'message') return null
+      const p = n.props as MessageProps
+      return {
+        id: n.id,
+        title: n.title,
+        from: p.from,
+        snippet: p.snippet ?? '',
+        observedAt: p.observedAt,
+        url: p.url,
+        system: systemOf(p),
+        taskIds: into(n.id, 'mentioned_in').filter((t) => liveTasks.has(t)),
+      }
+    }
+    const messages = allNodes
+      .filter((n) => n.kind === 'message')
+      .map((n) => ({ id: n.id, serverKey: (n.props as MessageProps).serverId ?? (n.props as MessageProps).source, view: messageView(n.id)! }))
+      .sort((a, b) => b.view.observedAt.localeCompare(a.view.observedAt))
+      .slice(0, 500)
+    return {
+      messages,
+      out,
+      node: (id: string) => byId.get(id),
+      person: (id: string) => {
+        const n = byId.get(id)
+        if (!n || n.kind !== 'person') return null
+        return { name: n.title, email: ((n.props as { email?: string }).email ?? null) as string | null }
+      },
+      messageView,
+      systemName,
+      taskSystem: (taskId: string) => {
+        const m = out(taskId, 'mentioned_in')[0]
+        const v = m ? messageView(m) : null
+        return v ? v.system : null
+      },
+      taskProject: (taskId: string) => {
+        const p = out(taskId, 'part_of')[0]
+        const n = p ? byId.get(p) : undefined
+        return n && p ? { id: p, name: n.title } : null
+      },
+    }
+  }
+
   async neighbors(nodeId: string) {
     return this.db
       .select()
@@ -216,5 +479,6 @@ function toCommitmentView(row: {
     isAllDay: row.c.isAllDay,
     priority: row.c.priority,
     updatedAt: row.c.updatedAt.toISOString(),
+    completedAt: row.c.completedAt?.toISOString() ?? null,
   }
 }

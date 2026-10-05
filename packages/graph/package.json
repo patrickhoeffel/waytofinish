@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@weftotum/db": "workspace:*",
+    "@weftotum/mcp": "workspace:*",
     "@weftotum/schema": "workspace:*",
     "zod": "^4.6.5"
   },

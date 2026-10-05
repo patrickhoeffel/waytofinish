@@ -7,6 +7,7 @@ import { adminRoutes } from './routes/admin'
 import { commitmentRoutes } from './routes/commitments'
 import { oauthCallbackRoutes, setupRoutes } from './routes/setup'
 import { googleCallbackRoutes, googleRoutes } from './routes/google'
+import { workspaceRoutes } from './routes/workspace'
 import { makeDeps, type BaseDeps } from './deps'
 
 /**
@@ -32,6 +33,7 @@ export function createApp(base: BaseDeps, opts: { corsOrigins?: string[] } = {})
   authed.route('/commitments', commitmentRoutes(deps))
   authed.route('/setup/google', googleRoutes(deps))
   authed.route('/setup', setupRoutes(deps))
+  authed.route('/workspace', workspaceRoutes(deps))
   authed.route('/admin', adminRoutes(deps))
   app.route('/api', authed)
   return app

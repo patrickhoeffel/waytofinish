@@ -1,0 +1,229 @@
+import { useEffect, useRef, useState } from 'react'
+import type { CommitmentView, Conversation, SourceGrouping, TargetGroup, TaskContext } from '@weftotum/schema'
+import { ApiError } from '@weftotum/ui-core'
+import { api } from '../api'
+import { Icon } from './Icon'
+import { GROUPINGS, Segmented } from './Segmented'
+import { fmtWhen } from './time'
+
+export type WorkspaceMode = 'task' | SourceGrouping
+export type Pomodoro = { taskId: string; phase: 'focus' | 'break'; endsAt: number; paused: number | null }
+
+const errText = (e: unknown) => {
+  if (e instanceof ApiError) {
+    const body = e.message.replace(/^API \d+: /, '')
+    try { return (JSON.parse(body) as { error?: string }).error ?? body } catch { return body }
+  }
+  return e instanceof Error ? e.message : String(e)
+}
+
+/**
+ * Right column. Task mode shows the selected task's target (who it is for, where it goes), its
+ * source conversation, and a composer to reply in place. Grouped modes list open tasks by where
+ * they are headed: by system, by person, or by project.
+ */
+export function Workspace(p: {
+  mode: WorkspaceMode
+  onMode: (m: WorkspaceMode) => void
+  taskId: string | null
+  messageId: string | null
+  onSelectTask: (id: string) => void
+  tasks: CommitmentView[]
+  intent: { kind: 'reply' | 'generate'; nonce: number } | null
+  pomodoro: Pomodoro | null
+  onPomodoro: (p: Pomodoro | null) => void
+  version: number
+  onChanged: () => void
+}) {
+  return (
+    <section className="panel" aria-labelledby="workspace-heading">
+      <header className="panel-head">
+        <h2 id="workspace-heading">Workspace</h2>
+        <Segmented label="Workspace view" value={p.mode} options={[{ value: 'task' as const, label: 'Task' }, ...GROUPINGS]} onChange={p.onMode} />
+      </header>
+      <div className="panel-body">
+        {p.mode === 'task' ? <TaskView {...p} /> : <Targets grouping={p.mode} tasks={p.tasks} onSelectTask={p.onSelectTask} version={p.version} />}
+      </div>
+    </section>
+  )
+}
+
+function Targets({ grouping, tasks, onSelectTask, version }: { grouping: SourceGrouping; tasks: CommitmentView[]; onSelectTask: (id: string) => void; version: number }) {
+  const [groups, setGroups] = useState<TargetGroup[] | null>(null)
+  useEffect(() => { setGroups(null); api.workspace.targets(grouping).then(setGroups, () => setGroups([])) }, [grouping, version])
+  const byId = new Map(tasks.map((t) => [t.id, t]))
+  if (!groups) return <p className="muted">Loading…</p>
+  if (groups.length === 0) return <p className="muted">No open tasks.</p>
+  return (
+    <ul className="groups">
+      {groups.map((g) => (
+        <li key={g.key} className="group">
+          <div className="group-head static">
+            <span className="group-name"><span className="truncate">{g.label}</span>{g.sublabel && <span className="muted small truncate">{g.sublabel}</span>}</span>
+            <span className="pill small">{g.taskIds.length}</span>
+          </div>
+          <ul className="messages">
+            {g.taskIds.map((id) => byId.get(id)).filter((t): t is CommitmentView => !!t).map((t) => (
+              <li key={t.id}>
+                <button className="message" onClick={() => onSelectTask(t.id)}>
+                  <span className="truncate strong">{t.title}</span>
+                  <span className="muted small">{t.dueAt ? `due ${fmtWhen(t.dueAt)}` : 'no date'} · {t.status.replace('_', ' ')}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function TaskView(p: Parameters<typeof Workspace>[0]) {
+  const [ctx, setCtx] = useState<TaskContext | null>(null)
+  const [activeMessage, setActiveMessage] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    setCtx(null); setError(null)
+    if (!p.taskId) { setActiveMessage(p.messageId); return }
+    api.workspace.task(p.taskId).then((c) => { setCtx(c); setActiveMessage(c.messages[0]?.id ?? null) }, (e) => setError(errText(e)))
+  }, [p.taskId, p.messageId, p.version])
+
+  if (!p.taskId && !p.messageId) {
+    return <p className="muted empty">Select a task to see who it is for and where it came from, or pick a message under Sources to read and reply.</p>
+  }
+  if (error) return <p className="muted alert" role="alert">{error}</p>
+  if (p.taskId && !ctx) return <p className="muted">Loading…</p>
+
+  return (
+    <div className="stack">
+      {ctx && (
+        <div className="card target">
+          <div className="strong">{ctx.task.title}</div>
+          <div className="small muted">
+            {ctx.task.status.replace('_', ' ')}{ctx.task.dueAt ? ` · due ${fmtWhen(ctx.task.dueAt)}` : ''}{ctx.task.completedAt ? ` · completed ${fmtWhen(ctx.task.completedAt)}` : ''}
+          </div>
+          <dl className="facts">
+            {ctx.owedTo && <><dt>For</dt><dd>{ctx.owedTo.name}{ctx.owedTo.email && <span className="muted"> · {ctx.owedTo.email}</span>}</dd></>}
+            {ctx.waitingOn && <><dt>Waiting on</dt><dd>{ctx.waitingOn.name}{ctx.waitingOn.email && <span className="muted"> · {ctx.waitingOn.email}</span>}</dd></>}
+            {ctx.project && <><dt>Project</dt><dd>{ctx.project.name}</dd></>}
+            {ctx.messages[0] && <><dt>Via</dt><dd>{ctx.messages[0].system.label}</dd></>}
+            {!ctx.messages.length && <><dt>Source</dt><dd>Added by you</dd></>}
+          </dl>
+          {ctx.task.summary && <p className="small">{ctx.task.summary}</p>}
+          {ctx.evidence && <blockquote className="small">“{ctx.evidence}”</blockquote>}
+          {p.pomodoro?.taskId === ctx.task.id && <PomodoroTimer value={p.pomodoro} onChange={p.onPomodoro} />}
+          {ctx.messages.length > 1 && (
+            <div className="row wrap small">
+              {ctx.messages.map((m) => <button key={m.id} className={activeMessage === m.id ? 'primary' : ''} onClick={() => setActiveMessage(m.id)}>{m.title}</button>)}
+            </div>
+          )}
+        </div>
+      )}
+      {activeMessage && <ConversationView messageId={activeMessage} taskId={p.taskId} intent={p.intent} onSent={p.onChanged} />}
+    </div>
+  )
+}
+
+function ConversationView({ messageId, taskId, intent, onSent }: { messageId: string; taskId: string | null; intent: { kind: 'reply' | 'generate'; nonce: number } | null; onSent: () => void }) {
+  const [conv, setConv] = useState<Conversation | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [body, setBody] = useState('')
+  const [state, setState] = useState<'idle' | 'drafting' | 'confirm' | 'sending'>('idle')
+  const [notice, setNotice] = useState<string | null>(null)
+  const box = useRef<HTMLTextAreaElement>(null)
+  const end = useRef<HTMLDivElement>(null)
+
+  const load = () => api.workspace.conversation(messageId).then((c) => { setConv(c); setError(null) }, (e) => setError(errText(e)))
+  useEffect(() => { setConv(null); setBody(''); setState('idle'); setNotice(null); void load() }, [messageId])
+  // Scroll only the workspace column to the newest message, never the page
+  useEffect(() => {
+    const body = end.current?.closest('.panel-body')
+    if (body) body.scrollTop = body.scrollHeight
+  }, [conv])
+
+  const generate = async () => {
+    setState('drafting'); setNotice(null)
+    try { setBody((await api.workspace.draft(messageId, taskId ?? undefined)).text); box.current?.focus() } catch (e) { setNotice(errText(e)) } finally { setState('idle') }
+  }
+  // Disposition buttons on the task list ask for "reply here" or "generate" through `intent`
+  useEffect(() => {
+    if (!intent) return
+    box.current?.focus()
+    if (intent.kind === 'generate') void generate()
+  }, [intent?.nonce])
+
+  const send = async () => {
+    setState('sending'); setNotice(null)
+    try {
+      const r = await api.workspace.reply(messageId, body)
+      setBody(''); setNotice(`Sent to ${r.to}.`); await load(); onSent()
+    } catch (e) { setNotice(errText(e)) } finally { setState('idle') }
+  }
+
+  if (error) return <p className="muted alert" role="alert">{error}</p>
+  if (!conv) return <p className="muted">Loading conversation…</p>
+
+  return (
+    <div className="conversation">
+      <div className="row between">
+        <span className="strong truncate">{conv.title}</span>
+        {conv.url && <a className="small nowrap" href={conv.url} target="_blank" rel="noreferrer">Open in {conv.system.slug === 'gmail' ? 'Gmail' : 'Chat'} <Icon name="external" size={12} /></a>}
+      </div>
+      <ol className="entries" aria-label="Conversation">
+        {conv.entries.map((e) => (
+          <li key={e.id} className={`entry${e.mine ? ' mine' : ''}`}>
+            <div className="small muted">{e.mine ? 'You' : e.from} · {fmtWhen(e.at)}</div>
+            <div className="bubble">{e.body}</div>
+          </li>
+        ))}
+        {conv.entries.length === 0 && <li className="muted small">No messages to show.</li>}
+      </ol>
+      <div ref={end} />
+      {conv.replyTo && (
+        <div className="composer">
+          <label className="small muted" htmlFor="reply">Reply to {conv.replyTo}</label>
+          <textarea id="reply" ref={box} rows={5} value={body} onChange={(e) => { setBody(e.target.value); if (state === 'confirm') setState('idle') }} placeholder="Write a reply" disabled={state === 'sending'} />
+          {state === 'confirm' ? (
+            <div className="row wrap confirm" role="group" aria-label="Confirm send">
+              <span className="small">Send this to {conv.replyTo} from {conv.system.label}?</span>
+              <span className="spacer" />
+              <button onClick={() => setState('idle')}>Cancel</button>
+              <button className="primary" onClick={() => void send()}>Confirm send</button>
+            </div>
+          ) : (
+            <div className="row wrap">
+              <button onClick={() => void generate()} disabled={state !== 'idle'}><Icon name="sparkle" size={14} /> {state === 'drafting' ? 'Drafting…' : 'Generate draft'}</button>
+              <span className="spacer" />
+              <button className="primary" onClick={() => setState('confirm')} disabled={!body.trim() || state !== 'idle'}>{state === 'sending' ? 'Sending…' : 'Send'}</button>
+            </div>
+          )}
+          {notice && <p className="small" role="status">{notice}</p>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function PomodoroTimer({ value, onChange }: { value: Pomodoro; onChange: (p: Pomodoro | null) => void }) {
+  const [, tick] = useState(0)
+  useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(t) }, [])
+  const left = Math.max(0, (value.paused ?? value.endsAt) - (value.paused ? 0 : Date.now()))
+  const remaining = value.paused ? value.endsAt - value.paused : left
+  useEffect(() => {
+    if (!value.paused && left === 0) onChange(value.phase === 'focus' ? { ...value, phase: 'break', endsAt: Date.now() + 5 * 60_000 } : null)
+  }, [left === 0])
+  const mm = String(Math.floor(remaining / 60_000)).padStart(2, '0')
+  const ss = String(Math.floor((remaining % 60_000) / 1000)).padStart(2, '0')
+  return (
+    <div className="pomodoro row" role="timer" aria-live="off">
+      <span className="small muted">{value.phase === 'focus' ? 'Focus' : 'Break'}</span>
+      <span className="clock">{mm}:{ss}</span>
+      <span className="spacer" />
+      {value.paused
+        ? <button onClick={() => onChange({ ...value, endsAt: Date.now() + (value.endsAt - value.paused!), paused: null })}>Resume</button>
+        : <button onClick={() => onChange({ ...value, paused: Date.now() })}>Pause</button>}
+      <button onClick={() => onChange(null)}>Stop</button>
+    </div>
+  )
+}

@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { BrowserRouter, NavLink, Route, Routes } from 'react-router'
 import { AuthGate, ThemePicker } from '@weftotum/ui-web'
 import '@weftotum/ui-web/styles.css'
-import { TasksPage } from './pages/Tasks'
+import { HomePage } from './pages/Home'
 import { SetupPage } from './pages/Setup'
 import './api'
 
@@ -11,8 +11,8 @@ function App() {
   return (
     <AuthGate title="Weftotum">
       {({ session, signOut }) => (
-        <div className="shell">
-          <nav>
+        <div className="app">
+          <nav className="topbar">
             <h1>Weftotum</h1>
             <NavLink to="/">Tasks</NavLink>
             <NavLink to="/setup">Setup</NavLink>
@@ -22,8 +22,8 @@ function App() {
             )}
           </nav>
           <Routes>
-            <Route path="/" element={<TasksPage />} />
-            <Route path="/setup" element={<SetupPage />} />
+            <Route path="/" element={<HomePage />} />
+            <Route path="/setup" element={<div className="shell"><SetupPage /></div>} />
           </Routes>
         </div>
       )}

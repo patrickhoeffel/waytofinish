@@ -43,6 +43,7 @@ describe('CommitmentExtractor', () => {
     expect(req.output_config.format).toBeTruthy()
     expect(req.messages[0].content).toContain('<item>\nhi\n</item>')
     expect(req.messages[0].content).toContain('America/Chicago')
+    expect(req.messages[0].content).toContain('Known projects: (none yet)')
   })
 
   it('reports refusals and truncation instead of guessing', async () => {
@@ -80,12 +81,15 @@ describe('ingestItem', () => {
 
   const output: Extraction = {
     commitments: [
-      { title: 'Send Dana the Q3 board deck', summary: 'Dana asked for it before the board meeting.', direction: 'i_owe', counterpart_name: 'Dana Ruiz', counterpart_email: 'Dana@Example.test', due_at: '2026-10-09T17:00:00-05:00', priority: 'high', confidence: 0.92, evidence: "I'll send it Friday" },
-      { title: 'Dana to send signed NDA', summary: null, direction: 'owed_to_me', counterpart_name: 'Dana Ruiz', counterpart_email: 'dana@example.test', due_at: null, priority: 'normal', confidence: 0.7, evidence: "I'll get the NDA back to you" },
-      { title: 'Maybe look at pricing', summary: null, direction: 'i_owe', counterpart_name: null, counterpart_email: null, due_at: null, priority: 'low', confidence: 0.2, evidence: 'we should look at pricing' },
+      { title: 'Send Dana the Q3 board deck', summary: 'Dana asked for it before the board meeting.', direction: 'i_owe', counterpart_name: 'Dana Ruiz', counterpart_email: 'Dana@Example.test', due_at: '2026-10-09T17:00:00-05:00', priority: 'high', confidence: 0.92, evidence: "I'll send it Friday", project: 'Q3 Board Meeting' },
+      { title: 'Dana to send signed NDA', summary: null, direction: 'owed_to_me', counterpart_name: 'Dana Ruiz', counterpart_email: 'dana@example.test', due_at: null, priority: 'normal', confidence: 0.7, evidence: "I'll get the NDA back to you", project: null },
+      { title: 'Maybe look at pricing', summary: null, direction: 'i_owe', counterpart_name: null, counterpart_email: null, due_at: null, priority: 'low', confidence: 0.2, evidence: 'we should look at pricing', project: null },
     ],
   }
-  const item = { serverId: null, source: 'gmail', externalId: 'msg-1', observedAt: '2026-10-04T12:00:00Z', text: 'thread text' }
+  const item = {
+    serverId: null, source: 'gmail', externalId: 'thr-1:msg-1', observedAt: '2026-10-04T12:00:00Z', text: 'thread text', externalUrl: 'https://mail.google.com/mail/#all/thr-1',
+    meta: { threadKey: 'thr-1', subject: 'Board deck', from: 'Dana Ruiz <dana@example.test>', snippet: 'Can you send the deck?' },
+  }
 
   it('writes proposed commitments, links one counterpart person, and drops low confidence', async () => {
     const extractor = new CommitmentExtractor({ client: stubClient(output).client })
@@ -97,13 +101,53 @@ describe('ingestItem', () => {
     const rows = await db.select().from(commitments).where(eq(commitments.userId, userId))
     expect(rows.every((c) => c.status === 'proposed')).toBe(true)
     const deck = await db.select().from(nodes).where(eq(nodes.id, r.created[0]!))
+    expect(await graph.projectNames()).toEqual(['Q3 Board Meeting'])
     expect(deck[0]!.props).toMatchObject({ direction: 'i_owe', confidence: 0.92 })
     expect(rows.find((c) => c.nodeId === r.created[0])!.dueAt!.toISOString()).toBe('2026-10-09T22:00:00.000Z')
 
     const people = await db.select().from(nodes).where(and(eq(nodes.userId, userId), eq(nodes.kind, 'person')))
-    expect(people).toHaveLength(1) // same email, case-insensitive
+    expect(people).toHaveLength(1) // same email, case-insensitive, and the sender is the same person
     const rels = (await db.select().from(edges)).map((e: { relation: string }) => e.relation).sort()
-    expect(rels).toEqual(['assigned_to', 'owed_to'])
+    expect(rels).toEqual(['assigned_to', 'mentioned_in', 'mentioned_in', 'owed_to', 'part_of', 'sent_by'])
+  })
+
+  it('records the message and groups it by system, sender and project', async () => {
+    const bySender = await graph.groupSources('sender')
+    const dana = bySender.find((g) => g.label === 'Dana Ruiz')!
+    expect(dana.sublabel).toBe('dana@example.test')
+    expect(dana.messages).toHaveLength(1)
+    expect(dana.messages[0]).toMatchObject({ title: 'Board deck', from: 'Dana Ruiz <dana@example.test>', url: 'https://mail.google.com/mail/#all/thr-1' })
+    expect(dana.taskIds).toHaveLength(2)
+
+    const bySystem = await graph.groupSources('system')
+    expect(bySystem[0]).toMatchObject({ label: 'Gmail' })
+
+    const byProject = await graph.groupSources('project')
+    expect(byProject.map((g) => g.label)).toEqual(['Q3 Board Meeting'])
+
+    const tasks = await graph.listCommitments()
+    const deck = tasks.find((t) => t.title === 'Send Dana the Q3 board deck')!
+    expect(deck).toMatchObject({ source: { slug: 'gmail', label: 'Gmail' }, project: 'Q3 Board Meeting' })
+
+    const ctx = await graph.taskContext(deck.id)
+    expect(ctx).toMatchObject({ direction: 'i_owe', owedTo: { name: 'Dana Ruiz', email: 'dana@example.test' }, project: { name: 'Q3 Board Meeting' } })
+    expect(ctx!.messages.map((m) => m.title)).toEqual(['Board deck'])
+
+    const targets = await graph.groupTargets('project')
+    expect(targets.map((g) => [g.label, g.taskIds.length])).toEqual([['Q3 Board Meeting', 1], ['No project', 1]])
+    const people = await graph.groupTargets('sender')
+    expect(people[0]).toMatchObject({ label: 'Dana Ruiz', taskIds: expect.any(Array) })
+    expect(people[0]!.taskIds).toHaveLength(2)
+  })
+
+  it('keeps one message per thread when a reply arrives', async () => {
+    const extractor = new CommitmentExtractor({ client: stubClient({ commitments: [] }).client })
+    await ingestItem.run({ userId, user, graph, extractor }, { ...item, externalId: 'thr-1:msg-2', observedAt: '2026-10-05T09:00:00Z', meta: { ...item.meta, from: 'Pat <pat@example.test>', snippet: 'Sending Friday' } })
+    const bySystem = await graph.groupSources('system')
+    expect(bySystem[0]!.messages).toHaveLength(1)
+    expect(bySystem[0]!.messages[0]).toMatchObject({ snippet: 'Sending Friday', observedAt: '2026-10-05T09:00:00Z' })
+    const senders = (await graph.groupSources('sender')).map((g) => g.label).sort()
+    expect(senders).toEqual(['Dana Ruiz', 'Pat'])
   })
 
   it('extracts an item with no commitments only once', async () => {

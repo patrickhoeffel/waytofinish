@@ -74,6 +74,32 @@ Edges carry a `relation` (open vocabulary; natively understood relations are in 
 `sources` records provenance: which MCP server and which upstream id each node came from, with the
 raw payload for re-processing. Ingestion de-duplicates on (server, externalId) before extracting.
 
+## The three-column interface
+
+| Column | Width | What it shows |
+| --- | --- | --- |
+| Sources | 30% | Everything the agents read, grouped by **system** (each connected account), **people** (senders), or **project**. Selecting a group filters the task list; selecting a message opens its conversation in the workspace. |
+| Commitments | 40% | The ordered task list: proposed by agents, then to do, then a collapsible **Completed tasks** list with completion times and Uncomplete. Tasks are edited inline. The right edge of each row is the disposition rail. |
+| Workspace | 30% | **Task** mode shows where the selected task is headed (who it is for, waiting on, project, channel), the evidence quote, the live source conversation, and a reply box. **System / People / Project** modes list open tasks grouped by destination. |
+
+Dispositions on the rail depend on the task: Accept and Dismiss for proposals; Mark complete;
+Move to later (in 3 hours, tomorrow morning, next week); Open in source app; Reply here; Generate
+proposed response; Begin task (a 25-minute Pomodoro, then a 5-minute break, marking the task in
+progress); Edit. Show results will appear for task types that produce results, such as research.
+
+**Data behind it.** Every ingested item is a `message` node, one per conversation thread, linked to
+its sender (`sent_by`) and to the commitments found in it (`mentioned_in`). The extractor also names a
+project, deal or team; those become `project` nodes linked by `part_of`, and known project names are
+passed back to the extractor so it reuses them.
+
+**Replies.** Conversations are fetched live from Gmail and Chat. Replies are user actions: the reply
+box sends only after Send and a confirmation, threaded into the original conversation, and each send
+is audited. Gmail replies go to the last sender (not reply-all). Generate drafts a reply with Claude
+into the box; it never sends. These use the products' REST APIs while the Workspace MCP servers are
+preview-gated; Gmail's MCP server has no send tool, only drafts.
+
+Narrow screens (under 1024px) show one column at a time with tabs.
+
 ## Themes
 
 `THEMES` in `packages/ui-core` is the single source: `light`, `dark` and `muted`. Each defines the same

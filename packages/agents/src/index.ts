@@ -31,6 +31,9 @@ export const IngestItemInput = z.object({
   /** Plain-text rendering of the upstream item (email body, Slack thread, ticket) */
   text: z.string(),
   raw: z.unknown().optional(),
+  meta: z
+    .object({ threadKey: z.string(), subject: z.string().optional(), from: z.string().optional(), conversation: z.string().optional(), snippet: z.string().optional() })
+    .optional(),
 })
 export type IngestItemInput = z.infer<typeof IngestItemInput>
 
@@ -54,11 +57,27 @@ export const ingestItem: Agent<IngestItemInput, IngestOutcome> = {
 
     // Model and network errors throw out of here unmarked, so Temporal retries the item.
     // Refusals, oversize, truncated and unparseable results are final: retrying will not change them.
-    const result = await ctx.extractor.extract({ user: ctx.user, source: input.source, observedAt: input.observedAt, text: input.text })
+    const knownProjects = await ctx.graph.projectNames()
+    const result = await ctx.extractor.extract({ user: ctx.user, source: input.source, observedAt: input.observedAt, text: input.text, knownProjects })
     if (!result.ok) {
       await ctx.graph.markIngested(input.serverId, input.externalId, result.reason, 0)
       return { status: 'skipped', reason: result.reason, detail: result.detail }
     }
+
+    // Every successfully read item is kept as a message, commitments or not, so the source column
+    // shows the whole inbox the agents looked at, not just the parts that produced tasks.
+    const messageId = await ctx.graph.upsertMessage({
+      serverId: input.serverId,
+      source: input.source,
+      threadKey: input.meta?.threadKey ?? input.externalId,
+      externalId: input.externalId,
+      observedAt: input.observedAt,
+      url: input.externalUrl,
+      subject: input.meta?.subject,
+      from: input.meta?.from,
+      conversation: input.meta?.conversation,
+      snippet: input.meta?.snippet ?? input.text.slice(0, 280),
+    })
 
     const keep = result.commitments.filter((c) => c.confidence >= MIN_CONFIDENCE)
     const created: string[] = []
@@ -76,6 +95,8 @@ export const ingestItem: Agent<IngestItemInput, IngestOutcome> = {
         },
       )
       created.push(commitment.id)
+      await ctx.graph.link(commitment.id, messageId, 'mentioned_in')
+      if (c.project) await ctx.graph.link(commitment.id, await ctx.graph.findOrCreateProject(c.project), 'part_of')
       if (c.counterpart_name || c.counterpart_email) {
         const person = await ctx.graph.findOrCreatePerson({ name: c.counterpart_name, email: c.counterpart_email })
         await ctx.graph.link(commitment.id, person, c.direction === 'i_owe' ? 'owed_to' : 'assigned_to')
@@ -86,3 +107,4 @@ export const ingestItem: Agent<IngestItemInput, IngestOutcome> = {
   },
 }
 export * from './sync'
+export * from './drafter'
