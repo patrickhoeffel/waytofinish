@@ -1,5 +1,9 @@
 import { z } from 'zod'
 
+/** Triage tier for a sender or a message: care, sometimes care, don't care. */
+export const Tier = z.enum(['important', 'sometimes', 'ignore'])
+export type Tier = z.infer<typeof Tier>
+
 /** Node kinds the app understands natively. The column is free text so agents can add more. */
 export const NodeKind = z.enum([
   'commitment',
@@ -210,7 +214,7 @@ export type Relation = z.infer<typeof Relation>
 
 // ---- Three-column workspace ----
 
-export const SourceGrouping = z.enum(['system', 'sender', 'project'])
+export const SourceGrouping = z.enum(['system', 'sender', 'project', 'tag'])
 export type SourceGrouping = z.infer<typeof SourceGrouping>
 
 /** One ingested item (an email thread, a chat message) as the left column shows it. */
@@ -225,6 +229,9 @@ export const MessageView = z.object({
   taskIds: z.array(z.uuid()),
   /** event: a calendar event (selecting it opens its meeting task); message otherwise */
   kind: z.enum(['message', 'event']).optional(),
+  importance: Tier.nullable().optional(),
+  tags: z.array(z.object({ id: z.uuid(), name: z.string(), color: z.string().nullable() })).optional(),
+  senderTier: Tier.nullable().optional(),
 })
 export type MessageView = z.infer<typeof MessageView>
 
@@ -236,6 +243,10 @@ export const SourceGroup = z.object({
   slug: z.string().nullable().optional(),
   /** The connected account this group belongs to, when grouped by system */
   account: z.string().nullable().optional(),
+  /** Parent group key: Google Chat channels sit under their account's "Google Chat" group */
+  parent: z.string().nullable().optional(),
+  /** Sender tier, when grouped by people */
+  tier: Tier.nullable().optional(),
   messages: z.array(MessageView),
   /** Every task linked to any message in the group; selecting the group filters the task list to these */
   taskIds: z.array(z.uuid()),
@@ -353,3 +364,55 @@ export type FollowupsFromNotes = z.infer<typeof FollowupsFromNotes>
 
 export const FollowupsResult = z.object({ created: z.array(CommitmentView) })
 export type FollowupsResult = z.infer<typeof FollowupsResult>
+
+// ---- Triage: which senders and messages matter ----
+//
+// Graph storage (shared contract):
+//   person node props:  tier, tierSource, tierReason
+//   message node props: importance, importanceReason, classifiedBy, tagged (true once classified)
+//   tag nodes:          kind 'tag', title = name, props { color?: string | null, builtin?: boolean }
+//   edges:              message -tagged-> tag
+// A user-set value (source 'user') is never overwritten by rules, history or the model.
+
+export const TierSource = z.enum(['rule', 'history', 'model', 'user'])
+export type TierSource = z.infer<typeof TierSource>
+
+export const SenderView = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  email: z.string().nullable(),
+  tier: Tier.nullable(),
+  tierSource: TierSource.nullable(),
+  tierReason: z.string().nullable(),
+  messages: z.number().int(),
+  lastSeen: z.string().nullable(),
+  /** Never reviewed by the user (tier not set by 'user') */
+  unreviewed: z.boolean(),
+})
+export type SenderView = z.infer<typeof SenderView>
+
+export const TagView = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  color: z.string().nullable(),
+  builtin: z.boolean(),
+  messages: z.number().int(),
+})
+export type TagView = z.infer<typeof TagView>
+
+export const SetTier = z.object({ tier: Tier })
+export const CreateTag = z.object({ name: z.string().trim().min(1).max(40), color: z.string().max(20).nullable().optional() })
+export const UpdateTag = z.object({ name: z.string().trim().min(1).max(40).optional(), color: z.string().max(20).nullable().optional() })
+export const SetMessageTags = z.object({ tagIds: z.array(z.uuid()).max(20) })
+export const SetImportance = z.object({ importance: Tier })
+
+export const TriageRunResult = z.object({
+  classified: z.number().int(),
+  byRule: z.number().int(),
+  byHistory: z.number().int(),
+  byModel: z.number().int(),
+  sendersTiered: z.number().int(),
+  tagsCreated: z.number().int(),
+  errors: z.array(z.string()),
+})
+export type TriageRunResult = z.infer<typeof TriageRunResult>

@@ -2,7 +2,7 @@ import type { z } from 'zod'
 import {
   AddMcpServer, AdminUserView, AuditEventView, AuthorizeResult, CatalogEntry, CommitmentView, ConnectorHealth,
   CreateCommitment, McpServerView, SetCredential, SetToolPolicy, SyncResult, UpdateCommitment,
-  CalendarWindow, Conversation, DraftReply, FollowupsResult, SourceGroup, TargetGroup, TaskContext, type SourceGrouping,
+  CalendarWindow, Conversation, DraftReply, FollowupsResult, SenderView, TagView, TriageRunResult, type Tier, SourceGroup, TargetGroup, TaskContext, type SourceGrouping,
 } from '@weftotum/schema'
 
 /**
@@ -77,6 +77,20 @@ export class ApiClient {
     sync: () => this.call(zod.object({ accounts: zod.array(zod.record(zod.string(), zod.unknown())) }), 'POST', '/api/calendar/sync'),
     events: (from: Date, to: Date) =>
       this.call(CalendarWindow, 'GET', `/api/calendar/events?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`),
+  }
+
+  /** Sender tiers, tags and message importance (backend: /api/triage) */
+  triage = {
+    senders: () => this.call(SenderView.array(), 'GET', '/api/triage/senders'),
+    setSenderTier: (personId: string, tier: Tier) => this.call(OkSchema, 'PATCH', `/api/triage/senders/${personId}`, { tier }),
+    tags: () => this.call(TagView.array(), 'GET', '/api/triage/tags'),
+    createTag: (name: string, color?: string | null) => this.call(TagView, 'POST', '/api/triage/tags', { name, color: color ?? null }),
+    updateTag: (id: string, patch: { name?: string; color?: string | null }) => this.call(OkSchema, 'PATCH', `/api/triage/tags/${id}`, patch),
+    deleteTag: (id: string) => this.call(OkSchema, 'DELETE', `/api/triage/tags/${id}`),
+    setMessageTags: (messageId: string, tagIds: string[]) => this.call(OkSchema, 'PUT', `/api/triage/messages/${messageId}/tags`, { tagIds }),
+    setMessageImportance: (messageId: string, importance: Tier) => this.call(OkSchema, 'PATCH', `/api/triage/messages/${messageId}`, { importance }),
+    /** Classify everything not yet classified (rules, history, then the model) */
+    run: () => this.call(TriageRunResult, 'POST', '/api/triage/run'),
   }
 
   admin = {
