@@ -30,7 +30,11 @@ export function SetupPage() {
   const [label, setLabel] = useState('')
   const [apiKey, setApiKey] = useState('')
   const [notice, setNotice] = useState<Notice>(null)
-  const [busy, setBusy] = useState<string | null>(null)
+  // Per connection: syncing one account must not lock the others. 'google' / 'add' guard the forms.
+  const [busy, setBusy] = useState<Set<string>>(new Set())
+  const [results, setResults] = useState<Record<string, Notice>>({})
+  const isBusy = (key: string) => busy.has(key)
+  const mark = (key: string, on: boolean) => setBusy((b) => { const n = new Set(b); if (on) n.add(key); else n.delete(key); return n })
 
   const refresh = () => api.setup.servers().then(setServers).catch((e) => setNotice({ kind: 'err', text: message(e) }))
   useEffect(() => {
@@ -50,9 +54,10 @@ export function SetupPage() {
   const returnTo = `${window.location.origin}/setup`
 
   async function run(key: string, f: () => Promise<void>) {
-    setBusy(key)
+    if (isBusy(key)) return
+    mark(key, true)
     setNotice(null)
-    try { await f() } catch (e) { setNotice({ kind: 'err', text: message(e) }) } finally { setBusy(null) }
+    try { await f() } catch (e) { setNotice({ kind: 'err', text: message(e) }) } finally { mark(key, false) }
   }
 
   const signInWithGoogle = (input: { catalogSlug?: string; serverId?: string }) =>
@@ -83,17 +88,26 @@ export function SetupPage() {
       await refresh()
     })
 
-  const sync = (s: McpServerView) =>
-    run(s.id, async () => {
+  // Each sync reports on its own card, so syncs running side by side do not overwrite each other
+  const sync = async (s: McpServerView) => {
+    if (isBusy(s.id)) return
+    mark(s.id, true)
+    setResults((r) => { const n = { ...r }; delete n[s.id]; return n })
+    try {
       const r = await api.setup.sync(s.id)
       const parts = [`${r.fetched} new`, `${r.proposed} proposed`]
       if (r.duplicates) parts.push(`${r.duplicates} already seen`)
       if (r.skipped) parts.push(`${r.skipped} skipped`)
       if (r.via === 'gmail-api') parts.push('read through the Gmail API until the Gmail MCP server is available')
       if (r.via === 'chat-api') parts.push('read through the Chat API until the Chat MCP server is available')
-      setNotice(r.errors.length ? { kind: 'err', text: `${s.label}: ${parts.join(', ')}. ${r.errors.length} failed: ${r.errors[0]}` } : { kind: 'ok', text: `${s.label}: ${parts.join(', ')}.` })
+      setResults((x) => ({ ...x, [s.id]: r.errors.length ? { kind: 'err', text: `${parts.join(', ')}. ${r.errors.length} failed: ${r.errors[0]}` } : { kind: 'ok', text: `${parts.join(', ')}.` } }))
       await refresh()
-    })
+    } catch (e) {
+      setResults((x) => ({ ...x, [s.id]: { kind: 'err', text: message(e) } }))
+    } finally {
+      mark(s.id, false)
+    }
+  }
 
   return (
     <section aria-labelledby="setup-heading">
@@ -114,7 +128,7 @@ export function SetupPage() {
                 <div className="muted">{g.available ? g.description : g.note}</div>
               </div>
               {g.available ? (
-                <button className="primary" disabled={!googleReady || busy !== null} onClick={() => signInWithGoogle({ catalogSlug: g.slug })}>
+                <button className="primary" disabled={!googleReady || isBusy(g.slug)} onClick={() => signInWithGoogle({ catalogSlug: g.slug })}>
                   {servers.some((s) => s.catalogSlug === g.slug) && g.multiAccount ? 'Add another account' : 'Sign in with Google'}
                 </button>
               ) : (
@@ -134,7 +148,7 @@ export function SetupPage() {
           <input aria-label="Label" placeholder="Label" value={label} onChange={(e) => setLabel(e.target.value)} />
           <input aria-label="Server URL" placeholder="MCP server URL" value={endpoint} onChange={(e) => setEndpoint(e.target.value)} style={{ flex: 1, minWidth: 220 }} />
           {entry?.auth === 'api_key' && <input aria-label="API key" type="password" placeholder="API key" value={apiKey} onChange={(e) => setApiKey(e.target.value)} />}
-          <button className="primary" onClick={add} disabled={busy !== null || !entry?.available || (!endpoint && !entry.endpoint)}>
+          <button className="primary" onClick={add} disabled={isBusy('add') || !entry?.available || (!endpoint && !entry.endpoint)}>
             {entry?.auth === 'oauth' ? 'Connect & authorize' : 'Connect'}
           </button>
         </div>
@@ -149,8 +163,9 @@ export function SetupPage() {
             key={s.id}
             s={s}
             entry={catalog.find((c) => c.slug === s.catalogSlug)}
-            busy={busy === s.id}
-            disabled={busy !== null}
+            busy={isBusy(s.id)}
+            disabled={isBusy(s.id)}
+            result={results[s.id] ?? null}
             onChange={refresh}
             onAuthorize={() => (catalog.find((c) => c.slug === s.catalogSlug)?.auth === 'google' ? signInWithGoogle({ serverId: s.id }) : startOAuth(s.id))}
             onSync={() => sync(s)}
@@ -162,7 +177,7 @@ export function SetupPage() {
   )
 }
 
-function Server(p: { s: McpServerView; entry: CatalogEntry | undefined; busy: boolean; disabled: boolean; onChange: () => void; onAuthorize: () => void; onSync: () => void }) {
+function Server(p: { s: McpServerView; entry: CatalogEntry | undefined; busy: boolean; disabled: boolean; result: Notice; onChange: () => void; onAuthorize: () => void; onSync: () => void }) {
   const { s } = p
   const test = () => api.setup.testServer(s.id).then(p.onChange, p.onChange)
   const remove = () => api.setup.removeServer(s.id).then(p.onChange)
@@ -184,6 +199,7 @@ function Server(p: { s: McpServerView; entry: CatalogEntry | undefined; busy: bo
         <button onClick={test} disabled={p.disabled}>Test</button>
         <button onClick={remove} disabled={p.disabled}>Remove</button>
       </div>
+      {p.result && <div className={`small ${p.result.kind === 'err' ? 'alert' : 'notice'}`} role={p.result.kind === 'err' ? 'alert' : 'status'}>{p.result.text}</div>}
       {s.lastError && <div className="muted alert">{s.lastError}</div>}
       {s.advertisedTools.length > 0 && (
         <details style={{ marginTop: 8 }}>
