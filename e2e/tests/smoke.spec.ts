@@ -47,14 +47,49 @@ test('edit a task inline', async ({ page }) => {
   await expect(page.locator('.task', { hasText: `${title} v2` })).toBeVisible()
 })
 
-test('move to later sets a due date', async ({ page }) => {
+test('move to later sets a due date and the task follows the period', async ({ page }) => {
   await page.goto('/')
   const title = `Renew passport ${Date.now()}`
   await page.getByLabel('New commitment').fill(title)
   await page.getByRole('button', { name: 'Add' }).click()
   await page.getByRole('button', { name: `Move ${title} to later` }).click()
   await page.getByRole('menuitem', { name: 'Tomorrow morning' }).click()
+  // Today's view no longer shows it; tomorrow's does
+  await expect(page.locator('.task', { hasText: title })).toHaveCount(0)
+  await page.getByRole('region', { name: 'Calendar' }).getByRole('button', { name: 'Next' }).click()
+  await expect(page.locator('.day-head', { hasText: 'Tomorrow' })).toBeVisible()
   await expect(page.locator('.task', { hasText: title })).toContainText('due tomorrow 9:00')
+})
+
+test('the feed has a header for today and a No date group', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.locator('.day-head', { hasText: /^Today/ })).toBeVisible()
+  const title = `Someday idea ${Date.now()}`
+  await page.getByLabel('New commitment').fill(title)
+  await page.getByRole('button', { name: 'Add' }).click()
+  const noDate = page.locator('.day-section', { has: page.locator('.day-head', { hasText: 'No date' }) })
+  await expect(noDate.getByText(title)).toBeVisible()
+})
+
+test('a task moved to next week is hidden until the strip shows that week', async ({ page }) => {
+  await page.goto('/')
+  const title = `Quarterly review ${Date.now()}`
+  await page.getByLabel('New commitment').fill(title)
+  await page.getByRole('button', { name: 'Add' }).click()
+  await page.getByRole('button', { name: `Move ${title} to later` }).click()
+  await page.getByRole('menuitem', { name: 'Next week' }).click()
+  await expect(page.locator('.task', { hasText: title })).toHaveCount(0)
+
+  const strip = page.getByRole('region', { name: 'Calendar' })
+  await strip.getByRole('radiogroup', { name: 'Calendar range' }).getByRole('radio', { name: 'Week' }).click()
+  await expect(page.locator('.task', { hasText: title })).toHaveCount(0)
+  await strip.getByRole('button', { name: 'Next' }).click()
+  await expect(page.locator('.task', { hasText: title })).toBeVisible()
+  await expect(page.locator('.day-head').first()).toContainText('Mon')
+  // No date and Overdue only appear when the period includes today
+  await expect(page.locator('.day-head', { hasText: 'No date' })).toHaveCount(0)
+  await strip.getByRole('button', { name: 'Today' }).click()
+  await expect(page.locator('.day-head', { hasText: 'No date' })).toBeVisible()
 })
 
 test('workspace shows the selected task and switches groupings', async ({ page }) => {

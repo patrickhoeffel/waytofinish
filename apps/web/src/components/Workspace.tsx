@@ -129,6 +129,20 @@ function TaskView(p: Parameters<typeof Workspace>[0]) {
 function MeetingCard({ ctx, onSelectTask, onChanged }: { ctx: TaskContext; onSelectTask: (id: string) => void; onChanged: () => void }) {
   const m = ctx.meeting!
   const [busy, setBusy] = useState(false)
+  const [notesOpen, setNotesOpen] = useState(false)
+  const [notes, setNotes] = useState('')
+  const [notesState, setNotesState] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
+  const fromNotes = async () => {
+    setBusy(true); setNotesState(null)
+    try {
+      const r = await api.workspace.followupsFromNotes(ctx.task.id, notes)
+      setNotesState({ kind: 'ok', text: r.created.length ? `Proposed ${r.created.length} follow-up${r.created.length > 1 ? 's' : ''}.` : 'No follow-ups found in those notes.' })
+      if (r.created.length) { setNotes(''); setNotesOpen(false) }
+      onChanged()
+    } catch (e) {
+      setNotesState({ kind: 'err', text: errText(e) })
+    } finally { setBusy(false) }
+  }
   const add = async (kind: 'prep' | 'followup') => {
     setBusy(true)
     try { const t = await api.workspace.addLinked(ctx.task.id, kind); onChanged(); onSelectTask(t.id) } finally { setBusy(false) }
@@ -158,6 +172,19 @@ function MeetingCard({ ctx, onSelectTask, onChanged }: { ctx: TaskContext; onSel
         <ul className="messages flush">{ctx.prep.map(item)}{ctx.prep.length === 0 && <li className="muted small">None yet.</li>}</ul>
         <div className="row between"><span className="section-label">Follow-ups</span><button className="small" disabled={busy} onClick={() => void add('followup')}>Add follow-up</button></div>
         <ul className="messages flush">{ctx.followups.map(item)}{ctx.followups.length === 0 && <li className="muted small">None yet.</li>}</ul>
+        <button className="small" aria-expanded={notesOpen} onClick={() => setNotesOpen(!notesOpen)}>Follow-ups from notes</button>
+        {notesOpen && (
+          <div className="stack notes">
+            <label className="small muted" htmlFor="meeting-notes">Paste the transcript or notes, or tell me what follow-ups to create</label>
+            <textarea id="meeting-notes" rows={6} value={notes} onChange={(e) => setNotes(e.target.value)} disabled={busy} />
+            <div className="row">
+              <span className="spacer" />
+              <button onClick={() => setNotesOpen(false)} disabled={busy}>Cancel</button>
+              <button className="primary" onClick={() => void fromNotes()} disabled={busy || !notes.trim()}>{busy ? 'Reading…' : 'Create follow-ups'}</button>
+            </div>
+          </div>
+        )}
+        {notesState && <p className={`small${notesState.kind === 'err' ? ' alert' : ' notice'}`} role={notesState.kind === 'err' ? 'alert' : 'status'}>{notesState.text}</p>}
       </div>
     </div>
   )

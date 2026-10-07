@@ -159,7 +159,7 @@ blockquote { margin: 8px 0 0; padding-left: 10px; border-left: 2px solid var(--r
 
 /* ---------- meetings ---------- */
 .task.meeting { border-left: 3px solid var(--accent); }
-.task.child { margin-left: 22px; }
+.task.child { margin-left: 10%; }
 .kind-icon { display: inline-flex; vertical-align: -2px; margin-right: 6px; color: var(--accent); }
 .kind-tag { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-right: 6px; }
 .meeting-card { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
@@ -167,3 +167,15 @@ blockquote { margin: 8px 0 0; padding-left: 10px; border-left: 2px solid var(--r
 .linked .section-label { margin: 10px 0 4px; }
 .messages.flush { margin-left: 0; }
 .done-text { text-decoration: line-through; color: var(--muted); }
+
+/* ---------- day sections in the task feed ---------- */
+.day-section { margin-top: 10px; }
+.day-head { position: sticky; top: -12px; z-index: 3; margin: 0 -16px 6px; padding: 4px 16px; font-size: 12.5px; font-weight: 600; letter-spacing: 0.02em; color: var(--ink); background: var(--highlight); border-top: 2px solid var(--rule); border-bottom: 1px solid var(--line); }
+.day-head.overdue { color: var(--danger); }
+.empty-day { margin: 4px 0 10px; }
+.task.has-children { grid-template-columns: 24px 1fr minmax(62px, 10%); }
+.task-toggle { align-self: start; margin-top: 8px; margin-left: 2px; width: 22px; height: 22px; padding: 0; border: 0; background: transparent; color: var(--muted); }
+.task-toggle:hover { color: var(--accent); }
+.task.has-children .task-main { padding-left: 4px; }
+.notes { gap: 6px; margin-top: 6px; }
+.notes textarea { width: 100%; }

@@ -3,17 +3,27 @@ import type { CommitmentView, UpdateCommitment } from '@weftotum/schema'
 import { api } from '../api'
 import { Icon } from './Icon'
 import type { SourceFilter } from './SourcesPanel'
+import { dayLabel, startOfDay } from './period'
 import { fmtRange, fmtWhen, fromLocalInput, isOverdue, laterOptions, toLocalInput } from './time'
 
 export type Disposition = 'reply' | 'generate' | 'begin' | 'prep' | 'followup'
 
+/** When a task happens: a meeting's start, otherwise its due time. */
+const timeOf = (t: CommitmentView) => (t.kind === 'meeting' ? (t.startsAt ?? t.dueAt) : t.dueAt) ?? null
+const isChild = (t: CommitmentView) => t.kind === 'prep' || t.kind === 'followup'
+
+type Section = { key: string; label: string; kind: 'overdue' | 'day' | 'undated'; tasks: CommitmentView[] }
+
 /**
- * Center column: the ordered task list. Each row is editable inline and has a disposition rail on
- * its right edge with the actions that make sense for that task. Completed tasks collect below.
+ * Center column: the ordered task list for the period chosen in the calendar strip. Tasks are grouped
+ * under a header for each day (plus Overdue and No date when the period includes today), prep and
+ * follow-ups sit indented under their meeting, and each row has a disposition rail on its right edge.
+ * Completed tasks for the period collect below.
  */
 export function TaskList(p: {
   tasks: CommitmentView[] | null
   completed: CommitmentView[]
+  period: { from: Date; to: Date }
   filter: SourceFilter
   onClearFilter: () => void
   selectedId: string | null
@@ -26,18 +36,53 @@ export function TaskList(p: {
   const [error, setError] = useState<string | null>(null)
   const [showDone, setShowDone] = useState(false)
 
-  const visible = (p.tasks ?? []).filter((t) => !p.filter || p.filter.taskIds.includes(t.id))
-  // Prep and follow-ups nest under their meeting when the meeting is in the list
-  const meetingRows = new Map(visible.filter((t) => t.kind === 'meeting' && t.meetingId).map((t) => [t.meetingId!, t.id]))
+  const [editId, setEditId] = useState<string | null>(null)
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
+
+  const { from, to } = p.period
+  const now = new Date()
+  const includesNow = now >= from && now < to
+  const all = (p.tasks ?? []).filter((t) => !p.filter || p.filter.taskIds.includes(t.id))
+  const inPeriod = (t: CommitmentView) => {
+    const at = timeOf(t)
+    return !!at && new Date(at) >= from && new Date(at) < to
+  }
+  const overdue = (t: CommitmentView) => {
+    const at = timeOf(t)
+    return includesNow && !!at && new Date(at) < from
+  }
+  const undated = (t: CommitmentView) => includesNow && !timeOf(t)
+  const shown = (t: CommitmentView) => inPeriod(t) || overdue(t) || undated(t)
+
+  // Prep and follow-ups ride with their meeting when the meeting is shown, whatever their own date
+  const meetingRow = new Map(all.filter((t) => t.kind === 'meeting' && t.meetingId && shown(t)).map((t) => [t.meetingId!, t.id]))
   const childrenOf = new Map<string, CommitmentView[]>()
-  for (const t of visible) {
-    const parent = (t.kind === 'prep' || t.kind === 'followup') && t.meetingId ? meetingRows.get(t.meetingId) : undefined
+  for (const t of all) {
+    const parent = isChild(t) && t.meetingId ? meetingRow.get(t.meetingId) : undefined
     if (parent) childrenOf.set(parent, [...(childrenOf.get(parent) ?? []), t])
   }
+  for (const list of childrenOf.values()) list.sort((a, b) => (a.kind === b.kind ? (timeOf(a) ?? '').localeCompare(timeOf(b) ?? '') : a.kind === 'prep' ? -1 : 1))
   const nested = new Set([...childrenOf.values()].flat().map((t) => t.id))
-  const proposed = visible.filter((t) => t.status === 'proposed' && !nested.has(t.id))
-  const active = visible.filter((t) => t.status !== 'proposed' && !nested.has(t.id))
-  const [editId, setEditId] = useState<string | null>(null)
+  const top = all.filter((t) => !nested.has(t.id) && shown(t)).sort((a, b) => (timeOf(a) ?? '\uffff').localeCompare(timeOf(b) ?? '\uffff'))
+
+  const sections: Section[] = []
+  const od = top.filter(overdue)
+  if (od.length) sections.push({ key: 'overdue', label: 'Overdue', kind: 'overdue', tasks: od })
+  for (const t of top.filter(inPeriod)) {
+    const day = startOfDay(new Date(timeOf(t)!))
+    const key = `day:${day.getTime()}`
+    const last = sections.at(-1)
+    if (last?.key === key) last.tasks.push(t)
+    else sections.push({ key, label: dayLabel(day, now), kind: 'day', tasks: [t] })
+  }
+  // Within the period, every day gets its header even when empty, so the feed reads as a calendar
+  if (p.period.to.getTime() - p.period.from.getTime() <= 86_400_000 * 1.5 && !sections.some((x) => x.kind === 'day')) {
+    sections.push({ key: `day:${from.getTime()}`, label: dayLabel(from, now), kind: 'day', tasks: [] })
+  }
+  const nd = top.filter(undated)
+  if (nd.length) sections.push({ key: 'undated', label: 'No date', kind: 'undated', tasks: nd })
+
+  const completedInPeriod = p.completed.filter((t) => t.completedAt && new Date(t.completedAt) >= from && new Date(t.completedAt) < to)
 
   async function add(e: FormEvent) {
     e.preventDefault()
@@ -64,7 +109,23 @@ export function TaskList(p: {
       onSelect={() => p.onSelect(t.id)} update={(patch) => update(t.id, patch)}
       onDisposition={(d) => (d === 'prep' || d === 'followup' ? void addLinked(t, d) : p.onDisposition(t, d))} sourceUrl={p.sourceUrl(t)} />
   )
-  const row = (t: CommitmentView) => [one(t), ...(childrenOf.get(t.id) ?? []).map((c) => one(c, true))]
+  const one2 = (t: CommitmentView, extra: Partial<RowProps> = {}) => (
+    <TaskRow key={t.id} t={t} child={false} selected={p.selectedId === t.id} startEditing={editId === t.id} onEditDone={() => setEditId(null)}
+      onSelect={() => p.onSelect(t.id)} update={(patch) => update(t.id, patch)}
+      onDisposition={(d) => (d === 'prep' || d === 'followup' ? void addLinked(t, d) : p.onDisposition(t, d))} sourceUrl={p.sourceUrl(t)} {...extra} />
+  )
+  const row = (t: CommitmentView) => {
+    const kids = childrenOf.get(t.id) ?? []
+    if (kids.length === 0) return [one(t)]
+    const isCollapsed = collapsed[t.id] ?? false
+    const prepN = kids.filter((k) => k.kind === 'prep').length
+    const fuN = kids.length - prepN
+    const summary = [prepN ? `${prepN} prep` : null, fuN ? `${fuN} follow-up${fuN > 1 ? 's' : ''}` : null].filter(Boolean).join(' · ')
+    return [
+      one2(t, { childCount: kids.length, collapsed: isCollapsed, childSummary: summary, onToggle: () => setCollapsed({ ...collapsed, [t.id]: !isCollapsed }) }),
+      ...(isCollapsed ? [] : kids.map((c) => one(c, true))),
+    ]
+  }
 
   return (
     <section className="panel center" aria-labelledby="tasks-heading">
@@ -85,24 +146,22 @@ export function TaskList(p: {
         {error && <p className="muted alert" role="alert">{error}</p>}
         {p.tasks === null && <p className="muted">Loading…</p>}
 
-        {proposed.length > 0 && (
-          <>
-            <h3 className="section-label">Proposed by your agents</h3>
-            <ul className="tasks">{proposed.map(row)}</ul>
-          </>
-        )}
-        {active.length > 0 && <h3 className="section-label">To do</h3>}
-        <ul className="tasks">{active.map(row)}</ul>
+        {sections.map((sec) => (
+          <div key={sec.key} className="day-section">
+            <h3 className={`day-head${sec.kind === 'overdue' ? ' overdue' : ''}`}>{sec.label}{sec.tasks.length > 0 && <span className="muted small"> · {sec.tasks.length}</span>}</h3>
+            {sec.tasks.length > 0 ? <ul className="tasks">{sec.tasks.flatMap(row)}</ul> : <p className="muted small empty-day">Nothing scheduled.</p>}
+          </div>
+        ))}
         {p.tasks?.length === 0 && <p className="muted">Nothing to do. Connect a source on the Setup page, or add something above.</p>}
-        {p.filter && visible.length === 0 && p.tasks && p.tasks.length > 0 && <p className="muted">No open tasks from {p.filter.label}.</p>}
+        {p.filter && top.length === 0 && p.tasks && p.tasks.length > 0 && <p className="muted">No open tasks from {p.filter.label} in this period.</p>}
 
         <div className="completed">
           <button className="section-toggle" aria-expanded={showDone} onClick={() => setShowDone(!showDone)}>
-            {showDone ? '▾' : '▸'} Completed tasks <span className="pill small">{p.completed.length}</span>
+            {showDone ? '▾' : '▸'} Completed tasks <span className="pill small">{completedInPeriod.length}</span>
           </button>
           {showDone && (
             <ul className="tasks done">
-              {p.completed.map((t) => (
+              {completedInPeriod.map((t) => (
                 <li key={t.id} className="task done">
                   <div className="task-main">
                     <span className="title">{t.title}</span>
@@ -113,7 +172,7 @@ export function TaskList(p: {
                   </div>
                 </li>
               ))}
-              {p.completed.length === 0 && <li className="muted small">Nothing completed yet.</li>}
+              {completedInPeriod.length === 0 && <li className="muted small">Nothing completed in this period.</li>}
             </ul>
           )}
         </div>
@@ -122,7 +181,7 @@ export function TaskList(p: {
   )
 }
 
-function TaskRow({ t, child, selected, startEditing, onEditDone, onSelect, update, onDisposition, sourceUrl }: {
+type RowProps = {
   t: CommitmentView
   child: boolean
   startEditing: boolean
@@ -132,7 +191,14 @@ function TaskRow({ t, child, selected, startEditing, onEditDone, onSelect, updat
   update: (patch: UpdateCommitment) => Promise<unknown>
   onDisposition: (d: Disposition) => void
   sourceUrl: string | null
-}) {
+  /** Meetings with prep or follow-ups: the open/close arrow on the left */
+  childCount?: number
+  collapsed?: boolean
+  childSummary?: string
+  onToggle?: () => void
+}
+
+function TaskRow({ t, child, selected, startEditing, onEditDone, onSelect, update, onDisposition, sourceUrl, childCount = 0, collapsed = false, childSummary, onToggle }: RowProps) {
   const [editing, setEditingState] = useState(startEditing)
   useEffect(() => { if (startEditing) setEditingState(true) }, [startEditing])
   const setEditing = (v: boolean) => { setEditingState(v); if (!v) onEditDone() }
@@ -145,7 +211,12 @@ function TaskRow({ t, child, selected, startEditing, onEditDone, onSelect, updat
   if (editing) return <TaskEditor t={t} onDone={() => setEditing(false)} update={update} />
 
   return (
-    <li className={`task${selected ? ' selected' : ''}${proposed ? ' proposed' : ''}${t.status === 'in_progress' ? ' working' : ''}${meeting ? ' meeting' : ''}${child ? ' child' : ''}`}>
+    <li className={`task${selected ? ' selected' : ''}${proposed ? ' proposed' : ''}${t.status === 'in_progress' ? ' working' : ''}${meeting ? ' meeting' : ''}${child ? ' child' : ''}${childCount ? ' has-children' : ''}`}>
+      {childCount > 0 && (
+        <button className="disclose task-toggle" aria-expanded={!collapsed} aria-label={`${collapsed ? 'Show' : 'Hide'} prep and follow-ups for ${t.title}`} onClick={onToggle}>
+          {collapsed ? '▸' : '▾'}
+        </button>
+      )}
       <div className="task-main" onClick={onSelect}>
         <button className="title as-text" onClick={(e) => { e.stopPropagation(); setEditing(true) }} title="Edit">
           {meeting && <span className="kind-icon" aria-label="Meeting"><Icon name="calendar" size={13} /></span>}
@@ -157,6 +228,7 @@ function TaskRow({ t, child, selected, startEditing, onEditDone, onSelect, updat
           {meeting && t.startsAt && <span className={t.endsAt && isOverdue(t.endsAt) ? 'muted' : ''}>{fmtRange(t.startsAt, t.endsAt)}</span>}
           {!meeting && t.dueAt && <span className={isOverdue(t.dueAt) ? 'alert' : ''}>{isOverdue(t.dueAt) ? 'overdue · ' : 'due '}{fmtWhen(t.dueAt)}</span>}
           {!child && (t.kind === 'prep' || t.kind === 'followup') && t.meetingTitle && <span className="badge">for {t.meetingTitle}</span>}
+          {collapsed && childSummary && <span className="badge">{childSummary}</span>}
           {t.source && <span className="badge">{t.source.label}</span>}
           {t.project && <span className="badge project">{t.project}</span>}
           {t.status === 'in_progress' && <span className="badge ok">in progress</span>}

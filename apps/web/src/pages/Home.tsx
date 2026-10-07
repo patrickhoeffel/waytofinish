@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { CommitmentView, SourceGrouping } from '@weftotum/schema'
 import { api } from '../api'
 import { CalendarStrip } from '../components/CalendarStrip'
+import { periodOf, type Zoom } from '../components/period'
 import { SourcesPanel, type SourceFilter } from '../components/SourcesPanel'
 import { TaskList, type Disposition } from '../components/TaskList'
 import { Workspace, type Pomodoro, type WorkspaceMode } from '../components/Workspace'
@@ -29,6 +30,11 @@ export function HomePage() {
   const [pomodoro, setPomodoro] = useState<Pomodoro | null>(null)
   const [tab, setTab] = useState<'sources' | 'tasks' | 'workspace'>('tasks')
   const [urls, setUrls] = useState<Record<string, string | null>>({})
+  // The strip's period drives the task list too. Always opens on today.
+  const [zoom, setZoom] = useState<Zoom>('day')
+  const [anchor, setAnchor] = useState(() => new Date())
+  const { from, to } = periodOf(zoom, anchor)
+  const period = useMemo(() => ({ from, to }), [from.getTime(), to.getTime()])
 
   const reload = useCallback(() => {
     api.commitments.list().then(setTasks, () => setTasks([]))
@@ -70,7 +76,7 @@ export function HomePage() {
 
   return (
     <div className="home">
-      <CalendarStrip tasks={tasks ?? []} onSelectTask={selectTask} version={version} />
+      <CalendarStrip tasks={tasks ?? []} onSelectTask={selectTask} version={version} zoom={zoom} anchor={anchor} onZoom={setZoom} onAnchor={setAnchor} />
       <div className="tabs" role="tablist" aria-label="Columns">
         {(['sources', 'tasks', 'workspace'] as const).map((t) => (
           <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{t[0]!.toUpperCase() + t.slice(1)}</button>
@@ -92,6 +98,7 @@ export function HomePage() {
           <TaskList
             tasks={tasks}
             completed={completed}
+            period={period}
             filter={filter}
             onClearFilter={() => setFilter(null)}
             selectedId={taskId}

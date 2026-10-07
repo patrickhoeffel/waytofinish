@@ -5,15 +5,11 @@ import { api } from '../api'
 import { Icon } from './Icon'
 import { Segmented } from './Segmented'
 
-type Zoom = 'day' | 'week'
+import { addDays, periodOf, type Zoom } from './period'
 const PX_PER_HOUR: Record<Zoom, number> = { day: 96, week: 10 }
 const LANE = 26
 const MAX_LANES = 3
 
-const startOfDay = (d: Date) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x }
-const addDays = (d: Date, n: number) => { const x = new Date(d); x.setDate(x.getDate() + n); return x }
-/** Monday-start week, the common work calendar convention. */
-const startOfWeek = (d: Date) => { const x = startOfDay(d); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x }
 const hm = (d: Date) => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 
 /** All-day events carry a calendar date; place them at local midnight. */
@@ -35,17 +31,22 @@ function packLanes(events: CalendarEvent[]) {
  * The calendar strip across the top of the app: a horizontally scrolling timeline of the day or week,
  * with events from every connected Google Calendar, task due times as markers, and a now line.
  */
-export function CalendarStrip({ tasks, onSelectTask, version }: { tasks: CommitmentView[]; onSelectTask: (id: string) => void; version: number }) {
-  const [zoom, setZoom] = useState<Zoom>(() => { try { return (localStorage.getItem('weftotum.calzoom') as Zoom) || 'day' } catch { return 'day' } })
-  const [anchor, setAnchor] = useState(() => new Date())
+export function CalendarStrip({ tasks, onSelectTask, version, zoom, anchor, onZoom, onAnchor }: {
+  tasks: CommitmentView[]
+  onSelectTask: (id: string) => void
+  version: number
+  /** The period is owned by the page: the task list shows the same period */
+  zoom: Zoom
+  anchor: Date
+  onZoom: (z: Zoom) => void
+  onAnchor: (d: Date) => void
+}) {
   const [data, setData] = useState<CalendarWindow | null>(null)
   const [open, setOpen] = useState<CalendarEvent | null>(null)
   const [collapsed, setCollapsed] = useState(() => { try { return localStorage.getItem('weftotum.calhidden') === '1' } catch { return false } })
   const scroller = useRef<HTMLDivElement>(null)
 
-  const from = zoom === 'day' ? startOfDay(anchor) : startOfWeek(anchor)
-  const days = zoom === 'day' ? 1 : 7
-  const to = addDays(from, days)
+  const { from, to, days } = periodOf(zoom, anchor)
   const px = PX_PER_HOUR[zoom]
   const width = days * 24 * px
   const x = (d: Date) => ((d.getTime() - from.getTime()) / 3_600_000) * px
@@ -70,9 +71,8 @@ export function CalendarStrip({ tasks, onSelectTask, version }: { tasks: Commitm
   const lanes = Math.min(MAX_LANES, Math.max(1, ...timed.map((t) => t.lane + 1)))
   const now = new Date()
 
-  const setZoomSaved = (z: Zoom) => { setZoom(z); try { localStorage.setItem('weftotum.calzoom', z) } catch { /* convenience */ } }
   const toggle = () => { const v = !collapsed; setCollapsed(v); try { localStorage.setItem('weftotum.calhidden', v ? '1' : '0') } catch { /* convenience */ } }
-  const step = (n: number) => setAnchor(addDays(anchor, n * days))
+  const step = (n: number) => onAnchor(addDays(anchor, n * days))
   const title = zoom === 'day'
     ? from.toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' })
     : `${from.toLocaleDateString([], { month: 'short', day: 'numeric' })} – ${addDays(to, -1).toLocaleDateString([], { month: 'short', day: 'numeric' })}`
@@ -84,10 +84,10 @@ export function CalendarStrip({ tasks, onSelectTask, version }: { tasks: Commitm
         <strong>{title}</strong>
         <span className="row">
           <button className="icon" aria-label="Previous" onClick={() => step(-1)}>‹</button>
-          <button onClick={() => setAnchor(new Date())}>Today</button>
+          <button onClick={() => onAnchor(new Date())}>Today</button>
           <button className="icon" aria-label="Next" onClick={() => step(1)}>›</button>
         </span>
-        <Segmented label="Calendar range" value={zoom} options={[{ value: 'day', label: 'Day' }, { value: 'week', label: 'Week' }]} onChange={setZoomSaved} />
+        <Segmented label="Calendar range" value={zoom} options={[{ value: 'day', label: 'Day' }, { value: 'week', label: 'Week' }]} onChange={onZoom} />
         <span className="spacer" />
         {data?.errors.map((e) => <span key={e.account} className="small alert truncate" title={e.error}>{e.account ? `${e.account}: ` : ''}{e.error}</span>)}
         {!data && <span className="small muted" role="status">Loading calendar…</span>}
