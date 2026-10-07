@@ -14,6 +14,7 @@ const paths: Record<string, string> = {
   followup: 'M4 12h12M12 6l6 6-6 6M20 5v14',
   video: 'M3 7h12v10H3zM15 10l6-3v10l-6-3',
   calendar: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4',
+  chevron: 'M9 5l7 7-7 7',
 }
 
 export function Icon({ name, size = 16 }: { name: keyof typeof paths | string; size?: number }) {

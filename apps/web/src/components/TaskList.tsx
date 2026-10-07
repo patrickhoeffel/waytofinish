@@ -104,8 +104,8 @@ export function TaskList(p: {
     } catch (err) { setError(String(err)) }
   }
 
-  const one = (t: CommitmentView, child = false) => (
-    <TaskRow key={t.id} t={t} child={child} selected={p.selectedId === t.id} startEditing={editId === t.id} onEditDone={() => setEditId(null)}
+  const one = (t: CommitmentView, child = false, lastChild = false) => (
+    <TaskRow key={t.id} t={t} child={child} lastChild={lastChild} selected={p.selectedId === t.id} startEditing={editId === t.id} onEditDone={() => setEditId(null)}
       onSelect={() => p.onSelect(t.id)} update={(patch) => update(t.id, patch)}
       onDisposition={(d) => (d === 'prep' || d === 'followup' ? void addLinked(t, d) : p.onDisposition(t, d))} sourceUrl={p.sourceUrl(t)} />
   )
@@ -123,7 +123,7 @@ export function TaskList(p: {
     const summary = [prepN ? `${prepN} prep` : null, fuN ? `${fuN} follow-up${fuN > 1 ? 's' : ''}` : null].filter(Boolean).join(' · ')
     return [
       one2(t, { childCount: kids.length, collapsed: isCollapsed, childSummary: summary, onToggle: () => setCollapsed({ ...collapsed, [t.id]: !isCollapsed }) }),
-      ...(isCollapsed ? [] : kids.map((c) => one(c, true))),
+      ...(isCollapsed ? [] : kids.map((c, i) => one(c, true, i === kids.length - 1))),
     ]
   }
 
@@ -184,6 +184,8 @@ export function TaskList(p: {
 type RowProps = {
   t: CommitmentView
   child: boolean
+  /** Last subtask under its meeting: the connector line ends here */
+  lastChild?: boolean
   startEditing: boolean
   onEditDone: () => void
   selected: boolean
@@ -198,7 +200,7 @@ type RowProps = {
   onToggle?: () => void
 }
 
-function TaskRow({ t, child, selected, startEditing, onEditDone, onSelect, update, onDisposition, sourceUrl, childCount = 0, collapsed = false, childSummary, onToggle }: RowProps) {
+function TaskRow({ t, child, lastChild = false, selected, startEditing, onEditDone, onSelect, update, onDisposition, sourceUrl, childCount = 0, collapsed = false, childSummary, onToggle }: RowProps) {
   const [editing, setEditingState] = useState(startEditing)
   useEffect(() => { if (startEditing) setEditingState(true) }, [startEditing])
   const setEditing = (v: boolean) => { setEditingState(v); if (!v) onEditDone() }
@@ -211,11 +213,14 @@ function TaskRow({ t, child, selected, startEditing, onEditDone, onSelect, updat
   if (editing) return <TaskEditor t={t} onDone={() => setEditing(false)} update={update} />
 
   return (
-    <li className={`task${selected ? ' selected' : ''}${proposed ? ' proposed' : ''}${t.status === 'in_progress' ? ' working' : ''}${meeting ? ' meeting' : ''}${child ? ' child' : ''}${childCount ? ' has-children' : ''}`}>
+    <li className={`task${selected ? ' selected' : ''}${proposed ? ' proposed' : ''}${t.status === 'in_progress' ? ' working' : ''}${meeting ? ' meeting' : ''}${child ? ' child' : ''}${child && lastChild ? ' last' : ''}${childCount ? ' has-children' : ''}`}>
       {childCount > 0 && (
-        <button className="disclose task-toggle" aria-expanded={!collapsed} aria-label={`${collapsed ? 'Show' : 'Hide'} prep and follow-ups for ${t.title}`} onClick={onToggle}>
-          {collapsed ? '▸' : '▾'}
-        </button>
+        <div className="toggle-cell">
+          <button className="disclose task-toggle" aria-expanded={!collapsed} aria-label={`${collapsed ? 'Show' : 'Hide'} ${childSummary ?? 'subtasks'} for ${t.title}`} onClick={onToggle}>
+            <span className={`chev${collapsed ? '' : ' open'}`}><Icon name="chevron" size={20} /></span>
+          </button>
+          <span className="child-count" title={childSummary} aria-hidden="true">({childCount})</span>
+        </div>
       )}
       <div className="task-main" onClick={onSelect}>
         <button className="title as-text" onClick={(e) => { e.stopPropagation(); setEditing(true) }} title="Edit">
@@ -228,7 +233,6 @@ function TaskRow({ t, child, selected, startEditing, onEditDone, onSelect, updat
           {meeting && t.startsAt && <span className={t.endsAt && isOverdue(t.endsAt) ? 'muted' : ''}>{fmtRange(t.startsAt, t.endsAt)}</span>}
           {!meeting && t.dueAt && <span className={isOverdue(t.dueAt) ? 'alert' : ''}>{isOverdue(t.dueAt) ? 'overdue · ' : 'due '}{fmtWhen(t.dueAt)}</span>}
           {!child && (t.kind === 'prep' || t.kind === 'followup') && t.meetingTitle && <span className="badge">for {t.meetingTitle}</span>}
-          {collapsed && childSummary && <span className="badge">{childSummary}</span>}
           {t.source && <span className="badge">{t.source.label}</span>}
           {t.project && <span className="badge project">{t.project}</span>}
           {t.status === 'in_progress' && <span className="badge ok">in progress</span>}
