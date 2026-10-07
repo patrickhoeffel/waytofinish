@@ -46,8 +46,10 @@ export type EventInput = {
   attendeeEmails?: string[]
   organizer?: string | null
   recurring?: boolean
+  /** false for events on calendars other people share with you: shown on the strip, never a task */
+  owned?: boolean
 }
-type EventProps = Omit<EventInput, 'title'> & { cancelled?: boolean; prepChecked?: boolean }
+type EventProps = Omit<EventInput, 'title'> & { cancelled?: boolean; prepChecked?: boolean; dismissed?: boolean }
 
 /** An upcoming meeting the prep agent has not looked at yet. */
 export type MeetingForPrep = {
@@ -366,7 +368,9 @@ export class Graph {
     let eventId: string
     const oldTitle = existing?.title
     // The prep check survives re-syncs: one look per meeting, not one per sync
-    const props: EventProps = { ...rest, cancelled: false, ...((existing?.props as EventProps | undefined)?.prepChecked ? { prepChecked: true } : {}) }
+    // The prep check and a user's deletion survive re-syncs
+    const prior = existing?.props as EventProps | undefined
+    const props: EventProps = { ...rest, cancelled: false, ...(prior?.prepChecked ? { prepChecked: true } : {}), ...(prior?.dismissed ? { dismissed: true } : {}) }
     if (existing) {
       await this.db.update(nodes).set({ title, props, updatedAt: new Date() }).where(eq(nodes.id, existing.id))
       eventId = existing.id
@@ -376,9 +380,19 @@ export class Graph {
       eventId = n.id
     }
 
-    if (e.allDay) return { eventId, taskId: null, created: false }
-
     const [link] = await this.db.select({ taskId: edges.fromId }).from(edges).where(and(eq(edges.userId, this.userId), eq(edges.toId, eventId), eq(edges.relation, 'scheduled_as'))).limit(1)
+
+    // Someone else's calendar: never a task. One made before this rule existed is dropped, unless the
+    // user has started on it or hung prep or follow-ups off it.
+    if (e.owned === false && link) {
+      const subtasks = await this.db.select({ id: edges.fromId }).from(edges).where(and(eq(edges.toId, eventId), inArray(edges.relation, ['prepares_for', 'follows_up'])))
+      if (subtasks.length === 0) {
+        await this.db.update(commitments).set({ status: 'dropped', updatedAt: new Date() }).where(and(eq(commitments.nodeId, link.taskId), eq(commitments.status, 'open')))
+      }
+      return { eventId, taskId: null, created: false }
+    }
+    if (e.allDay || e.owned === false || props.dismissed) return { eventId, taskId: link?.taskId ?? null, created: false }
+
     const times = { startsAt: new Date(e.start), endsAt: new Date(e.end), dueAt: new Date(e.start) }
     if (link) {
       const current = await this.getCommitment(link.taskId)
@@ -398,6 +412,36 @@ export class Graph {
     })
     await this.link(taskId, eventId, 'scheduled_as')
     return { eventId, taskId, created: true }
+  }
+
+  /**
+   * Deletes a task, however it arrived. A meeting's prep and follow-ups go with it, and the event is
+   * marked dismissed so calendar sync does not bring the meeting back (the prep agent skips it too).
+   * Email-derived tasks stay gone because their message is already in the ingestion ledger.
+   * Returns the ids deleted, or null if the task does not exist.
+   */
+  async deleteTask(id: string): Promise<string[] | null> {
+    const [row] = await this.db.select({ id: commitments.nodeId }).from(commitments).where(and(eq(commitments.nodeId, id), eq(commitments.userId, this.userId))).limit(1)
+    if (!row) return null
+    const ids = [id]
+    const [meeting] = await this.db.select({ eventId: edges.toId }).from(edges).where(and(eq(edges.userId, this.userId), eq(edges.fromId, id), eq(edges.relation, 'scheduled_as'))).limit(1)
+    if (meeting) {
+      const subs = await this.db.select({ id: edges.fromId }).from(edges).where(and(eq(edges.userId, this.userId), eq(edges.toId, meeting.eventId), inArray(edges.relation, ['prepares_for', 'follows_up'])))
+      ids.push(...subs.map((s) => s.id))
+      const [ev] = await this.db.select().from(nodes).where(eq(nodes.id, meeting.eventId)).limit(1)
+      if (ev) await this.db.update(nodes).set({ props: { ...(ev.props as EventProps), dismissed: true, prepChecked: true }, updatedAt: new Date() }).where(eq(nodes.id, ev.id))
+    }
+    // Deleting the node removes its commitment row, edges and provenance by cascade
+    await this.db.delete(nodes).where(and(eq(nodes.userId, this.userId), inArray(nodes.id, ids)))
+    return ids
+  }
+
+  /** How many prep and follow-up tasks hang off this task's meeting, for the delete confirmation. */
+  async subtaskCount(id: string): Promise<number> {
+    const [meeting] = await this.db.select({ eventId: edges.toId }).from(edges).where(and(eq(edges.userId, this.userId), eq(edges.fromId, id), eq(edges.relation, 'scheduled_as'))).limit(1)
+    if (!meeting) return 0
+    const subs = await this.db.select({ id: edges.fromId }).from(edges).where(and(eq(edges.toId, meeting.eventId), inArray(edges.relation, ['prepares_for', 'follows_up'])))
+    return subs.length
   }
 
   /**
@@ -424,7 +468,7 @@ export class Graph {
       .where(and(eq(nodes.userId, this.userId), eq(nodes.kind, 'event'), sql`${nodes.props}->>'start' < ${to.toISOString()}`, sql`coalesce(${nodes.props}->>'end', ${nodes.props}->>'start') > ${from.toISOString()}`))
     return rows
       .map((n) => ({ n, p: n.props as EventProps }))
-      .filter(({ p }) => !p.cancelled)
+      .filter(({ p }) => !p.cancelled && !p.dismissed)
       .map(({ n, p }) => ({
         id: n.id,
         title: n.title,
@@ -436,7 +480,7 @@ export class Graph {
         meetUrl: p.meetUrl,
         attendees: p.attendees,
         response: (p.response as 'accepted' | 'tentative' | 'declined' | 'needsAction' | null) ?? null,
-        calendar: { id: p.calendar, name: p.calendar, account: p.account ?? '', color: p.color ?? null },
+        calendar: { id: p.calendar, name: p.calendar, account: p.account ?? '', color: p.color ?? null, owned: p.owned !== false },
       }))
       .sort((a, b) => a.start.localeCompare(b.start))
   }
@@ -508,7 +552,7 @@ export class Graph {
       .where(and(eq(nodes.userId, this.userId), eq(nodes.kind, 'event'), inArray(commitments.status, OPEN), sql`${nodes.props}->>'start' > ${now.toISOString()}`))
     return rows
       .map(({ n, taskId }) => ({ n, taskId, p: n.props as EventProps }))
-      .filter(({ p }) => !p.cancelled && !p.allDay && !p.prepChecked)
+      .filter(({ p }) => !p.cancelled && !p.allDay && !p.prepChecked && !p.dismissed && p.owned !== false)
       .map(({ n, taskId, p }) => ({
         eventId: n.id,
         taskId,

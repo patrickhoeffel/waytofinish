@@ -1,7 +1,7 @@
 import { and, eq } from 'drizzle-orm'
 import type { Db } from '@weftotum/db'
 import { Graph } from '@weftotum/graph'
-import { ADAPTERS, calendarEvents, chatViaRest, connect, gmailViaRest, googleAccessToken, googleProfileName, isPreviewGated, loadGoogleTokens, type CredentialVault, type FetchedItem } from '@weftotum/mcp'
+import { ADAPTERS, calendarEvents, dedupeEvents, chatViaRest, connect, gmailViaRest, googleAccessToken, googleProfileName, isPreviewGated, loadGoogleTokens, type CredentialVault, type FetchedItem } from '@weftotum/mcp'
 import { mcpServers, users, type SyncResult } from '@weftotum/schema'
 import type { CommitmentExtractor } from './extractor'
 import type { MeetingPrepAgent } from './meeting-prep'
@@ -121,11 +121,13 @@ export async function syncCalendar(o: {
   const from = new Date(Date.now() - 86_400_000)
   from.setHours(0, 0, 0, 0)
   const to = new Date(from.getTime() + (1 + (o.days ?? 14)) * 86_400_000)
-  const events = await calendarEvents({ token, account, from, to })
+  const raw = await calendarEvents({ token, account, from, to })
+  // One copy per meeting, preferring the one on your own calendar over a colleague's you subscribe to
+  const events = dedupeEvents(raw)
 
   const graph = new Graph(o.db, o.userId)
   const seen = new Set<string>()
-  const result: SyncResult = { fetched: events.length, proposed: 0, duplicates: 0, skipped: 0, errors: [] }
+  const result: SyncResult = { fetched: raw.length, proposed: 0, duplicates: raw.length - events.length, skipped: 0, errors: [] }
   for (const e of events) {
     // The same recurring series repeats its iCalUID, so the instance start is part of the key
     const key = `${e.iCalUID ?? e.id}|${e.start}`
@@ -135,7 +137,8 @@ export async function syncCalendar(o: {
       const r = await graph.upsertEvent({
         key, serverId: o.server.id, title: e.title, start: e.start, end: e.end, location: e.location, url: e.url,
         meetUrl: e.meetUrl, attendees: e.attendees, response: e.response, calendar: e.calendar.name,
-        allDay: e.allDay, account: e.calendar.account, color: e.calendar.color,
+        allDay: e.allDay, account: e.calendar.account, color: e.calendar.color, owned: e.calendar.owned,
+        description: e.description, attendeeEmails: e.attendeeEmails, organizer: e.organizer, recurring: e.recurring,
       })
       if (r.created) result.proposed++
     } catch (err) {

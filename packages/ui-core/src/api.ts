@@ -33,6 +33,8 @@ export class ApiClient {
   commitments = {
     list: () => this.call(CommitmentView.array(), 'GET', '/api/commitments'),
     completed: () => this.call(CommitmentView.array(), 'GET', '/api/commitments?status=done'),
+    /** Deletes the task; a meeting also deletes its prep and follow-ups. Returns the ids removed. */
+    remove: (id: string) => this.call(zod.object({ deleted: zod.array(zod.string()) }), 'DELETE', `/api/commitments/${id}`),
     create: (input: CreateCommitment) => this.call(CommitmentView, 'POST', '/api/commitments', input),
     update: (id: string, patch: UpdateCommitment) => this.call(CommitmentView, 'PATCH', `/api/commitments/${id}`, patch),
   }

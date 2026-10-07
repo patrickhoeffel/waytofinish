@@ -72,6 +72,37 @@ describe('meetings in the graph', () => {
     expect(await graph.getCommitment(taskId!)).toMatchObject({ status: 'done', completedAt: '2026-10-01T15:15:00.000Z' })
   })
 
+  it('never makes tasks from calendars other people share with you, and drops untouched ones', async () => {
+    const theirs = await graph.upsertEvent(ev({ key: 'dana|1', title: "Dana's dentist", start: '2026-10-12T15:00:00.000Z', end: '2026-10-12T16:00:00.000Z', owned: false }))
+    expect(theirs.taskId).toBeNull()
+    // Made before the rule existed, then seen again as someone else's
+    const legacy = await graph.upsertEvent(ev({ key: 'sam|1', title: "Sam's 1:1", start: '2026-10-13T15:00:00.000Z', end: '2026-10-13T16:00:00.000Z' }))
+    await graph.upsertEvent(ev({ key: 'sam|1', title: "Sam's 1:1", start: '2026-10-13T15:00:00.000Z', end: '2026-10-13T16:00:00.000Z', owned: false }))
+    expect((await graph.getCommitment(legacy.taskId!))!.status).toBe('dropped')
+    const strip = await graph.eventsBetween(new Date('2026-10-12T00:00:00Z'), new Date('2026-10-13T00:00:00Z'))
+    expect(strip.find((e) => e.title === "Dana's dentist")!.calendar.owned).toBe(false)
+  })
+
+  it('deletes a meeting with its subtasks and keeps it deleted across syncs', async () => {
+    const m = await graph.upsertEvent(ev({ key: 'del|1', title: 'Vendor pitch', start: '2026-10-14T15:00:00.000Z', end: '2026-10-14T16:00:00.000Z' }))
+    const prep = await graph.addLinkedTask(m.taskId!, 'prep')
+    expect(await graph.subtaskCount(m.taskId!)).toBe(1)
+    const gone = await graph.deleteTask(m.taskId!)
+    expect(gone!.sort()).toEqual([m.taskId!, prep!.id].sort())
+    expect(await graph.getCommitment(m.taskId!)).toBeNull()
+    expect(await graph.getCommitment(prep!.id)).toBeNull()
+    const again = await graph.upsertEvent(ev({ key: 'del|1', title: 'Vendor pitch', start: '2026-10-14T15:00:00.000Z', end: '2026-10-14T16:00:00.000Z' }))
+    expect(again.taskId).toBeNull()
+    expect(await graph.eventsBetween(new Date('2026-10-14T00:00:00Z'), new Date('2026-10-15T00:00:00Z'))).toHaveLength(0)
+    expect(await graph.deleteTask(m.taskId!)).toBeNull()
+  })
+
+  it('deletes an ordinary task', async () => {
+    const t = await graph.createCommitment({ title: 'junk', priority: 0 }, { by: 'user' })
+    expect(await graph.deleteTask(t.id)).toEqual([t.id])
+    expect(await graph.getCommitment(t.id)).toBeNull()
+  })
+
   it('drops the meeting task, not its prep, when the event disappears', async () => {
     const { taskId } = await graph.upsertEvent(ev())
     const prep = (await graph.taskContext(taskId!))!.prep[0]!

@@ -323,7 +323,7 @@ export const CalendarEvent = z.object({
   attendees: z.number().int(),
   /** The user's own response, when invited */
   response: z.enum(['accepted', 'tentative', 'declined', 'needsAction']).nullable(),
-  calendar: z.object({ id: z.string(), name: z.string(), account: z.string(), color: z.string().nullable() }),
+  calendar: z.object({ id: z.string(), name: z.string(), account: z.string(), color: z.string().nullable(), owned: z.boolean().optional() }),
 })
 export type CalendarEvent = z.infer<typeof CalendarEvent>
 

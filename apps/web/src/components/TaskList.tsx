@@ -31,6 +31,8 @@ export function TaskList(p: {
   onDisposition: (task: CommitmentView, d: Disposition) => void
   sourceUrl: (task: CommitmentView) => string | null
   onChanged: () => void
+  /** Called with the ids removed, so the page can clear a selection that no longer exists */
+  onDeleted?: (ids: string[]) => void
 }) {
   const [title, setTitle] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -104,15 +106,23 @@ export function TaskList(p: {
     } catch (err) { setError(String(err)) }
   }
 
+  const remove = async (t: CommitmentView) => {
+    try {
+      const { deleted } = await api.commitments.remove(t.id)
+      p.onDeleted?.(deleted)
+      p.onChanged()
+    } catch (err) { setError(String(err)) }
+  }
+
   const one = (t: CommitmentView, child = false, lastChild = false) => (
     <TaskRow key={t.id} t={t} child={child} lastChild={lastChild} selected={p.selectedId === t.id} startEditing={editId === t.id} onEditDone={() => setEditId(null)}
       onSelect={() => p.onSelect(t.id)} update={(patch) => update(t.id, patch)}
-      onDisposition={(d) => (d === 'prep' || d === 'followup' ? void addLinked(t, d) : p.onDisposition(t, d))} sourceUrl={p.sourceUrl(t)} />
+      onDisposition={(d) => (d === 'prep' || d === 'followup' ? void addLinked(t, d) : p.onDisposition(t, d))} sourceUrl={p.sourceUrl(t)} onDelete={() => remove(t)} />
   )
   const one2 = (t: CommitmentView, extra: Partial<RowProps> = {}) => (
     <TaskRow key={t.id} t={t} child={false} selected={p.selectedId === t.id} startEditing={editId === t.id} onEditDone={() => setEditId(null)}
       onSelect={() => p.onSelect(t.id)} update={(patch) => update(t.id, patch)}
-      onDisposition={(d) => (d === 'prep' || d === 'followup' ? void addLinked(t, d) : p.onDisposition(t, d))} sourceUrl={p.sourceUrl(t)} {...extra} />
+      onDisposition={(d) => (d === 'prep' || d === 'followup' ? void addLinked(t, d) : p.onDisposition(t, d))} sourceUrl={p.sourceUrl(t)} onDelete={() => remove(t)} {...extra} />
   )
   const row = (t: CommitmentView) => {
     const kids = childrenOf.get(t.id) ?? []
@@ -169,6 +179,7 @@ export function TaskList(p: {
                   </div>
                   <div className="rail">
                     <button className="icon" aria-label={`Uncomplete ${t.title}`} title="Uncomplete" onClick={() => update(t.id, { status: 'open' })}><Icon name="undo" size={14} /></button>
+                    <DeleteButton t={t} subtasks={0} onDelete={() => remove(t)} />
                   </div>
                 </li>
               ))}
@@ -198,9 +209,10 @@ type RowProps = {
   collapsed?: boolean
   childSummary?: string
   onToggle?: () => void
+  onDelete: () => Promise<void>
 }
 
-function TaskRow({ t, child, lastChild = false, selected, startEditing, onEditDone, onSelect, update, onDisposition, sourceUrl, childCount = 0, collapsed = false, childSummary, onToggle }: RowProps) {
+function TaskRow({ t, child, lastChild = false, selected, startEditing, onEditDone, onSelect, update, onDisposition, sourceUrl, childCount = 0, collapsed = false, childSummary, onToggle, onDelete }: RowProps) {
   const [editing, setEditingState] = useState(startEditing)
   useEffect(() => { if (startEditing) setEditingState(true) }, [startEditing])
   const setEditing = (v: boolean) => { setEditingState(v); if (!v) onEditDone() }
@@ -266,6 +278,7 @@ function TaskRow({ t, child, lastChild = false, selected, startEditing, onEditDo
         {linkedToMeeting && <button className="icon" aria-label={`Add follow-up for ${t.meetingTitle ?? t.title}`} title="Add follow-up" onClick={() => onDisposition('followup')}><Icon name="followup" size={14} /></button>}
         {!proposed && !meeting && <button className="icon" aria-label={`Begin ${t.title}`} title="Begin task (Pomodoro)" onClick={() => onDisposition('begin')}><Icon name="play" size={14} /></button>}
         <button className="icon" aria-label={`Edit ${t.title}`} title="Edit" onClick={() => setEditing(true)}><Icon name="edit" size={14} /></button>
+        <DeleteButton t={t} subtasks={childCount} onDelete={onDelete} />
       </div>
     </li>
   )
@@ -313,5 +326,32 @@ function TaskEditor({ t, onDone, update }: { t: CommitmentView; onDone: () => vo
         <span className="muted small">Enter saves · Esc cancels</span>
       </div>
     </li>
+  )
+}
+
+/**
+ * Trash button with an inline confirmation. A meeting takes its prep and follow-ups with it, and
+ * stays deleted: calendar sync will not bring it back.
+ */
+function DeleteButton({ t, subtasks, onDelete }: { t: CommitmentView; subtasks: number; onDelete: () => Promise<void> }) {
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const meeting = t.kind === 'meeting'
+  const what = meeting
+    ? subtasks > 0 ? `this meeting and its ${subtasks} subtask${subtasks > 1 ? 's' : ''}` : 'this meeting'
+    : 'this task'
+  return (
+    <span className="menu-anchor">
+      <button className="icon danger" aria-label={`Delete ${t.title}`} aria-expanded={open} title="Delete" onClick={() => setOpen(!open)}><Icon name="trash" size={14} /></button>
+      {open && (
+        <span className="menu confirm-delete" role="dialog" aria-label={`Delete ${t.title}?`}>
+          <span className="small">Delete {what}?{meeting ? ' It will not come back from your calendar.' : ''}</span>
+          <span className="row">
+            <button onClick={() => setOpen(false)}>Cancel</button>
+            <button className="danger" disabled={busy} onClick={() => { setBusy(true); void onDelete().finally(() => { setBusy(false); setOpen(false) }) }}>Delete</button>
+          </span>
+        </span>
+      )}
+    </span>
   )
 }

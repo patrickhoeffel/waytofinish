@@ -115,7 +115,7 @@ export function CalendarStrip({ tasks, onSelectTask, version, zoom, anchor, onZo
               const s = Math.max(0, x(instant(e.start)))
               const w = Math.min(width, x(instant(e.end))) - s
               return (
-                <button key={e.id} className="cal-event allday" style={{ left: s, width: Math.max(w - 2, 40), top: 18, borderLeftColor: e.calendar.color ?? undefined }} onClick={() => setOpen(e)} title={e.title}>
+                <button key={e.id} className={`cal-event allday${e.calendar.owned === false ? ' others' : ''}`} style={{ left: s, width: Math.max(w - 2, 40), top: 18, borderLeftColor: e.calendar.color ?? undefined }} onClick={() => setOpen(e)} title={e.title}>
                   <span className="truncate">{e.title}</span>
                 </button>
               )
@@ -127,7 +127,7 @@ export function CalendarStrip({ tasks, onSelectTask, version, zoom, anchor, onZo
               const w = Math.max(x(instant(e.end)) - s, 6)
               const top = 18 + (allDay.length ? 22 : 0) + Math.min(lane, MAX_LANES - 1) * LANE
               return (
-                <button key={e.id} className={`cal-event${e.response === 'needsAction' ? ' pending' : ''}${e.response === 'tentative' ? ' tentative' : ''}`}
+                <button key={e.id} className={`cal-event${e.response === 'needsAction' ? ' pending' : ''}${e.response === 'tentative' ? ' tentative' : ''}${e.calendar.owned === false ? ' others' : ''}`}
                   style={{ left: s, width: w - 2, top, borderLeftColor: e.calendar.color ?? undefined }}
                   onClick={() => setOpen(e)} title={`${e.title} · ${hm(instant(e.start))}–${hm(instant(e.end))}`}>
                   <span className="truncate">{w > 60 && zoom === 'day' ? `${hm(instant(e.start))} ` : ''}{e.title}</span>
@@ -156,7 +156,8 @@ export function CalendarStrip({ tasks, onSelectTask, version, zoom, anchor, onZo
           </div>
           {open.location && <div className="small">{open.location}</div>}
           <div className="small muted">{open.calendar.name}{open.calendar.name !== open.calendar.account ? ` · ${open.calendar.account}` : ''}{open.attendees > 1 ? ` · ${open.attendees} people` : ''}</div>
-          {open.response === 'needsAction' && <div className="small alert">You haven't responded to this invite.</div>}
+          {open.calendar.owned === false && <div className="small muted">On a calendar shared with you, so it is not on your task list.</div>}
+          {open.response === 'needsAction' && open.calendar.owned !== false && <div className="small alert">You haven't responded to this invite.</div>}
           <div className="row wrap">
             {open.meetUrl && <a className="small" href={open.meetUrl} target="_blank" rel="noreferrer">Join video call</a>}
             {open.url && <a className="small" href={open.url} target="_blank" rel="noreferrer">Open in Google Calendar</a>}

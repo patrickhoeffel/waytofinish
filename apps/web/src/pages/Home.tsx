@@ -106,6 +106,7 @@ export function HomePage() {
             onDisposition={(t, d) => void onDisposition(t, d)}
             sourceUrl={(t) => urls[t.id] ?? null}
             onChanged={reload}
+            onDeleted={(ids) => { if (taskId && ids.includes(taskId)) setTaskId(null) }}
           />
         </div>
         <div className="col col-workspace">

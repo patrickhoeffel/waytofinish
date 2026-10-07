@@ -16,6 +16,15 @@ export function commitmentRoutes(deps: Deps) {
       const created = await deps.graphFor(c.get('user').id).createCommitment(c.req.valid('json'), { by: 'user' })
       return c.json(created, 201)
     })
+    /** Deletes a task however it arrived; a meeting takes its prep and follow-ups with it. */
+    .delete('/:id', async (c) => {
+      const user = c.get('user')
+      const deleted = await deps.graphFor(user.id).deleteTask(c.req.param('id'))
+      if (!deleted) return c.json({ error: 'not found' }, 404)
+      await deps.audit(user.id, 'user', 'task.deleted', c.req.param('id'), { count: deleted.length })
+      return c.json({ deleted })
+    })
+    .get('/:id/subtasks', async (c) => c.json({ count: await deps.graphFor(c.get('user').id).subtaskCount(c.req.param('id')) }))
     .patch('/:id', zValidator('json', UpdateCommitment), async (c) => {
       const updated = await deps.graphFor(c.get('user').id).updateCommitment(c.req.param('id'), c.req.valid('json'))
       return updated ? c.json(updated) : c.json({ error: 'not found' }, 404)

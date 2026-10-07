@@ -33,8 +33,17 @@ describe('Calendar REST', () => {
     expect(ev[2]).toMatchObject({ start: '2026-10-09', end: '2026-10-10', allDay: true, description: null })
   })
 
+  it('prefers your own calendar over a colleague\'s shared one for the same meeting', () => {
+    const base = { title: 'Sync', end: 'e', allDay: false, location: null, url: null, meetUrl: null, attendees: 2, description: null, attendeeEmails: [], organizer: null, recurring: false, iCalUID: 'u', start: '2026-10-08T15:00:00.000Z', response: 'accepted' as const }
+    const out = dedupeEvents([
+      { ...base, id: 'theirs', calendar: { id: 'dana', name: 'Dana', account: 'a', color: null, owned: false } },
+      { ...base, id: 'mine', response: 'needsAction', calendar: { id: 'me', name: 'Me', account: 'a', color: null, owned: true } },
+    ])
+    expect(out.map((e) => e.id)).toEqual(['mine'])
+  })
+
   it('keeps one copy of a meeting that appears on two calendars', () => {
-    const base = { title: 'Sync', end: 'e', allDay: false, location: null, url: null, meetUrl: null, attendees: 2, calendar: { id: 'c', name: 'c', account: 'a', color: null }, description: null, attendeeEmails: [], organizer: null, recurring: false }
+    const base = { title: 'Sync', end: 'e', allDay: false, location: null, url: null, meetUrl: null, attendees: 2, calendar: { id: 'c', name: 'c', account: 'a', color: null, owned: true }, description: null, attendeeEmails: [], organizer: null, recurring: false }
     const out = dedupeEvents([
       { ...base, id: 'a:1', iCalUID: 'u', start: '2026-10-08T15:00:00.000Z', response: 'needsAction' },
       { ...base, id: 'b:1', iCalUID: 'u', start: '2026-10-08T15:00:00.000Z', response: 'accepted' },
