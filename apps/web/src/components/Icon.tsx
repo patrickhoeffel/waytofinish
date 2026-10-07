@@ -15,6 +15,15 @@ const paths: Record<string, string> = {
   video: 'M3 7h12v10H3zM15 10l6-3v10l-6-3',
   calendar: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4',
   chevron: 'M9 5l7 7-7 7',
+  mail: 'M3 6h18v12H3zM3 7l9 6 9-6',
+  chat: 'M4 5h16v11H9l-5 4z',
+  sms: 'M8 3h8a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM11 18h2',
+  tasks: 'M4 4h16v16H4zM8 12l3 3 5-6',
+  crm: 'M4 8h16v11H4zM9 8V5h6v3M4 13h16',
+  doc: 'M6 3h9l4 4v14H6zM14 3v5h5M9 13h6M9 17h6',
+  feed: 'M5 19h.01M5 12a7 7 0 0 1 7 7M5 5a14 14 0 0 1 14 14',
+  globe: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.5 2.5 3.5 5.5 3.5 9s-1 6.5-3.5 9M12 3c-2.5 2.5-3.5 5.5-3.5 9s1 6.5 3.5 9',
+  plug: 'M9 3v5M15 3v5M7 8h10v4a5 5 0 0 1-10 0zM12 17v4',
 }
 
 export function Icon({ name, size = 16 }: { name: keyof typeof paths | string; size?: number }) {

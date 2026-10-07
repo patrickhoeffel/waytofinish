@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { SourceGroup, SourceGrouping } from '@weftotum/schema'
 import { api } from '../api'
+import { ConnectorIcon } from './ConnectorIcon'
 import { GROUPINGS, Segmented } from './Segmented'
 import { fmtWhen } from './time'
 
@@ -48,6 +49,7 @@ export function SourcesPanel(p: {
                   <button className="disclose" aria-expanded={expanded} aria-label={`${expanded ? 'Collapse' : 'Expand'} ${g.label}`} onClick={() => setOpen({ ...open, [g.key]: !expanded })}>
                     {expanded ? '▾' : '▸'}
                   </button>
+                  {g.slug && <ConnectorIcon slug={g.slug} size="sm" />}
                   <button className="group-name" aria-pressed={active} onClick={() => p.onFilter(active ? null : { label: g.label, taskIds: g.taskIds })}>
                     <span className="truncate">{g.label}</span>
                     {g.sublabel && <span className="muted truncate small">{g.sublabel}</span>}

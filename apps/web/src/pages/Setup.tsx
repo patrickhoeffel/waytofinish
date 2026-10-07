@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { CatalogEntry, McpServerView, ToolPolicy } from '@weftotum/schema'
 import { ApiError } from '@weftotum/ui-core'
 import { api } from '../api'
+import { ConnectorIcon } from '../components/ConnectorIcon'
 
 type Notice = { kind: 'ok' | 'err'; text: string } | null
 
@@ -106,6 +107,7 @@ export function SetupPage() {
         <ul>
           {google.map((g) => (
             <li key={g.slug} className="row" style={{ padding: '6px 0', flexWrap: 'wrap' }}>
+              <ConnectorIcon slug={g.slug} />
               <div style={{ flex: 1, minWidth: 220 }}>
                 <strong>{g.name}</strong>
                 <div className="muted">{g.available ? g.description : g.note}</div>
@@ -168,6 +170,7 @@ function Server(p: { s: McpServerView; entry: CatalogEntry | undefined; busy: bo
   return (
     <li className="card">
       <div className="row" style={{ flexWrap: 'wrap' }}>
+        <ConnectorIcon slug={s.catalogSlug} />
         <div style={{ flex: 1, minWidth: 200 }}>
           <strong>{s.label}</strong>
           <div className="muted">

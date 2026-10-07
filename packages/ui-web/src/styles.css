@@ -193,3 +193,8 @@ blockquote { margin: 8px 0 0; padding-left: 10px; border-left: 2px solid var(--r
 .task.has-children .task-main { padding-left: 0; }
 .notes { gap: 6px; margin-top: 6px; }
 .notes textarea { width: 100%; }
+
+/* ---------- connector type icons ---------- */
+.conn-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 8px; background: var(--highlight); color: var(--accent); }
+.conn-icon.md { width: 34px; height: 34px; }
+.conn-icon.sm { width: 24px; height: 24px; border-radius: 6px; }

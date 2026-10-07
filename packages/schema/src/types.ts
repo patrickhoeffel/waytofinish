@@ -230,6 +230,8 @@ export const SourceGroup = z.object({
   key: z.string(),
   label: z.string(),
   sublabel: z.string().nullable(),
+  /** Connector slug when grouped by system, for the type icon */
+  slug: z.string().nullable().optional(),
   messages: z.array(MessageView),
   /** Every task linked to any message in the group; selecting the group filters the task list to these */
   taskIds: z.array(z.uuid()),

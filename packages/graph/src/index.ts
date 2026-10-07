@@ -534,9 +534,9 @@ export class Graph {
   /** Left column: ingested items grouped by system, sender or project. */
   async groupSources(by: SourceGrouping): Promise<SourceGroup[]> {
     const ws = await this.loadWorkspace()
-    const groups = new Map<string, { label: string; sublabel: string | null; messages: MessageView[] }>()
+    const groups = new Map<string, { label: string; sublabel: string | null; slug: string | null; messages: MessageView[] }>()
     const add = (key: string, label: string, sublabel: string | null, m: MessageView) => {
-      const g = groups.get(key) ?? { label, sublabel, messages: [] }
+      const g = groups.get(key) ?? { label, sublabel, slug: by === 'system' ? m.system.slug : null, messages: [] }
       if (!g.messages.some((x) => x.id === m.id)) g.messages.push(m)
       groups.set(key, g)
     }
@@ -559,7 +559,7 @@ export class Graph {
     return [...groups.entries()]
       .map(([key, g]) => {
         const messages = g.messages.sort((a, b) => b.observedAt.localeCompare(a.observedAt)).slice(0, 50)
-        return { key, label: g.label, sublabel: g.sublabel, messages, taskIds: [...new Set(g.messages.flatMap((m) => m.taskIds))] }
+        return { key, label: g.label, sublabel: g.sublabel, slug: g.slug, messages, taskIds: [...new Set(g.messages.flatMap((m) => m.taskIds))] }
       })
       .sort((a, b) => (a.key.endsWith(':none') || a.key.endsWith(':unknown') ? 1 : 0) - (b.key.endsWith(':none') || b.key.endsWith(':unknown') ? 1 : 0) || (b.messages[0]?.observedAt ?? '').localeCompare(a.messages[0]?.observedAt ?? ''))
   }
