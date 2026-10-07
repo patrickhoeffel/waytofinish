@@ -237,8 +237,11 @@ function ConversationView({ messageId, taskId, intent, onSent }: { messageId: st
       </div>
       <ol className="entries" aria-label="Conversation">
         {conv.entries.map((e) => (
-          <li key={e.id} className={`entry${e.mine ? ' mine' : ''}`}>
-            <div className="small muted">{e.mine ? 'You' : e.from} · {fmtWhen(e.at)}</div>
+          <li key={e.id} className={`entry${e.mine ? ' mine' : ''}${e.system ? ' system' : ''}`}>
+            <div className="small muted">
+              {e.mine ? 'You' : e.system ? 'Delivery notice' : e.from} · {fmtWhen(e.at)}
+              {e.undelivered && <span className="pill err small"> Not delivered</span>}
+            </div>
             <div className="bubble">{e.body}</div>
           </li>
         ))}
@@ -247,6 +250,7 @@ function ConversationView({ messageId, taskId, intent, onSent }: { messageId: st
       <div ref={end} />
       {conv.replyTo && (
         <div className="composer">
+          {conv.warning && <p className="small reply-warning" role="note">{conv.warning}</p>}
           <label className="small muted" htmlFor="reply">Reply to {conv.replyTo}</label>
           <textarea id="reply" ref={box} rows={5} value={body} onChange={(e) => { setBody(e.target.value); if (state === 'confirm') setState('idle') }} placeholder="Write a reply" disabled={state === 'sending'} />
           {state === 'confirm' ? (

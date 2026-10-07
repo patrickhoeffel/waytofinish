@@ -294,6 +294,10 @@ export const ConversationEntry = z.object({
   at: z.string(),
   body: z.string(),
   mine: z.boolean(),
+  /** A bounce or other delivery notice, shown as a notice rather than a person's message */
+  system: z.boolean().optional(),
+  /** My reply that bounced */
+  undelivered: z.boolean().optional(),
 })
 export type ConversationEntry = z.infer<typeof ConversationEntry>
 
@@ -304,6 +308,8 @@ export const Conversation = z.object({
   entries: z.array(ConversationEntry),
   /** Who a reply goes to, in words, or null when replying is not possible here */
   replyTo: z.string().nullable(),
+  /** Shown above the reply box: the sender does not take replies, or the last reply bounced */
+  warning: z.string().nullable().optional(),
 })
 export type Conversation = z.infer<typeof Conversation>
 

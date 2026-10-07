@@ -32,7 +32,7 @@ export function workspaceRoutes(deps: Deps) {
     const system = { slug: r.server.catalogSlug ?? 'custom', label: r.server.label }
     if (r.server.catalogSlug === 'gmail') {
       const conv = await gmailConversation({ token: r.token, threadId: r.message.props.threadKey, account: r.account })
-      return { system, title: conv.subject || r.message.title, url: r.message.props.url, entries: conv.entries, replyTo: conv.reply?.to ?? null }
+      return { system, title: conv.subject || r.message.title, url: r.message.props.url, entries: conv.entries, replyTo: conv.reply?.to ?? null, warning: conv.warning }
     }
     if (r.server.catalogSlug === 'google-chat') {
       const conv = await chatConversation({ token: r.token, messageName: r.message.props.externalId })

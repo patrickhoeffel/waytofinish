@@ -36,6 +36,32 @@ describe('Gmail conversation', () => {
     expect(Buffer.from(mime.split('\r\n\r\n')[1]!, 'base64').toString('utf8')).toBe('Sending it now.')
   })
 
+  it('never makes the bounce robot the next recipient, and marks the bounced reply', async () => {
+    const bounced = { messages: [
+      msg('a', 'Chase Fraud Alert <Chase@fraudalert.chase.com>', 'pat@x.test', 'Please confirm this transaction.'),
+      msg('b', 'Pat <pat@x.test>', 'Chase@fraudalert.chase.com', 'Yes, I recognize it.'),
+      msg('c', 'Mail Delivery Subsystem <mailer-daemon@googlemail.com>', 'pat@x.test', "** Message not delivered ** Your message couldn't be delivered to Chase@fraudalert.chase.com. 550 5.7.1 relaying denied"),
+    ] }
+    const c = await gmailConversation({ token: 't', threadId: 'T', account: 'pat@x.test', fetchFn: async () => json(bounced) })
+    expect(c.reply?.to).toBe('Chase@fraudalert.chase.com')
+    expect(c.entries.map((e) => [e.id, !!e.undelivered, !!e.system])).toEqual([['a', false, false], ['b', true, false], ['c', false, true]])
+    expect(c.warning).toMatch(/was not delivered to Chase@fraudalert\.chase\.com/)
+  })
+
+  it('warns when the sender is notification-only', async () => {
+    const t1 = { messages: [msg('a', 'Google Pay <googlepay-noreply@google.com>', 'pat@x.test', 'Card added.')] }
+    expect((await gmailConversation({ token: 't', threadId: 'T', account: 'pat@x.test', fetchFn: async () => json(t1) })).warning).toMatch(/does not accept replies/)
+    const t2 = { messages: [msg('a', 'Bank <alerts@bank.test>', 'pat@x.test', 'This mailbox is not monitored. Please do not reply to this message.')] }
+    expect((await gmailConversation({ token: 't', threadId: 'T', account: 'pat@x.test', fetchFn: async () => json(t2) })).warning).toMatch(/does not accept replies/)
+    const t3 = { messages: [msg('a', 'Dana <dana@x.test>', 'pat@x.test', 'Deck by Friday?')] }
+    expect((await gmailConversation({ token: 't', threadId: 'T', account: 'pat@x.test', fetchFn: async () => json(t3) })).warning).toBeNull()
+  })
+
+  it('refuses to send to a mail delivery robot', async () => {
+    const only = { messages: [msg('c', 'Mail Delivery Subsystem <mailer-daemon@googlemail.com>', 'pat@x.test', 'Message not delivered')] }
+    await expect(sendGmailReply({ token: 't', threadId: 'T', account: 'pat@x.test', body: 'hi', fetchFn: async () => json(only) })).rejects.toThrow(/nothing to reply to|delivery robot/)
+  })
+
   it('cannot be tricked into extra headers', () => {
     const mime = buildReplyMime({ from: 'pat@x.test', to: 'dana@x.test\r\nBcc: evil@x.test', subject: 'Hi', body: 'x' })
     expect(mime).not.toMatch(/\r\nBcc:/)

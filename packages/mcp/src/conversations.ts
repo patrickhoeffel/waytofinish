@@ -11,7 +11,8 @@ import { bodyText } from './gmail-rest'
  *
  * These are user actions, not agent actions: they run only when the user presses Send.
  */
-export type Entry = { id: string; from: string; at: string; body: string; mine: boolean }
+/** system: a bounce or other delivery notice; undelivered: my reply that bounced */
+export type Entry = { id: string; from: string; at: string; body: string; mine: boolean; system?: boolean; undelivered?: boolean }
 
 class ApiError extends Error {}
 async function call<T>(fetchFn: FetchLike, token: string, url: string, init: RequestInit = {}): Promise<T> {
@@ -64,24 +65,67 @@ export function unwrap(text: string): string {
     .join('\n\n')
 }
 
+/** Bounce robots: never a reply target. */
+const BOUNCER = /^(mailer-daemon|postmaster|mail-daemon)@/i
+/** Notification-only senders: replies are usually discarded or bounced. */
+const NO_REPLY_ADDR = /(^|[._-])(no-?reply|do-?not-?reply|donotreply|noreply|notifications?|alerts?-?noreply)([._-]|@)/i
+const NO_REPLY_TEXT = /(do not reply|don't reply|notification-only|not monitored|cannot accept (incoming )?(e-?mail|replies)|does not accept (incoming )?(e-?mail|replies)|replies to this (e-?mail|message) (will not|won't|are not))/i
+
+export const isBouncer = (addr: string) => BOUNCER.test(emailOf(addr))
+const bounceText = /(message (was )?not delivered|delivery (status notification|has failed|failed)|undeliverable|couldn't be delivered|could not be delivered|address not found)/i
+
 export async function gmailConversation(o: { token: string; threadId: string; account: string; fetchFn?: FetchLike }) {
   const fetchFn = o.fetchFn ?? fetch
   const t = await call<{ messages?: RawMessage[] }>(fetchFn, o.token, `${GMAIL}/threads/${encodeURIComponent(o.threadId)}?format=full`)
   const msgs = t.messages ?? []
-  const entries: Entry[] = msgs.map((m) => ({
+  const me = o.account.toLowerCase()
+  const isMine = (m: RawMessage) => emailOf(header(m, 'from')) === me
+  const isBounce = (m: RawMessage) => isBouncer(header(m, 'from')) || (/^auto-replied|auto-generated/i.test(header(m, 'auto-submitted')) && bounceText.test(header(m, 'subject')))
+  const bodies = msgs.map((m) => stripQuoted(bodyText(m.payload as never) || m.snippet || ''))
+
+  // A reply of mine that is followed by a bounce did not arrive
+  const undelivered = new Set<string>()
+  msgs.forEach((m, i) => {
+    if (!isBounce(m)) return
+    for (let j = i - 1; j >= 0; j--) if (isMine(msgs[j]!)) { undelivered.add(msgs[j]!.id); break }
+  })
+
+  const entries: Entry[] = msgs.map((m, i) => ({
     id: m.id,
     from: header(m, 'from'),
     at: m.internalDate ? new Date(Number(m.internalDate)).toISOString() : header(m, 'date'),
-    body: stripQuoted(bodyText(m.payload as never) || m.snippet || ''),
-    mine: emailOf(header(m, 'from')) === o.account.toLowerCase(),
+    body: bodies[i]!,
+    mine: isMine(m),
+    ...(isBounce(m) ? { system: true } : {}),
+    ...(undelivered.has(m.id) ? { undelivered: true } : {}),
   }))
-  const last = msgs.at(-1)
-  const lastMine = last ? emailOf(header(last, 'from')) === o.account.toLowerCase() : false
+
+  // Reply to the latest real message: skip bounces, so a failed send never makes the bounce robot
+  // the next recipient. If that message is mine, the reply goes to whoever I wrote to.
+  const realIdx = msgs.map((m, i) => (isBounce(m) ? -1 : i)).filter((i) => i >= 0)
+  const lastIdx = realIdx.at(-1)
+  const last = lastIdx === undefined ? undefined : msgs[lastIdx]
+  const lastMine = last ? isMine(last) : false
   const replyTo = last ? (lastMine ? header(last, 'to') : header(last, 'reply-to') || header(last, 'from')) : ''
+
+  // The person or system we would reply to, and whether they say they read replies
+  const theirs = msgs.filter((m) => !isMine(m) && !isBounce(m))
+  const lastTheirs = theirs.at(-1)
+  const lastTheirsIdx = lastTheirs ? msgs.indexOf(lastTheirs) : -1
+  let warning: string | null = null
+  if (replyTo && (NO_REPLY_ADDR.test(emailOf(replyTo)) || (lastTheirsIdx >= 0 && NO_REPLY_TEXT.test(bodies[lastTheirsIdx]!)))) {
+    warning = 'This sender says it does not accept replies. Use the contact options in their message instead.'
+  }
+  const lastMineIdx = msgs.map((m, i) => (isMine(m) ? i : -1)).filter((i) => i >= 0).at(-1)
+  if (lastMineIdx !== undefined && undelivered.has(msgs[lastMineIdx]!.id)) {
+    warning = `Your last reply was not delivered to ${header(msgs[lastMineIdx]!, 'to') || 'the recipient'}. Their mail server refused it, so another reply is likely to bounce too.`
+  }
+
   return {
     subject: msgs[0] ? header(msgs[0], 'subject') : '',
     entries,
-    reply: last && replyTo
+    warning,
+    reply: last && replyTo && !isBouncer(replyTo)
       ? {
           to: replyTo,
           subject: header(last, 'subject') || (msgs[0] ? header(msgs[0], 'subject') : ''),
@@ -117,6 +161,7 @@ export async function sendGmailReply(o: { token: string; threadId: string; accou
   const fetchFn = o.fetchFn ?? fetch
   const conv = await gmailConversation({ token: o.token, threadId: o.threadId, account: o.account, fetchFn })
   if (!conv.reply) throw new Error('nothing to reply to in this thread')
+  if (isBouncer(conv.reply.to)) throw new Error('refusing to reply to a mail delivery robot')
   const raw = Buffer.from(buildReplyMime({ from: o.account, ...conv.reply, body: o.body }), 'utf8').toString('base64url')
   const sent = await call<{ id: string }>(fetchFn, o.token, `${GMAIL}/messages/send`, { method: 'POST', body: JSON.stringify({ raw, threadId: o.threadId }) })
   return { id: sent.id, to: conv.reply.to }

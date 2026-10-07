@@ -223,3 +223,8 @@ body.resizing { cursor: col-resize; user-select: none; }
 /* ---------- sources grouped by account ---------- */
 .groups.nested { margin: 0 0 6px 18px; }
 .group.account > .group-head .group-name .strong { font-weight: 600; }
+
+/* ---------- delivery notices ---------- */
+.entry.system { align-self: stretch; max-width: 100%; }
+.entry.system .bubble { background: transparent; border-style: dashed; color: var(--muted); font-size: 13px; }
+.reply-warning { margin: 0; padding: 6px 8px; border-left: 3px solid var(--danger); background: var(--highlight); color: var(--ink); border-radius: 4px; }
