@@ -96,6 +96,7 @@ export function HomePage() {
             onFilter={(f) => { setFilter(f); if (f) setTab('tasks') }}
             selectedMessageId={messageId}
             onSelectMessage={selectMessage}
+            onSelectTask={selectTask}
             version={version}
           />
         </div>

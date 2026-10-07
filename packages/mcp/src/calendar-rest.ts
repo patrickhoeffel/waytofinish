@@ -1,4 +1,5 @@
 import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js'
+import { asGoogleAccount } from './google'
 
 /**
  * Google Calendar through its REST API (read-only), for the calendar strip. Reads the calendars the
@@ -108,8 +109,9 @@ export async function calendarEvents(o: { token: string; account: string; from: 
         end: toIso(e.end),
         allDay: !e.start?.dateTime,
         location: e.location ?? null,
-        url: e.htmlLink ?? null,
-        meetUrl: e.hangoutLink ?? e.conferenceData?.entryPoints?.find((p) => p.entryPointType === 'video')?.uri ?? null,
+        // Open as the account whose calendar this is, not whichever Google account the browser defaults to
+        url: asGoogleAccount(e.htmlLink, o.account),
+        meetUrl: asGoogleAccount(e.hangoutLink ?? e.conferenceData?.entryPoints?.find((p) => p.entryPointType === 'video')?.uri, o.account),
         attendees: e.attendees?.length ?? 0,
         response: (me?.responseStatus as CalEvent['response']) ?? null,
         calendar: { id: cal.id, name: cal.summaryOverride ?? cal.summary ?? cal.id, account: o.account, color: cal.backgroundColor ?? null, owned: cal.accessRole === 'owner' || !!cal.primary },

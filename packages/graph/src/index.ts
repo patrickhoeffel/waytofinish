@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm'
 import type { Db } from '@weftotum/db'
-import { catalogEntry } from '@weftotum/mcp'
+import { asGoogleAccount, catalogEntry } from '@weftotum/mcp'
 import {
   commitments,
   edges,
@@ -504,8 +504,8 @@ export class Graph {
         end: p.end,
         allDay: !!p.allDay,
         location: p.location,
-        url: p.url,
-        meetUrl: p.meetUrl,
+        url: asGoogleAccount(p.url, p.account),
+        meetUrl: asGoogleAccount(p.meetUrl, p.account),
         attendees: p.attendees,
         response: (p.response as 'accepted' | 'tentative' | 'declined' | 'needsAction' | null) ?? null,
         calendar: { id: p.calendar, name: p.calendar, account: p.account ?? '', color: p.color ?? null, owned: p.owned !== false },
@@ -606,34 +606,64 @@ export class Graph {
   /** Left column: ingested items grouped by system, sender or project. */
   async groupSources(by: SourceGrouping): Promise<SourceGroup[]> {
     const ws = await this.loadWorkspace()
-    const groups = new Map<string, { label: string; sublabel: string | null; slug: string | null; messages: MessageView[] }>()
-    const add = (key: string, label: string, sublabel: string | null, m: MessageView) => {
-      const g = groups.get(key) ?? { label, sublabel, slug: by === 'system' ? m.system.slug : null, messages: [] }
-      if (!g.messages.some((x) => x.id === m.id)) g.messages.push(m)
-      groups.set(key, g)
+    type G = { label: string; sublabel: string | null; slug: string | null; account: string | null; order: 'recent' | 'upcoming'; messages: MessageView[] }
+    const groups = new Map<string, G>()
+    const add = (key: string, g: Omit<G, 'messages'>, m: MessageView) => {
+      const cur = groups.get(key) ?? { ...g, messages: [] }
+      if (!cur.messages.some((x) => x.id === m.id)) cur.messages.push(m)
+      groups.set(key, cur)
     }
     for (const m of ws.messages) {
       if (by === 'system') {
-        // Chat: each space, group chat and DM is its own source. Other systems: one per account.
+        // Grouped under the connected account: its mail, each chat channel, its calendar
+        const account = m.view.system.label
         const ch = channelOf(m.props)
-        if (ch) add(`system:${m.serverKey}:${ch.id}`, ws.channelLabel(ch), `${ws.systemName(m.view.system.slug)} · ${m.view.system.label}`, m.view)
-        else add(`system:${m.serverKey}`, m.view.system.label, ws.systemName(m.view.system.slug), m.view)
+        const base = { slug: m.view.system.slug, account, order: 'recent' as const }
+        if (ch) add(`system:${m.serverKey}:${ch.id}`, { ...base, label: ws.channelLabel(ch), sublabel: ws.systemName(m.view.system.slug) }, m.view)
+        else add(`system:${m.serverKey}`, { ...base, label: ws.systemName(m.view.system.slug), sublabel: null }, m.view)
       } else if (by === 'sender') {
         const senders = ws.out(m.id, 'sent_by')
-        if (senders.length === 0) add('sender:unknown', 'Unknown sender', null, m.view)
-        for (const p of senders) { const person = ws.person(p); if (person) add(`sender:${p}`, person.name, person.email, m.view) }
+        if (senders.length === 0) add('sender:unknown', { label: 'Unknown sender', sublabel: null, slug: null, account: null, order: 'recent' }, m.view)
+        for (const p of senders) { const person = ws.person(p); if (person) add(`sender:${p}`, { label: person.name, sublabel: person.email, slug: null, account: null, order: 'recent' }, m.view) }
       } else {
         const projects = new Set(m.view.taskIds.map((t) => ws.taskProject(t)?.id).filter((x): x is string => !!x))
-        if (projects.size === 0) add('project:none', 'No project', null, m.view)
-        for (const p of projects) add(`project:${p}`, ws.node(p)?.title ?? 'Project', null, m.view)
+        const base = { sublabel: null, slug: null, account: null, order: 'recent' as const }
+        if (projects.size === 0) add('project:none', { ...base, label: 'No project' }, m.view)
+        for (const p of projects) add(`project:${p}`, { ...base, label: ws.node(p)?.title ?? 'Project' }, m.view)
       }
     }
+    // Calendars are sources too: upcoming events on your own calendars, each linked to its meeting task
+    if (by === 'system') {
+      const since = Date.now() - 12 * 3_600_000
+      for (const ev of ws.events) {
+        const p = ev.props as EventProps
+        if (p.cancelled || p.dismissed || p.owned === false || new Date(p.end).getTime() < since) continue
+        const meetingTask = ws.into(ev.id, 'scheduled_as').filter(ws.isLive)
+        const subs = [...ws.into(ev.id, 'prepares_for'), ...ws.into(ev.id, 'follows_up')].filter(ws.isLive)
+        const account = ws.serverLabel(p.serverId) ?? p.account ?? 'Calendar'
+        add(`system:${p.serverId}`, { label: 'Google Calendar', sublabel: null, slug: 'google-calendar', account, order: 'upcoming' }, {
+          id: ev.id,
+          title: ev.title,
+          from: null,
+          snippet: [p.location, p.attendees > 1 ? `${p.attendees} people` : null].filter(Boolean).join(' · '),
+          observedAt: p.start,
+          url: asGoogleAccount(p.url, p.account),
+          system: { slug: 'google-calendar', label: account },
+          taskIds: [...meetingTask, ...subs],
+          kind: 'event',
+        })
+      }
+    }
+    const isNone = (k: string) => k.endsWith(':none') || k.endsWith(':unknown')
+    const latest = (g: { messages: MessageView[] }) => g.messages.reduce((m, x) => (x.observedAt > m ? x.observedAt : m), '')
     return [...groups.entries()]
       .map(([key, g]) => {
-        const messages = g.messages.sort((a, b) => b.observedAt.localeCompare(a.observedAt)).slice(0, 50)
-        return { key, label: g.label, sublabel: g.sublabel, slug: g.slug, messages, taskIds: [...new Set(g.messages.flatMap((m) => m.taskIds))] }
+        const messages = g.order === 'upcoming'
+          ? g.messages.sort((a, b) => a.observedAt.localeCompare(b.observedAt)).slice(0, 50)
+          : g.messages.sort((a, b) => b.observedAt.localeCompare(a.observedAt)).slice(0, 50)
+        return { key, label: g.label, sublabel: g.sublabel, slug: g.slug, account: g.account, messages, taskIds: [...new Set(g.messages.flatMap((m) => m.taskIds))] }
       })
-      .sort((a, b) => (a.key.endsWith(':none') || a.key.endsWith(':unknown') ? 1 : 0) - (b.key.endsWith(':none') || b.key.endsWith(':unknown') ? 1 : 0) || (b.messages[0]?.observedAt ?? '').localeCompare(a.messages[0]?.observedAt ?? ''))
+      .sort((a, b) => (isNone(a.key) ? 1 : 0) - (isNone(b.key) ? 1 : 0) || latest(b).localeCompare(latest(a)))
   }
 
   /** Right column, grouped mode: open tasks organised by where they are headed. */
@@ -705,8 +735,8 @@ export class Graph {
         start: p.start,
         end: p.end,
         location: p.location,
-        url: p.url,
-        meetUrl: p.meetUrl,
+        url: asGoogleAccount(p.url, p.account),
+        meetUrl: asGoogleAccount(p.meetUrl, p.account),
         attendees: p.attendees,
         response: p.response,
         calendar: p.calendar,
@@ -771,7 +801,8 @@ export class Graph {
         from: p.from,
         snippet: p.snippet ?? '',
         observedAt: p.observedAt,
-        url: p.url,
+        // Open as the connected account the message came through (its label is the account email)
+        url: asGoogleAccount(p.url, systemOf(p).label),
         system: systemOf(p),
         taskIds: into(n.id, 'mentioned_in').filter((t) => liveTasks.has(t)),
       }
@@ -809,6 +840,9 @@ export class Graph {
     }
     return {
       messages,
+      events: allNodes.filter((n) => n.kind === 'event'),
+      isLive: (taskId: string) => liveTasks.has(taskId),
+      serverLabel: (id: string | null | undefined) => (id ? serverById.get(id)?.label ?? null : null),
       out,
       into,
       taskMeeting,

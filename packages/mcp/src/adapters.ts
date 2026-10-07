@@ -1,4 +1,5 @@
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { asGoogleAccount } from './google'
 
 /**
  * Turns "what's new on this connector" into plain-text items the extractor can read. One adapter per
@@ -112,7 +113,7 @@ type ChatMessage = {
 /** Chat space types across the MCP server (NAMED_SPACE) and the REST API (SPACE). */
 export const chatType = (t: string | undefined): 'space' | 'group' | 'dm' => (t === 'DIRECT_MESSAGE' ? 'dm' : t === 'GROUP_CHAT' ? 'group' : 'space')
 
-const googleChat: Adapter = async (client, { since, max }) => {
+const googleChat: Adapter = async (client, { since, max, account }) => {
   const sinceIso = (since ?? new Date(Date.now() - 2 * 86_400_000)).toISOString()
   const { conversations = [] } = await callJson<{ conversations?: Conversation[] }>(client, 'search_conversations', { pageSize: 100 })
   const active = conversations.filter((c) => !c.lastActiveTimestamp || c.lastActiveTimestamp >= sinceIso)
@@ -132,7 +133,7 @@ const googleChat: Adapter = async (client, { since, max }) => {
       const who = m.sender?.displayName ? `${m.sender.displayName}${m.sender.email ? ` <${m.sender.email}>` : ''}` : (m.sender?.email ?? 'unknown')
       items.push({
         externalId: m.messageId,
-        ...(spaceId ? { externalUrl: `https://chat.google.com/room/${spaceId}` } : {}),
+        ...(spaceId ? { externalUrl: asGoogleAccount(`https://chat.google.com/room/${spaceId}`, account)! } : {}),
         observedAt: toIso(m.createTime),
         text: `${where}\nFrom: ${who}\nSent: ${m.createTime ?? ''}\n\n${text}`,
         raw: { conversationId: conv.conversationId, threadId: m.threadId ?? null },

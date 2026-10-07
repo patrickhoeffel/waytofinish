@@ -5,6 +5,20 @@ import { MemoryVault } from './vault'
 const cfg = { clientId: 'cid', clientSecret: 'secret' }
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'content-type': 'application/json' } })
 
+describe('asGoogleAccount', () => {
+  it('opens Google links as the given account and leaves others alone', async () => {
+    const { asGoogleAccount } = await import('./google')
+    expect(asGoogleAccount('https://meet.google.com/eer-xvdt-cmx', 'pat@work.test')).toBe('https://meet.google.com/eer-xvdt-cmx?authuser=pat%40work.test')
+    expect(asGoogleAccount('https://calendar.google.com/calendar/event?eid=abc', 'pat@work.test')).toContain('eid=abc&authuser=pat%40work.test')
+    expect(asGoogleAccount('https://mail.google.com/mail/?authuser=old%40x.test#all/T', 'pat@work.test')).toBe('https://mail.google.com/mail/?authuser=pat%40work.test#all/T')
+    expect(asGoogleAccount('https://us02web.zoom.us/j/123', 'pat@work.test')).toBe('https://us02web.zoom.us/j/123')
+    expect(asGoogleAccount('https://evil.example/meet.google.com', 'pat@work.test')).toBe('https://evil.example/meet.google.com')
+    expect(asGoogleAccount('https://meet.google.com/x', 'patrick.hoeffel@delectableai.com')).toContain('authuser=patrick.hoeffel%40delectableai.com')
+    expect(asGoogleAccount('https://meet.google.com/x', 'not-an-email')).toBe('https://meet.google.com/x')
+    expect(asGoogleAccount(null, 'pat@work.test')).toBeNull()
+  })
+})
+
 describe('Google sign-in', () => {
   it('asks for offline access, PKCE and an account chooser', () => {
     const { challenge } = pkcePair()

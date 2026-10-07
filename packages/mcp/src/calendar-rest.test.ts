@@ -29,7 +29,7 @@ describe('Calendar REST', () => {
     expect(ev[0]).toMatchObject({ description: 'Please read the Q3 deck first & bring numbers.', organizer: 'dana@x.test', recurring: true, attendeeEmails: [] })
     expect(ev[1]).toMatchObject({ attendeeEmails: ['sam@x.test'], organizer: null, recurring: false })
     expect(ev[1]!.description).toHaveLength(4000)
-    expect(ev[0]).toMatchObject({ start: '2026-10-08T20:00:00.000Z', allDay: false, meetUrl: 'https://meet.google.com/x', attendees: 2, response: 'accepted', calendar: { account: 'pat@x.test', color: '#9fc6e7' } })
+    expect(ev[0]).toMatchObject({ start: '2026-10-08T20:00:00.000Z', allDay: false, meetUrl: 'https://meet.google.com/x?authuser=pat%40x.test', attendees: 2, response: 'accepted', calendar: { account: 'pat@x.test', color: '#9fc6e7' } })
     expect(ev[2]).toMatchObject({ start: '2026-10-09', end: '2026-10-10', allDay: true, description: null })
   })
 

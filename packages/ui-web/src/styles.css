@@ -219,3 +219,7 @@ button.danger-outline:hover { background: var(--bg); }
 body.resizing { cursor: col-resize; user-select: none; }
 @media (prefers-reduced-motion: reduce) { .splitter::after { transition: none; } }
 @media (max-width: 1024px) { .splitter { display: none; } }
+
+/* ---------- sources grouped by account ---------- */
+.groups.nested { margin: 0 0 6px 18px; }
+.group.account > .group-head .group-name .strong { font-weight: 600; }

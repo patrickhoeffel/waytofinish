@@ -164,3 +164,23 @@ export async function googleProfileName(token: string, fetchFn: FetchLike = fetc
   if (!res.ok) return null
   return ((await res.json()) as { name?: string }).name ?? null
 }
+
+const GOOGLE_HOSTS = /(^|\.)(meet|calendar|mail|chat|docs|drive)\.google\.com$/
+
+/**
+ * Opens a Google link as a specific signed-in account. Browsers are often signed in to several Google
+ * accounts; without `authuser` Google picks the default one, so a Meet invite on a work calendar can
+ * join as a personal account. Non-Google links (Zoom, Teams) are returned unchanged.
+ */
+export function asGoogleAccount(url: string | null | undefined, email: string | null | undefined): string | null {
+  if (!url) return null
+  if (!email || !email.includes('@')) return url
+  try {
+    const u = new URL(url)
+    if (!GOOGLE_HOSTS.test(u.hostname)) return url
+    u.searchParams.set('authuser', email)
+    return u.toString()
+  } catch {
+    return url
+  }
+}

@@ -223,6 +223,8 @@ export const MessageView = z.object({
   url: z.string().nullable(),
   system: z.object({ slug: z.string(), label: z.string() }),
   taskIds: z.array(z.uuid()),
+  /** event: a calendar event (selecting it opens its meeting task); message otherwise */
+  kind: z.enum(['message', 'event']).optional(),
 })
 export type MessageView = z.infer<typeof MessageView>
 
@@ -232,6 +234,8 @@ export const SourceGroup = z.object({
   sublabel: z.string().nullable(),
   /** Connector slug when grouped by system, for the type icon */
   slug: z.string().nullable().optional(),
+  /** The connected account this group belongs to, when grouped by system */
+  account: z.string().nullable().optional(),
   messages: z.array(MessageView),
   /** Every task linked to any message in the group; selecting the group filters the task list to these */
   taskIds: z.array(z.uuid()),
