@@ -1,7 +1,7 @@
 import type { Db } from '@weftotum/db'
 import { Graph } from '@weftotum/graph'
 import type { CredentialVault, GoogleConfig } from '@weftotum/mcp'
-import type { CommitmentExtractor, ReplyDrafter } from '@weftotum/agents'
+import type { CommitmentExtractor, MeetingPrepAgent, ReplyDrafter } from '@weftotum/agents'
 import { auditEvents } from '@weftotum/schema'
 import type { TokenVerifier } from './auth/verifier'
 
@@ -20,12 +20,13 @@ export type Deps = {
   /** Injected in tests; otherwise built on demand from env */
   extractor?: Pick<CommitmentExtractor, 'extract'> | undefined
   drafter?: Pick<ReplyDrafter, 'draft'> | undefined
+  prepAgent?: Pick<MeetingPrepAgent, 'propose'> | undefined
   graphFor: (userId: string) => Graph
   audit: (userId: string | null, actor: string, event: string, target?: string, detail?: Record<string, unknown>) => Promise<void>
 }
 
 export type BaseDeps = Pick<Deps, 'db' | 'vault' | 'verifier' | 'superuserEmail'> &
-  Partial<Pick<Deps, 'apiPublicUrl' | 'webUrl' | 'allowedReturnOrigins' | 'google' | 'extractor' | 'drafter'>>
+  Partial<Pick<Deps, 'apiPublicUrl' | 'webUrl' | 'allowedReturnOrigins' | 'google' | 'extractor' | 'drafter' | 'prepAgent'>>
 
 export function makeDeps(base: BaseDeps): Deps {
   const webUrl = (base.webUrl ?? 'http://localhost:5173').replace(/\/$/, '')

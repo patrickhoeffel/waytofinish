@@ -114,6 +114,15 @@ minutes before and a day after by default. The task list nests them under their 
 shows the meeting with its prep and follow-ups. The strip draws from the stored events (instant) and
 only asks Google for weeks outside the synced range.
 
+**Meeting agents.** The meeting-prep agent (`MeetingPrepAgent`, Opus 5.5 at low effort, no tools,
+invite text framed as data) looks once at each upcoming meeting during calendar sync and proposes up
+to three prep tasks only when the meeting warrants them; most get none. It reads the title, time,
+attendees (and how many are external), organizer, recurrence and description. Suggestions arrive as
+proposed prep tasks due before the meeting. The meeting follow-up agent takes a pasted transcript,
+notes or instructions (`POST /api/workspace/tasks/:id/followups-from-notes`), runs the commitment
+extractor over it, and proposes follow-ups linked to the meeting and to the people involved. When
+Meet transcripts and recordings are reachable (Drive), they feed the same path automatically.
+
 Narrow screens (under 1024px) show one column at a time with tabs.
 
 ## Themes

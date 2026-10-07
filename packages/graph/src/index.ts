@@ -41,8 +41,28 @@ export type EventInput = {
   allDay?: boolean
   account?: string
   color?: string | null
+  /** Invite text (third-party data), other attendees, organizer, recurrence: what the prep agent reads */
+  description?: string | null
+  attendeeEmails?: string[]
+  organizer?: string | null
+  recurring?: boolean
 }
-type EventProps = Omit<EventInput, 'title'> & { cancelled?: boolean }
+type EventProps = Omit<EventInput, 'title'> & { cancelled?: boolean; prepChecked?: boolean }
+
+/** An upcoming meeting the prep agent has not looked at yet. */
+export type MeetingForPrep = {
+  eventId: string
+  taskId: string
+  title: string
+  start: string
+  end: string
+  location: string | null
+  attendees: number
+  attendeeEmails: string[]
+  organizer: string | null
+  recurring: boolean
+  description: string | null
+}
 
 /** "Dana Ruiz <dana@x.com>", "dana@x.com" or "Dana Ruiz" into parts. */
 export function parsePerson(s: string): { name: string | null; email: string | null } {
@@ -338,7 +358,6 @@ export class Graph {
    */
   async upsertEvent(e: EventInput): Promise<{ eventId: string; taskId: string | null; created: boolean }> {
     const { title, ...rest } = e
-    const props: EventProps = { ...rest, cancelled: false }
     const [existing] = await this.db
       .select()
       .from(nodes)
@@ -346,6 +365,8 @@ export class Graph {
       .limit(1)
     let eventId: string
     const oldTitle = existing?.title
+    // The prep check survives re-syncs: one look per meeting, not one per sync
+    const props: EventProps = { ...rest, cancelled: false, ...((existing?.props as EventProps | undefined)?.prepChecked ? { prepChecked: true } : {}) }
     if (existing) {
       await this.db.update(nodes).set({ title, props, updatedAt: new Date() }).where(eq(nodes.id, existing.id))
       eventId = existing.id
@@ -449,22 +470,65 @@ export class Graph {
    * Adds a prep or follow-up task linked to a meeting. Prep is due 30 minutes before it starts,
    * follow-up a day after it ends. `taskId` may be the meeting task or any task already linked to it.
    */
-  async addLinkedTask(taskId: string, kind: 'prep' | 'followup', title?: string): Promise<CommitmentView | null> {
+  async addLinkedTask(
+    taskId: string,
+    kind: 'prep' | 'followup',
+    title?: string,
+    opts: { proposed?: boolean; summary?: string | null | undefined; dueAt?: string | null | undefined; props?: Record<string, unknown> } = {},
+  ): Promise<CommitmentView | null> {
     const ws = await this.loadWorkspace()
     const m = ws.taskMeeting(taskId)
     if (!m) return null
     const ev = ws.node(m.eventId)
     const p = ev?.props as EventProps | undefined
     if (!ev || !p) return null
-    const due = kind === 'prep' ? new Date(new Date(p.start).getTime() - 30 * 60_000) : new Date(new Date(p.end).getTime() + 24 * 3_600_000)
+    const due = opts.dueAt ?? (kind === 'prep' ? new Date(new Date(p.start).getTime() - 30 * 60_000) : new Date(new Date(p.end).getTime() + 24 * 3_600_000)).toISOString()
     const created = await this.createCommitment(
-      { title: title ?? `${kind === 'prep' ? 'Prep for' : 'Follow up on'} ${ev.title}`, dueAt: due.toISOString(), priority: 0 },
+      { title: title ?? `${kind === 'prep' ? 'Prep for' : 'Follow up on'} ${ev.title}`, dueAt: due, priority: 0, ...(opts.summary ? { summary: opts.summary } : {}) },
       { by: 'user' },
     )
+    // Agent-made links arrive as proposals for the user to accept or dismiss, like extracted tasks
+    if (opts.proposed || opts.props) {
+      if (opts.proposed) await this.db.update(commitments).set({ status: 'proposed', updatedAt: new Date() }).where(eq(commitments.nodeId, created.id))
+      await this.db.update(nodes).set({ props: { kind, ...(opts.props ?? {}) }, updatedAt: new Date() }).where(eq(nodes.id, created.id))
+    }
     await this.link(created.id, m.eventId, kind === 'prep' ? 'prepares_for' : 'follows_up')
     const project = ws.taskProject(m.taskId ?? '')
     if (project) await this.link(created.id, project.id, 'part_of')
-    return created
+    return opts.proposed ? { ...created, status: 'proposed' } : created
+  }
+
+  /** Upcoming timed meetings, not cancelled, that the prep agent has not checked yet. */
+  async meetingsNeedingPrep(now = new Date()): Promise<MeetingForPrep[]> {
+    const rows = await this.db
+      .select({ n: nodes, taskId: edges.fromId })
+      .from(nodes)
+      .innerJoin(edges, and(eq(edges.toId, nodes.id), eq(edges.relation, 'scheduled_as')))
+      .innerJoin(commitments, eq(commitments.nodeId, edges.fromId))
+      .where(and(eq(nodes.userId, this.userId), eq(nodes.kind, 'event'), inArray(commitments.status, OPEN), sql`${nodes.props}->>'start' > ${now.toISOString()}`))
+    return rows
+      .map(({ n, taskId }) => ({ n, taskId, p: n.props as EventProps }))
+      .filter(({ p }) => !p.cancelled && !p.allDay && !p.prepChecked)
+      .map(({ n, taskId, p }) => ({
+        eventId: n.id,
+        taskId,
+        title: n.title,
+        start: p.start,
+        end: p.end,
+        location: p.location,
+        attendees: p.attendees,
+        attendeeEmails: p.attendeeEmails ?? [],
+        organizer: p.organizer ?? null,
+        recurring: !!p.recurring,
+        description: p.description ?? null,
+      }))
+      .sort((a, b) => a.start.localeCompare(b.start))
+  }
+
+  async markPrepChecked(eventId: string) {
+    const [n] = await this.db.select().from(nodes).where(and(eq(nodes.id, eventId), eq(nodes.userId, this.userId))).limit(1)
+    if (!n) return
+    await this.db.update(nodes).set({ props: { ...(n.props as EventProps), prepChecked: true }, updatedAt: new Date() }).where(eq(nodes.id, eventId))
   }
 
   /** Left column: ingested items grouped by system, sender or project. */

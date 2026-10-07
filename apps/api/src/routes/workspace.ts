@@ -2,9 +2,9 @@ import { eq } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { zValidator } from '@hono/zod-validator'
 import { z } from 'zod'
-import { AddLinkedTask, SendReply, SourceGrouping, mcpServers, users, type Conversation } from '@weftotum/schema'
+import { AddLinkedTask, FollowupsFromNotes, SendReply, SourceGrouping, mcpServers, users, type Conversation, type FollowupsResult } from '@weftotum/schema'
 import { catalogEntry, chatConversation, gmailConversation, googleAccessToken, loadGoogleTokens, sendChatReply, sendGmailReply } from '@weftotum/mcp'
-import { ReplyDrafter } from '@weftotum/agents'
+import { CommitmentExtractor, ReplyDrafter, proposeFollowups } from '@weftotum/agents'
 import type { Deps } from '../deps'
 import type { AppEnv } from '../auth/middleware'
 
@@ -53,6 +53,41 @@ export function workspaceRoutes(deps: Deps) {
       const body = c.req.valid('json')
       const created = await deps.graphFor(c.get('user').id).addLinkedTask(c.req.param('id'), body.kind, body.title)
       return created ? c.json(created, 201) : c.json({ error: 'this task is not linked to a meeting' }, 404)
+    })
+    /**
+     * The meeting follow-up agent: paste a transcript, notes, or instructions for the meeting behind
+     * this task, and get proposed follow-ups linked to it.
+     */
+    .post('/tasks/:id/followups-from-notes', zValidator('json', FollowupsFromNotes), async (c) => {
+      const user = c.get('user')
+      const graph = deps.graphFor(user.id)
+      const ctx = await graph.taskContext(c.req.param('id'))
+      if (!ctx?.meeting) return c.json({ error: 'this task is not linked to a meeting' }, 404)
+      let extractor: Pick<CommitmentExtractor, 'extract'>
+      try {
+        extractor = deps.extractor ?? new CommitmentExtractor(process.env.WEFTOTUM_EXTRACTION_MODEL ? { model: process.env.WEFTOTUM_EXTRACTION_MODEL } : {})
+      } catch (err) {
+        return c.json({ error: `The follow-up agent needs Anthropic credentials: ${err instanceof Error ? err.message : String(err)}` }, 503)
+      }
+      const [u] = await deps.db.select().from(users).where(eq(users.id, user.id)).limit(1)
+      try {
+        const r = await proposeFollowups({
+          graph,
+          extractor,
+          user: { name: u?.displayName ?? null, email: u?.email ?? user.email, timezone: u?.timezone ?? 'UTC' },
+          taskId: c.req.param('id'),
+          notes: c.req.valid('json').notes,
+        })
+        if (!r.ok) {
+          if (r.reason === 'not_a_meeting') return c.json({ error: 'this task is not linked to a meeting' }, 404)
+          return c.json({ error: r.reason === 'too_long' ? 'Those notes are too long to read in one go.' : r.reason === 'refused' ? 'The model declined to read these notes.' : 'The follow-up agent could not read these notes.' }, 422)
+        }
+        await deps.audit(user.id, 'agent:meeting-followup', 'meeting.followups.proposed', ctx.meeting.eventId, { count: r.created.length })
+        const view: FollowupsResult = { created: r.created }
+        return c.json(view, 201)
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 502)
+      }
     })
     .get('/messages/:id/conversation', async (c) => {
       const r = await resolve(c.get('user').id, c.req.param('id'))

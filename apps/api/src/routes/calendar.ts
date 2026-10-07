@@ -4,19 +4,27 @@ import { zValidator } from '@hono/zod-validator'
 import { z } from 'zod'
 import { mcpServers, type CalendarWindow } from '@weftotum/schema'
 import { calendarEvents, dedupeEvents, googleAccessToken, loadGoogleTokens, type CalEvent } from '@weftotum/mcp'
-import { syncCalendar } from '@weftotum/agents'
+import { MeetingPrepAgent, syncCalendar } from '@weftotum/agents'
 import type { Deps } from '../deps'
 import type { AppEnv } from '../auth/middleware'
 
 /** Events across every connected Google Calendar account, for one window of time (max 31 days). */
 export function calendarRoutes(deps: Deps) {
   return new Hono<AppEnv>()
-  /** Turns calendar events into meeting tasks for every connected Calendar account. No model calls. */
+  /**
+   * Turns calendar events into meeting tasks for every connected Calendar account, then lets the
+   * meeting-prep agent propose prep for upcoming meetings it has not checked yet.
+   */
   .post('/sync', async (c) => {
     const user = c.get('user')
     const conns = await deps.db.select().from(mcpServers).where(and(eq(mcpServers.userId, user.id), eq(mcpServers.catalogSlug, 'google-calendar')))
+    // The prep agent needs Anthropic credentials; without them meetings still sync, just without prep
+    let prepAgent = deps.prepAgent
+    if (!prepAgent) {
+      try { prepAgent = new MeetingPrepAgent(process.env.WEFTOTUM_EXTRACTION_MODEL ? { model: process.env.WEFTOTUM_EXTRACTION_MODEL } : {}) } catch { prepAgent = undefined }
+    }
     const out = await Promise.all(conns.map(async (s) => {
-      try { return { account: s.label, ...(await syncCalendar({ db: deps.db, vault: deps.vault, userId: user.id, server: s })) } }
+      try { return { account: s.label, ...(await syncCalendar({ db: deps.db, vault: deps.vault, userId: user.id, server: s, prepAgent })) } }
       catch (err) { return { account: s.label, error: err instanceof Error ? err.message : String(err) } }
     }))
     return c.json({ accounts: out })
@@ -58,7 +66,7 @@ export function calendarRoutes(deps: Deps) {
         }),
       )
       const view: CalendarWindow = {
-        events: dedupeEvents(all).map(({ iCalUID: _, ...e }) => e),
+        events: dedupeEvents(all).map(({ iCalUID: _u, description: _d, attendeeEmails: _a, organizer: _o, recurring: _r, ...e }) => e),
         errors,
         connected: conns.length,
       }

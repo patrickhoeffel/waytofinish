@@ -4,6 +4,7 @@ import { Graph } from '@weftotum/graph'
 import { ADAPTERS, calendarEvents, chatViaRest, connect, gmailViaRest, googleAccessToken, googleProfileName, isPreviewGated, loadGoogleTokens, type CredentialVault, type FetchedItem } from '@weftotum/mcp'
 import { mcpServers, users, type SyncResult } from '@weftotum/schema'
 import type { CommitmentExtractor } from './extractor'
+import type { MeetingPrepAgent } from './meeting-prep'
 import { ingestItem } from './index'
 
 /**
@@ -105,7 +106,15 @@ export async function syncConnection(o: {
  * have ended move to Completed. Events that disappear from the
  * window drop their meeting task. Reported as fetched events and newly created meeting tasks.
  */
-export async function syncCalendar(o: { db: Db; vault: CredentialVault; userId: string; server: typeof mcpServers.$inferSelect; days?: number }): Promise<SyncResult> {
+export async function syncCalendar(o: {
+  db: Db
+  vault: CredentialVault
+  userId: string
+  server: typeof mcpServers.$inferSelect
+  days?: number
+  /** When given, upcoming meetings not yet checked get proposed prep tasks */
+  prepAgent?: Pick<MeetingPrepAgent, 'propose'> | undefined
+}): Promise<SyncResult> {
   const token = await googleAccessToken(o.vault, o.userId, o.server.id)
   const account = (await loadGoogleTokens(o.vault, o.userId, o.server.id))?.email ?? o.server.label
   if (!token) throw new Error('this Calendar connection needs to sign in again')
@@ -135,6 +144,46 @@ export async function syncCalendar(o: { db: Db; vault: CredentialVault; userId: 
   }
   result.skipped = await graph.retireMissingEvents(o.server.id, from, to, seen)
   await graph.completeEndedMeetings()
-  if (result.errors.length === 0) await o.db.update(mcpServers).set({ lastSyncedAt: new Date(), updatedAt: new Date() }).where(eq(mcpServers.id, o.server.id))
+  // Prep failures do not hold back the calendar itself: the strip stays current either way
+  const eventErrors = result.errors.length
+  if (o.prepAgent) result.prepProposed = await proposePrep({ db: o.db, userId: o.userId, graph, agent: o.prepAgent, errors: result.errors })
+  if (eventErrors === 0) await o.db.update(mcpServers).set({ lastSyncedAt: new Date(), updatedAt: new Date() }).where(eq(mcpServers.id, o.server.id))
   return result
+}
+
+/**
+ * Runs the meeting-prep agent over every upcoming meeting it has not checked yet (new ones and any
+ * missed earlier), three at a time. A definite answer, including "no prep" or a refusal, marks the
+ * meeting checked; a thrown error leaves it for the next sync.
+ */
+export async function proposePrep(o: { db: Db; userId: string; graph: Graph; agent: Pick<MeetingPrepAgent, 'propose'>; errors: string[]; concurrency?: number }): Promise<number> {
+  const [u] = await o.db.select().from(users).where(eq(users.id, o.userId)).limit(1)
+  if (!u) return 0
+  const user = { name: u.displayName, email: u.email, timezone: u.timezone }
+  const queue = await o.graph.meetingsNeedingPrep()
+  let proposed = 0
+  const worker = async () => {
+    for (let m = queue.shift(); m; m = queue.shift()) {
+      try {
+        const r = await o.agent.propose({ user, ...m })
+        if (r.ok) {
+          for (const p of r.prep) {
+            const due = new Date(new Date(m.start).getTime() - p.minutes_before_start * 60_000).toISOString()
+            await o.graph.addLinkedTask(m.taskId, 'prep', p.title, {
+              proposed: true,
+              summary: p.summary,
+              dueAt: due,
+              props: { extractedBy: 'meeting-prep', estimatedMinutes: p.estimated_minutes },
+            })
+            proposed++
+          }
+        }
+        await o.graph.markPrepChecked(m.eventId)
+      } catch (err) {
+        o.errors.push(`prep for ${m.title}: ${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: o.concurrency ?? 3 }, worker))
+  return proposed
 }

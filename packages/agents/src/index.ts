@@ -112,3 +112,5 @@ export const ingestItem: Agent<IngestItemInput, IngestOutcome> = {
 }
 export * from './sync'
 export * from './drafter'
+export * from './meeting-prep'
+export * from './followups'
