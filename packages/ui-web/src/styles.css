@@ -269,3 +269,6 @@ body.resizing { cursor: col-resize; user-select: none; }
 .swatch { width: 18px; height: 18px; padding: 0; border-radius: 50%; border: 2px solid var(--surface); box-shadow: 0 0 0 1px var(--line); }
 .swatch.on { box-shadow: 0 0 0 2px var(--ink); }
 .group-head .counts { flex: none; }
+
+/* ---------- header stays put on scrolling pages (Setup, Senders) ---------- */
+.app > nav.topbar { position: sticky; top: 0; z-index: 30; background: var(--bg); }
