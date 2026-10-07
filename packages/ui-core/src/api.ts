@@ -30,6 +30,11 @@ export class ApiClient {
     return schema.parse(JSON.parse(text))
   }
 
+  me = {
+    /** The user's time zone, which agents use to resolve relative dates */
+    setTimezone: (timezone: string) => this.call(OkSchema, 'PATCH', '/api/me', { timezone }),
+  }
+
   commitments = {
     list: () => this.call(CommitmentView.array(), 'GET', '/api/commitments'),
     completed: () => this.call(CommitmentView.array(), 'GET', '/api/commitments?status=done'),

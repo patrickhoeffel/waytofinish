@@ -1,4 +1,6 @@
 import { Hono } from 'hono'
+import { eq } from 'drizzle-orm'
+import { users } from '@weftotum/schema'
 import { cors } from 'hono/cors'
 import { logger } from 'hono/logger'
 import { secureHeaders } from 'hono/secure-headers'
@@ -30,6 +32,15 @@ export function createApp(base: BaseDeps, opts: { corsOrigins?: string[] } = {})
   const authed = new Hono<AppEnv>()
   authed.use(requireUser(deps.db, deps.verifier, deps.superuserEmail))
   authed.get('/me', (c) => c.json(c.get('user')))
+  // The zone the user is in, from the web app; extraction resolves relative dates against it
+  authed.patch('/me', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as { timezone?: unknown }
+    const tz = typeof body.timezone === 'string' ? body.timezone : ''
+    try { new Intl.DateTimeFormat('en-US', { timeZone: tz }) } catch { return c.json({ error: 'unknown time zone' }, 400) }
+    if (!tz) return c.json({ error: 'timezone required' }, 400)
+    await deps.db.update(users).set({ timezone: tz, updatedAt: new Date() }).where(eq(users.id, c.get('user').id))
+    return c.json({ ok: true as const })
+  })
   authed.get('/setup/capabilities', (c) => c.json({ google: deps.google !== null }))
   authed.route('/commitments', commitmentRoutes(deps))
   authed.route('/setup/google', googleRoutes(deps))

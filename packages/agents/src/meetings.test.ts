@@ -97,6 +97,14 @@ describe('meetings in the graph', () => {
     expect(await graph.deleteTask(m.taskId!)).toBeNull()
   })
 
+  it('makes one task for a meeting seen through two connected accounts', async () => {
+    const [u2] = await db.insert(mcpServers).values({ userId: (await db.select().from(users))[0]!.id, label: 'pat@personal.test', catalogSlug: 'google-calendar', transport: 'streamable_http', endpoint: 'x', status: 'connected' }).returning()
+    const a = await graph.upsertEvent(ev({ key: 'both|1', title: 'Pitch day', start: '2026-10-15T15:00:00.000Z', end: '2026-10-15T16:00:00.000Z' }))
+    const b = await graph.upsertEvent(ev({ key: 'both|1', serverId: u2!.id, title: 'Pitch day', start: '2026-10-15T15:00:00.000Z', end: '2026-10-15T16:00:00.000Z' }))
+    expect(b).toMatchObject({ taskId: a.taskId, created: false })
+    expect((await graph.listCommitments()).filter((t) => t.title === 'Pitch day')).toHaveLength(1)
+  })
+
   it('deletes an ordinary task', async () => {
     const t = await graph.createCommitment({ title: 'junk', priority: 0 }, { by: 'user' })
     expect(await graph.deleteTask(t.id)).toEqual([t.id])

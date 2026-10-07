@@ -6,14 +6,15 @@ import { Icon } from './Icon'
 import { Segmented } from './Segmented'
 
 import { addDays, periodOf, type Zoom } from './period'
+import { atDate, fmt, hourOf, zoneAbbr } from './zone'
 const PX_PER_HOUR: Record<Zoom, number> = { day: 96, week: 10 }
 const LANE = 26
 const MAX_LANES = 3
 
-const hm = (d: Date) => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+const hm = (d: Date) => fmt(d, { hour: 'numeric', minute: '2-digit' })
 
 /** All-day events carry a calendar date; place them at local midnight. */
-const instant = (iso: string) => (/^\d{4}-\d{2}-\d{2}$/.test(iso) ? new Date(`${iso}T00:00:00`) : new Date(iso))
+const instant = (iso: string) => (/^\d{4}-\d{2}-\d{2}$/.test(iso) ? atDate(iso) : new Date(iso))
 
 /** Greedy lane packing so overlapping events stack instead of covering each other. */
 function packLanes(events: CalendarEvent[]) {
@@ -74,14 +75,15 @@ export function CalendarStrip({ tasks, onSelectTask, version, zoom, anchor, onZo
   const toggle = () => { const v = !collapsed; setCollapsed(v); try { localStorage.setItem('weftotum.calhidden', v ? '1' : '0') } catch { /* convenience */ } }
   const step = (n: number) => onAnchor(addDays(anchor, n * days))
   const title = zoom === 'day'
-    ? from.toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' })
-    : `${from.toLocaleDateString([], { month: 'short', day: 'numeric' })} – ${addDays(to, -1).toLocaleDateString([], { month: 'short', day: 'numeric' })}`
+    ? fmt(from, { weekday: 'long', month: 'short', day: 'numeric' })
+    : `${fmt(from, { month: 'short', day: 'numeric' })} – ${fmt(addDays(to, -1), { month: 'short', day: 'numeric' })}`
 
   return (
     <section className={`calstrip${collapsed ? ' collapsed' : ''}`} aria-label="Calendar">
       <div className="cal-head">
         <button className="disclose" aria-expanded={!collapsed} aria-label={collapsed ? 'Show calendar' : 'Hide calendar'} onClick={toggle}>{collapsed ? '▸' : '▾'}</button>
         <strong>{title}</strong>
+        <span className="small muted" title="Times are shown in this zone">{zoneAbbr(from)}</span>
         <span className="row">
           <button className="icon" aria-label="Previous" onClick={() => step(-1)}>‹</button>
           <button onClick={() => onAnchor(new Date())}>Today</button>
@@ -100,9 +102,10 @@ export function CalendarStrip({ tasks, onSelectTask, version, zoom, anchor, onZo
             {/* hour / day ticks */}
             {Array.from({ length: days * 24 }, (_, h) => {
               const t = new Date(from.getTime() + h * 3_600_000)
-              const isDay = t.getHours() === 0
-              if (zoom === 'week' && t.getHours() % 6 !== 0) return null
-              const label = zoom === 'day' ? (h % 1 === 0 ? t.toLocaleTimeString([], { hour: 'numeric' }) : '') : isDay ? t.toLocaleDateString([], { weekday: 'short', day: 'numeric' }) : t.getHours() === 12 ? 'noon' : ''
+              const hour = hourOf(t)
+              const isDay = hour === 0
+              if (zoom === 'week' && hour % 6 !== 0) return null
+              const label = zoom === 'day' ? (h % 1 === 0 ? fmt(t, { hour: 'numeric' }) : '') : isDay ? fmt(t, { weekday: 'short', day: 'numeric' }) : hour === 12 ? 'noon' : ''
               return (
                 <div key={h} className={`tick${isDay ? ' day' : ''}`} style={{ left: h * px }}>
                   {label && <span className={`tick-label${isDay && zoom === 'week' ? ' strong' : ''}`}>{label}</span>}
@@ -152,7 +155,7 @@ export function CalendarStrip({ tasks, onSelectTask, version, zoom, anchor, onZo
             <button className="icon" aria-label="Close" onClick={() => setOpen(null)}><Icon name="x" size={12} /></button>
           </div>
           <div className="small muted">
-            {open.allDay ? 'All day' : `${instant(open.start).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} – ${hm(instant(open.end))}`}
+            {open.allDay ? 'All day' : `${fmt(instant(open.start), { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} – ${hm(instant(open.end))} ${zoneAbbr(instant(open.start))}`}
           </div>
           {open.location && <div className="small">{open.location}</div>}
           <div className="small muted">{open.calendar.name}{open.calendar.name !== open.calendar.account ? ` · ${open.calendar.account}` : ''}{open.attendees > 1 ? ` · ${open.attendees} people` : ''}</div>

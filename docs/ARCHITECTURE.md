@@ -123,6 +123,17 @@ notes or instructions (`POST /api/workspace/tasks/:id/followups-from-notes`), ru
 extractor over it, and proposes follow-ups linked to the meeting and to the people involved. When
 Meet transcripts and recordings are reachable (Drive), they feed the same path automatically.
 
+**Time zones.** Every time on screen is shown in one display zone, labelled (e.g. "1:00–1:30 PM MDT").
+The header picker defaults to Auto, which follows the device so the schedule reads in the zone you are
+in while travelling; a fixed zone can be pinned. Days, the period filter, the strip, the date editor and
+"Move to later" all use it. The zone is also saved on the user, so extraction resolves "Friday EOD"
+there.
+
+**Deleting.** Any task can be deleted after an inline confirmation. A meeting takes its prep and
+follow-ups with it and the event is marked dismissed, so sync never recreates it. Only meetings on
+calendars you own become tasks; calendars others share with you show on the strip, drawn lighter. The
+same meeting seen through two connected accounts gets one task.
+
 Narrow screens (under 1024px) show one column at a time with tabs.
 
 ## Themes

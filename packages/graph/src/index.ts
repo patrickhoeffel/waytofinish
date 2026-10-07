@@ -393,6 +393,18 @@ export class Graph {
     }
     if (e.allDay || e.owned === false || props.dismissed) return { eventId, taskId: link?.taskId ?? null, created: false }
 
+    // The same meeting reached through another connected account (both addresses invited): one task.
+    const twin = await this.liveMeetingTaskForKey(e.key, eventId)
+    if (twin && !link) return { eventId, taskId: twin, created: false }
+    if (twin && link && twin !== link.taskId) {
+      const subtasks = await this.db.select({ id: edges.fromId }).from(edges).where(and(eq(edges.toId, eventId), inArray(edges.relation, ['prepares_for', 'follows_up'])))
+      const mine = await this.getCommitment(link.taskId)
+      if (subtasks.length === 0 && mine?.status === 'open') {
+        await this.db.update(commitments).set({ status: 'dropped', updatedAt: new Date() }).where(eq(commitments.nodeId, link.taskId))
+        return { eventId, taskId: twin, created: false }
+      }
+    }
+
     const times = { startsAt: new Date(e.start), endsAt: new Date(e.end), dueAt: new Date(e.start) }
     if (link) {
       const current = await this.getCommitment(link.taskId)
@@ -412,6 +424,22 @@ export class Graph {
     })
     await this.link(taskId, eventId, 'scheduled_as')
     return { eventId, taskId, created: true }
+  }
+
+  /**
+   * A live (not dropped) meeting task for the same calendar event key under another event node, i.e.
+   * the same meeting seen through a different connected account. The oldest one wins.
+   */
+  private async liveMeetingTaskForKey(key: string, notEventId: string): Promise<string | null> {
+    const rows = await this.db
+      .select({ taskId: edges.fromId, created: nodes.createdAt })
+      .from(nodes)
+      .innerJoin(edges, and(eq(edges.toId, nodes.id), eq(edges.relation, 'scheduled_as')))
+      .innerJoin(commitments, eq(commitments.nodeId, edges.fromId))
+      .where(and(eq(nodes.userId, this.userId), eq(nodes.kind, 'event'), sql`${nodes.props}->>'key' = ${key}`, sql`${nodes.id} <> ${notEventId}`, sql`${commitments.status} <> 'dropped'`))
+      .orderBy(nodes.createdAt)
+      .limit(1)
+    return rows[0]?.taskId ?? null
   }
 
   /**

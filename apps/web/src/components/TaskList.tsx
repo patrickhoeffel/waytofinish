@@ -255,11 +255,11 @@ function TaskRow({ t, child, lastChild = false, selected, startEditing, onEditDo
       <div className="rail" aria-label={`Actions for ${t.title}`}>
         {proposed ? (
           <>
-            <button className="icon ok" aria-label={`Accept ${t.title}`} title="Accept" onClick={() => update({ status: 'open' })}><Icon name="check" size={14} /></button>
+            <button className={`icon ok${hasConversation ? '' : ' primary'}`} aria-label={`Accept ${t.title}`} title="Accept" onClick={() => update({ status: 'open' })}><Icon name="check" size={14} /></button>
             <button className="icon" aria-label={`Dismiss ${t.title}`} title="Dismiss" onClick={() => update({ status: 'dropped' })}><Icon name="x" size={14} /></button>
           </>
         ) : (
-          <button className="icon ok" aria-label={`Mark ${t.title} complete`} title="Mark as complete" onClick={() => update({ status: 'done' })}><Icon name="check" size={14} /></button>
+          <button className={`icon ok${hasConversation ? '' : ' primary'}`} aria-label={`Mark ${t.title} complete`} title="Mark as complete" onClick={() => update({ status: 'done' })}><Icon name="check" size={14} /></button>
         )}
         {!meeting && <span className="menu-anchor">
           <button className="icon" aria-label={`Move ${t.title} to later`} aria-expanded={later} title="Move to later" onClick={() => setLater(!later)}><Icon name="clock" size={14} /></button>
@@ -272,7 +272,7 @@ function TaskRow({ t, child, lastChild = false, selected, startEditing, onEditDo
           )}
         </span>}
         {sourceUrl && <a className="icon" href={sourceUrl} target="_blank" rel="noreferrer" aria-label={`Open ${t.title} in source app`} title="Open in source app"><Icon name="external" size={14} /></a>}
-        {hasConversation && <button className="icon" aria-label={`Reply here about ${t.title}`} title="Reply here" onClick={() => onDisposition('reply')}><Icon name="reply" size={14} /></button>}
+        {hasConversation && <button className="icon primary" aria-label={`Reply here about ${t.title}`} title="Reply here" onClick={() => onDisposition('reply')}><Icon name="reply" size={14} /></button>}
         {hasConversation && <button className="icon" aria-label={`Generate a response for ${t.title}`} title="Generate proposed response" onClick={() => onDisposition('generate')}><Icon name="sparkle" size={14} /></button>}
         {linkedToMeeting && <button className="icon" aria-label={`Add prep for ${t.meetingTitle ?? t.title}`} title="Add prep" onClick={() => onDisposition('prep')}><Icon name="prep" size={14} /></button>}
         {linkedToMeeting && <button className="icon" aria-label={`Add follow-up for ${t.meetingTitle ?? t.title}`} title="Add follow-up" onClick={() => onDisposition('followup')}><Icon name="followup" size={14} /></button>}
@@ -348,7 +348,7 @@ function DeleteButton({ t, subtasks, onDelete }: { t: CommitmentView; subtasks: 
           <span className="small">Delete {what}?{meeting ? ' It will not come back from your calendar.' : ''}</span>
           <span className="row">
             <button onClick={() => setOpen(false)}>Cancel</button>
-            <button className="danger" disabled={busy} onClick={() => { setBusy(true); void onDelete().finally(() => { setBusy(false); setOpen(false) }) }}>Delete</button>
+            <button className="danger-outline" disabled={busy} onClick={() => { setBusy(true); void onDelete().finally(() => { setBusy(false); setOpen(false) }) }}>Delete</button>
           </span>
         </span>
       )}

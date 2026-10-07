@@ -3,6 +3,7 @@ import type { CatalogEntry, McpServerView, ToolPolicy } from '@weftotum/schema'
 import { ApiError } from '@weftotum/ui-core'
 import { api } from '../api'
 import { ConnectorIcon } from '../components/ConnectorIcon'
+import { fmtWhen } from '../components/time'
 
 type Notice = { kind: 'ok' | 'err'; text: string } | null
 
@@ -174,7 +175,7 @@ function Server(p: { s: McpServerView; entry: CatalogEntry | undefined; busy: bo
         <div style={{ flex: 1, minWidth: 200 }}>
           <strong>{s.label}</strong>
           <div className="muted">
-            {p.entry?.name ?? 'Custom'} · {s.lastSyncedAt ? `synced ${new Date(s.lastSyncedAt).toLocaleString()}` : 'never synced'}
+            {p.entry?.name ?? 'Custom'} · {s.lastSyncedAt ? `synced ${fmtWhen(s.lastSyncedAt)}` : 'never synced'}
           </div>
         </div>
         <span className={`pill ${s.status === 'connected' ? 'ok' : s.status === 'error' ? 'err' : ''}`}>{s.status.replace('_', ' ')}</span>
