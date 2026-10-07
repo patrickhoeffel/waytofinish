@@ -223,6 +223,37 @@ support dynamic client registration, so Weftotum runs Google sign-in itself with
 and PKCE, stores one refresh token per Google account in the vault, and mints a short-lived access
 token as the bearer on every MCP connection. One connection per account, labelled with its email.
 
+## Triage
+
+Which senders and messages matter. Three tiers, for senders and for each message: **important**,
+**sometimes**, **ignore**. A message's importance is the user's own choice if they made one, else the
+sender's tier when it is important or ignore, else what its content says (so "sometimes" senders are
+judged message by message). Tags work as folders: twelve built-ins (Work, Personal, Family, Finance,
+Travel, Receipts, Newsletters, Notifications, Promotions, Social, Security, Health) that can be renamed
+but not deleted, plus any the user or the classifier adds.
+
+`TriageClassifier` (packages/agents) runs three passes, cheapest first:
+
+1. **Rules, free.** Gmail Promotions / Social / Forums categories, unsubscribe or bulk headers and
+   no-reply addresses make the sender *ignore* and tag the message. Updates are tagged Notifications but
+   left to content (bank alerts live there). Your own company domain tags Work and starts the sender at
+   *sometimes*. Chat DMs from people lean important. Weekend or after-hours mail with no other tag leans
+   Personal.
+2. **History, free.** People you have written to in a thread, or whose tasks you accepted or finished,
+   become *important*.
+3. **Model, only for the rest.** Opus 5.5 at low effort, up to 20 items per call, no tools, items framed
+   as third-party data. It returns importance, tags (at most two new tags per call), a sender-tier view
+   and a short reason. A refusal or bad output leaves items for the next run.
+
+Precedence for sender tiers: user > history > rule > model; a user-set value is never overwritten.
+Changing a sender's tier re-derives their messages' importance.
+
+**Ingestion.** Each item is stored as a message and classified *before* extraction; items whose
+effective importance is *ignore* are not sent to the extractor (ledger outcome `ignored`) unless the user
+set the sender's tier themselves. Each Gmail/Chat sync also classifies up to 60 older unclassified
+messages. `POST /api/triage/run` classifies a backlog of up to 200. API: `/api/triage/senders`,
+`/senders/:id` (tier), `/tags` (CRUD), `/messages/:id/tags`, `/messages/:id` (importance).
+
 ## Ingestion
 
 MCP is strong for actions and on-demand reads and weak for push. So: a Temporal Schedule per connected

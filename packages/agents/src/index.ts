@@ -1,8 +1,10 @@
 import { z } from 'zod'
 import type { Graph } from '@weftotum/graph'
+import type { IngestTriage } from './triage-classifier'
 import { CommitmentExtractor, PRIORITY_VALUE, type ExtractInput, type ExtractResult } from './extractor'
 
 export * from './extractor'
+export * from './triage-classifier'
 
 /**
  * An agent is a named unit of work the worker runs inside a Temporal workflow. Agents read
@@ -14,6 +16,8 @@ export interface AgentContext {
   user: ExtractInput['user']
   graph: Graph
   extractor: Pick<CommitmentExtractor, 'extract'>
+  /** When present, the item is classified before extraction and ignored items are not extracted */
+  triage?: IngestTriage | undefined
 }
 
 export interface Agent<Input, Output> {
@@ -35,6 +39,7 @@ export const IngestItemInput = z.object({
     .object({
       threadKey: z.string(), subject: z.string().optional(), from: z.string().optional(), conversation: z.string().optional(), snippet: z.string().optional(),
       channel: z.object({ id: z.string(), name: z.string().nullable(), type: z.enum(['space', 'group', 'dm']) }).optional(),
+      labels: z.array(z.string()).optional(), bulk: z.boolean().optional(), fromEmail: z.string().nullable().optional(), dm: z.boolean().optional(),
     })
     .optional(),
 })
@@ -47,6 +52,8 @@ export type IngestOutcome =
   | { status: 'duplicate' }
   | { status: 'skipped'; reason: Exclude<ExtractResult, { ok: true }>['reason']; detail?: string | undefined }
   | { status: 'proposed'; created: string[]; belowThreshold: number }
+  /** Triage says this does not matter: kept as a message, not sent to the extractor */
+  | { status: 'ignored' }
 
 /**
  * Ingest one upstream item: de-duplicate on provenance, extract, and write proposed commitments with
@@ -58,21 +65,14 @@ export const ingestItem: Agent<IngestItemInput, IngestOutcome> = {
   async run(ctx, input) {
     if (await ctx.graph.hasIngested(input.serverId, input.externalId)) return { status: 'duplicate' }
 
-    // Model and network errors throw out of here unmarked, so Temporal retries the item.
-    // Refusals, oversize, truncated and unparseable results are final: retrying will not change them.
-    const knownProjects = await ctx.graph.projectNames()
-    const result = await ctx.extractor.extract({ user: ctx.user, source: input.source, observedAt: input.observedAt, text: input.text, knownProjects })
-    if (!result.ok) {
-      await ctx.graph.markIngested(input.serverId, input.externalId, result.reason, 0)
-      return { status: 'skipped', reason: result.reason, detail: result.detail }
-    }
-
-    // Every successfully read item is kept as a message, commitments or not, so the source column
-    // shows the whole inbox the agents looked at, not just the parts that produced tasks.
+    // Every item read is kept as a message, commitments or not, so the source column shows the whole
+    // inbox the agents looked at. It is recorded first so triage can classify it before extraction.
+    const threadKey = input.meta?.threadKey ?? input.externalId
+    const saved = ctx.triage ? await ctx.triage.before(input.serverId, threadKey) : null
     const messageId = await ctx.graph.upsertMessage({
       serverId: input.serverId,
       source: input.source,
-      threadKey: input.meta?.threadKey ?? input.externalId,
+      threadKey,
       externalId: input.externalId,
       observedAt: input.observedAt,
       url: input.externalUrl,
@@ -82,6 +82,26 @@ export const ingestItem: Agent<IngestItemInput, IngestOutcome> = {
       snippet: input.meta?.snippet ?? input.text.slice(0, 280),
       channel: input.meta?.channel,
     })
+
+    // Triage first: what does not matter is not sent to the extractor, which saves model calls.
+    // A sender the user marked themselves is always read.
+    if (ctx.triage) {
+      await ctx.triage.after(messageId, saved, input.meta)
+      const t = await ctx.triage.classify(messageId)
+      if (t.importance === 'ignore' && !t.senderUserSet) {
+        await ctx.graph.markIngested(input.serverId, input.externalId, 'ignored', 0)
+        return { status: 'ignored' }
+      }
+    }
+
+    // Model and network errors throw out of here unmarked, so Temporal retries the item.
+    // Refusals, oversize, truncated and unparseable results are final: retrying will not change them.
+    const knownProjects = await ctx.graph.projectNames()
+    const result = await ctx.extractor.extract({ user: ctx.user, source: input.source, observedAt: input.observedAt, text: input.text, knownProjects })
+    if (!result.ok) {
+      await ctx.graph.markIngested(input.serverId, input.externalId, result.reason, 0)
+      return { status: 'skipped', reason: result.reason, detail: result.detail }
+    }
 
     const keep = result.commitments.filter((c) => c.confidence >= MIN_CONFIDENCE)
     const created: string[] = []

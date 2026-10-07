@@ -6,6 +6,7 @@ import { mcpServers, users, type SyncResult } from '@weftotum/schema'
 import type { CommitmentExtractor } from './extractor'
 import type { MeetingPrepAgent } from './meeting-prep'
 import { ingestItem } from './index'
+import { TriageClassifier, defaultTriageModel, makeIngestTriage } from './triage-classifier'
 
 /**
  * One pass over one connection: fetch what is new through its MCP server, run each item through
@@ -21,6 +22,8 @@ export async function syncConnection(o: {
   serverId: string
   max?: number
   concurrency?: number
+  /** Triage before extraction. Omitted: rules and history, plus the model when Anthropic credentials exist. null: off. */
+  triage?: TriageClassifier | null
 }): Promise<SyncResult> {
   const [server] = await o.db.select().from(mcpServers).where(and(eq(mcpServers.id, o.serverId), eq(mcpServers.userId, o.userId))).limit(1)
   if (!server) throw new Error('connection not found')
@@ -75,8 +78,9 @@ export async function syncConnection(o: {
   }
 
   const graph = new Graph(o.db, o.userId)
-  const ctx = { userId: u.id, user: { name: u.displayName, email: u.email, timezone: u.timezone }, graph, extractor: o.extractor }
-  const result: SyncResult = { fetched: items.length, proposed: 0, duplicates: 0, skipped: 0, errors: [], via }
+  const classifier = o.triage === undefined ? new TriageClassifier({ model: defaultTriageModel() }) : o.triage
+  const ctx = { userId: u.id, user: { name: u.displayName, email: u.email, timezone: u.timezone }, graph, extractor: o.extractor, triage: classifier ? makeIngestTriage(o.db, o.userId, classifier) : undefined }
+  const result: SyncResult = { fetched: items.length, proposed: 0, duplicates: 0, skipped: 0, errors: [], via, ignored: 0 }
 
   // A few items at a time: fast enough for "Sync now", gentle on rate limits.
   const queue = [...items]
@@ -86,6 +90,7 @@ export async function syncConnection(o: {
         const r = await ingestItem.run(ctx, { serverId: server.id, source: server.catalogSlug ?? 'custom', ...item })
         if (r.status === 'proposed') result.proposed += r.created.length
         else if (r.status === 'duplicate') result.duplicates++
+        else if (r.status === 'ignored') result.ignored = (result.ignored ?? 0) + 1
         else result.skipped++
       } catch (err) {
         result.errors.push(`${item.externalId}: ${err instanceof Error ? err.message : String(err)}`)
@@ -94,7 +99,20 @@ export async function syncConnection(o: {
   }
   await Promise.all(Array.from({ length: o.concurrency ?? 4 }, worker))
 
-  if (result.errors.length === 0) {
+  const ingestErrors = result.errors.length
+  // Catch up on older messages the classifier has not seen yet, a bounded amount per sync
+  if (classifier) {
+    try {
+      const t = await classifier.run(o.db, o.userId, { limit: 60 })
+      result.triaged = t.classified
+      result.errors.push(...t.errors.map((e) => `triage: ${e}`))
+    } catch (err) {
+      result.errors.push(`triage: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  // Triage problems do not hold back the sync cursor; ingestion problems do
+  if (ingestErrors === 0) {
     await o.db.update(mcpServers).set({ lastSyncedAt: startedAt, updatedAt: new Date() }).where(eq(mcpServers.id, server.id))
   }
   return result

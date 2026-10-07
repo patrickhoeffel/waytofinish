@@ -109,6 +109,10 @@ export const SyncResult = z.object({
   via: z.enum(['mcp', 'gmail-api', 'chat-api']).optional(),
   /** Calendar sync: prep tasks the meeting-prep agent proposed */
   prepProposed: z.number().int().optional(),
+  /** Messages the triage classifier settled during this sync */
+  triaged: z.number().int().optional(),
+  /** Items skipped before extraction because triage says they do not matter */
+  ignored: z.number().int().optional(),
 })
 export type SyncResult = z.infer<typeof SyncResult>
 

@@ -11,6 +11,7 @@ import { oauthCallbackRoutes, setupRoutes } from './routes/setup'
 import { googleCallbackRoutes, googleRoutes } from './routes/google'
 import { workspaceRoutes } from './routes/workspace'
 import { calendarRoutes } from './routes/calendar'
+import { triageRoutes } from './routes/triage'
 import { makeDeps, type BaseDeps } from './deps'
 
 /**
@@ -47,6 +48,7 @@ export function createApp(base: BaseDeps, opts: { corsOrigins?: string[] } = {})
   authed.route('/setup', setupRoutes(deps))
   authed.route('/workspace', workspaceRoutes(deps))
   authed.route('/calendar', calendarRoutes(deps))
+  authed.route('/triage', triageRoutes(deps))
   authed.route('/admin', adminRoutes(deps))
   app.route('/api', authed)
   return app

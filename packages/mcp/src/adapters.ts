@@ -14,7 +14,19 @@ export type FetchedItem = {
   text: string
   raw?: unknown
   /** What the workspace shows and groups by. `threadKey` identifies the conversation across updates. */
-  meta?: { threadKey: string; subject?: string; from?: string; conversation?: string; snippet?: string; channel?: { id: string; name: string | null; type: 'space' | 'group' | 'dm' } }
+  meta?: {
+    threadKey: string
+    subject?: string
+    from?: string
+    conversation?: string
+    snippet?: string
+    channel?: { id: string; name: string | null; type: 'space' | 'group' | 'dm' }
+    /** Triage rule inputs: Gmail labels of the newest message, bulk-mail headers, sender address, chat DM */
+    labels?: string[]
+    bulk?: boolean
+    fromEmail?: string | null
+    dm?: boolean
+  }
 }
 export type Adapter = (client: Pick<Client, 'callTool'>, o: { since: Date | null; max: number; account?: string }) => Promise<FetchedItem[]>
 
@@ -25,6 +37,12 @@ export async function callJson<T>(client: Pick<Client, 'callTool'>, name: string
   if (r.structuredContent) return r.structuredContent as T
   if (!texts[0]) throw new Error(`${name} returned no content`)
   return JSON.parse(texts[0]) as T
+}
+
+/** The bare address in "Name <a@b>" or "a@b", lower-cased. */
+export const addressOf = (s: string | undefined | null): string | null => {
+  const m = (s ?? '').match(/<([^>]+@[^>]+)>/) ?? (s ?? '').match(/([^\s<>"]+@[^\s<>"]+)/)
+  return m ? m[1]!.toLowerCase() : null
 }
 
 /** First 280 characters on one line, for list previews. */
@@ -93,7 +111,7 @@ const gmail: Adapter = async (client, { since, max, account }) => {
       observedAt: toIso(last.date),
       text: renderThread(thread),
       raw: { threadId: thread.id, messageIds: thread.messages?.map((m) => m.id), labels: last.labelIds ?? [] },
-      meta: { threadKey: thread.id, subject: last.subject ?? thread.messages?.[0]?.subject ?? '', from: last.sender ?? '', snippet: snippetOf(last.plaintextBody ?? last.snippet) },
+      meta: { threadKey: thread.id, subject: last.subject ?? thread.messages?.[0]?.subject ?? '', from: last.sender ?? '', snippet: snippetOf(last.plaintextBody ?? last.snippet), labels: last.labelIds ?? [], bulk: false, fromEmail: addressOf(last.sender) },
     })
   }
   return items
@@ -137,7 +155,7 @@ const googleChat: Adapter = async (client, { since, max, account }) => {
         observedAt: toIso(m.createTime),
         text: `${where}\nFrom: ${who}\nSent: ${m.createTime ?? ''}\n\n${text}`,
         raw: { conversationId: conv.conversationId, threadId: m.threadId ?? null },
-        meta: { threadKey: m.messageId, from: who, conversation: where, snippet: snippetOf(text), channel: { id: conv.conversationId, name: conv.displayName || null, type: chatType(conv.conversationType) } },
+        meta: { threadKey: m.messageId, from: who, conversation: where, snippet: snippetOf(text), channel: { id: conv.conversationId, name: conv.displayName || null, type: chatType(conv.conversationType) }, fromEmail: m.sender?.email?.toLowerCase() ?? null, dm: chatType(conv.conversationType) === 'dm' },
       })
     }
   }

@@ -1,5 +1,5 @@
 import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js'
-import { renderThread, snippetOf, type FetchedItem } from './adapters'
+import { addressOf, renderThread, snippetOf, type FetchedItem } from './adapters'
 
 /**
  * Temporary Gmail ingestion through the regular Gmail REST API, used while the Cloud project is not
@@ -103,13 +103,17 @@ export async function gmailViaRest(o: { token: string; since: Date | null; max: 
     const messages = (t.messages ?? []).map(toMcpShape)
     const last = messages.at(-1)
     if (!last) continue
+    // Bulk-mail markers on the newest message: an unsubscribe header or a bulk/list precedence
+    const lastRaw = t.messages?.at(-1)
+    const hdr = (n: string) => lastRaw?.payload?.headers?.find((x) => x.name.toLowerCase() === n)?.value ?? ''
+    const bulk = !!hdr('list-unsubscribe') || /^(bulk|list|junk)$/i.test(hdr('precedence').trim())
     items.push({
       externalId: `${t.id}:${last.id}`,
       externalUrl: `https://mail.google.com/mail/${o.account ? `?authuser=${encodeURIComponent(o.account)}` : ''}#all/${t.id}`,
       observedAt: last.date || new Date().toISOString(),
       text: renderThread({ id: t.id, messages }),
       raw: { threadId: t.id, messageIds: messages.map((m) => m.id), labels: last.labelIds, via: 'gmail-api' },
-      meta: { threadKey: t.id, subject: last.subject || messages[0]?.subject || '', from: last.sender, snippet: snippetOf(last.plaintextBody) },
+      meta: { threadKey: t.id, subject: last.subject || messages[0]?.subject || '', from: last.sender, snippet: snippetOf(last.plaintextBody), labels: last.labelIds, bulk, fromEmail: addressOf(last.sender) },
     })
   }
   return items
