@@ -1,6 +1,6 @@
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import type { Db } from '@weftotum/db'
-import { commitments, edges, nodes, type SenderView, type TagView, type Tier, type TierSource } from '@weftotum/schema'
+import { commitments, edges, mcpServers, nodes, users, type SenderView, type TagView, type Tier, type TierSource } from '@weftotum/schema'
 
 /**
  * Triage storage: which senders and messages matter. Kept to the shared graph contract:
@@ -144,9 +144,25 @@ export class Triage {
 
   // ---- senders ----
 
+  /**
+   * The user's own addresses and name: every connected account plus the account email and display
+   * name. You are not a sender to triage.
+   */
+  async selfIdentity(): Promise<{ emails: Set<string>; name: string | null }> {
+    const [u] = await this.db.select().from(users).where(eq(users.id, this.userId)).limit(1)
+    const conns = await this.db.select({ label: mcpServers.label }).from(mcpServers).where(eq(mcpServers.userId, this.userId))
+    const emails = new Set([u?.email, ...conns.map((c) => c.label)].filter((e): e is string => !!e && e.includes('@')).map((e) => e.toLowerCase()))
+    return { emails, name: u?.displayName?.trim().toLowerCase() || null }
+  }
+
   async listSenders(): Promise<SenderView[]> {
     const people = await this.db.select().from(nodes).where(and(eq(nodes.userId, this.userId), eq(nodes.kind, 'person')))
     if (people.length === 0) return []
+    const me = await this.selfIdentity()
+    const isMe = (p: typeof people[number]) => {
+      const email = ((p.props as PersonTriage).email ?? '').toLowerCase()
+      return email ? me.emails.has(email) : !!me.name && p.title.trim().toLowerCase() === me.name
+    }
     const sent = await this.db
       .select({ personId: edges.toId, n: sql<number>`count(*)`, last: sql<string | null>`max(${nodes.props}->>'observedAt')` })
       .from(edges)
@@ -170,7 +186,7 @@ export class Triage {
           unreviewed: t.tierSource !== 'user',
         }
       })
-      .filter((s) => s.messages > 0 || s.tierSource === 'user')
+      .filter((s) => (s.messages > 0 || s.tierSource === 'user') && !isMe(people.find((p) => p.id === s.id)!))
       .sort((a, b) => Number(b.unreviewed) - Number(a.unreviewed) || (b.lastSeen ?? '').localeCompare(a.lastSeen ?? ''))
   }
 

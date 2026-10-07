@@ -119,6 +119,11 @@ describe('triage', () => {
     expect(await triage.setMessageImportance(id, 'important', 'model')).toBe(false)
   })
 
+  it('leaves you out of your own sender list', async () => {
+    await msg({ key: 'self', from: 'Pat <pat@delectable.test>' })
+    expect((await triage.listSenders()).some((s) => s.email === 'pat@delectable.test')).toBe(false)
+  })
+
   it('keeps your own importance choice when the thread re-syncs', async () => {
     const id = await msg({ key: 'keep', from: 'Ana <ana@co.test>' })
     await triage.setMessageImportance(id, 'ignore', 'user')
