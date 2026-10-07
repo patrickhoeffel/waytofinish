@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, useRef } from 'react'
 import type { CommitmentView, SourceGrouping } from '@weftotum/schema'
 import { api } from '../api'
 import { CalendarStrip } from '../components/CalendarStrip'
+import { ColumnSplitter, useColumnWidths } from '../components/ColumnSplitter'
 import { periodOf, type Zoom } from '../components/period'
 import { SourcesPanel, type SourceFilter } from '../components/SourcesPanel'
 import { TaskList, type Disposition } from '../components/TaskList'
@@ -18,6 +19,8 @@ const remember = (key: string, v: string) => { try { localStorage.setItem(key, v
  * one column at a time with tabs.
  */
 export function HomePage() {
+  const [widths, setWidths] = useColumnWidths()
+  const columnsRef = useRef<HTMLDivElement>(null)
   const [tasks, setTasks] = useState<CommitmentView[] | null>(null)
   const [completed, setCompleted] = useState<CommitmentView[]>([])
   const [version, setVersion] = useState(0)
@@ -82,7 +85,9 @@ export function HomePage() {
           <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{t[0]!.toUpperCase() + t.slice(1)}</button>
         ))}
       </div>
-      <div className="columns" data-tab={tab}>
+      <div className="columns" data-tab={tab} ref={columnsRef} style={{ gridTemplateColumns: `${widths[0]}% ${widths[1]}% ${widths[2]}%` }}>
+        <ColumnSplitter index={0} widths={widths} onChange={setWidths} container={columnsRef} label="Resize sources and tasks" />
+        <ColumnSplitter index={1} widths={widths} onChange={setWidths} container={columnsRef} label="Resize tasks and workspace" />
         <div className="col col-sources">
           <SourcesPanel
             grouping={sourceGrouping}

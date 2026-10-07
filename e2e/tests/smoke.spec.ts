@@ -154,3 +154,28 @@ test('delete a task after confirming', async ({ page }) => {
   await page.reload()
   await expect(page.locator('.task', { hasText: title })).toHaveCount(0)
 })
+
+test('column dividers resize, respect limits, remember, and reset', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  const share = (cls: string) => page.locator(cls).evaluate((el) => el.getBoundingClientRect().width / el.parentElement!.getBoundingClientRect().width)
+  const left = page.getByRole('separator', { name: 'Resize sources and tasks' })
+  const box = (await left.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + 300)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width / 2 - 144, box.y + 300, { steps: 5 })
+  await page.mouse.up()
+  expect(await share('.col-sources')).toBeCloseTo(0.2, 1)
+  expect(await share('.col-tasks')).toBeCloseTo(0.5, 1)
+  expect(await share('.col-workspace')).toBeCloseTo(0.3, 1)
+
+  await left.focus()
+  await page.keyboard.press('Home')
+  expect(await share('.col-sources')).toBeCloseTo(0.15, 1)
+
+  await page.reload()
+  expect(await share('.col-sources')).toBeCloseTo(0.15, 1)
+
+  await page.getByRole('separator', { name: 'Resize sources and tasks' }).dblclick()
+  expect(await share('.col-tasks')).toBeCloseTo(0.4, 1)
+})
