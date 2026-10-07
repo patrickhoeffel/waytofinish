@@ -2,7 +2,7 @@ import type { z } from 'zod'
 import {
   AddMcpServer, AdminUserView, AuditEventView, AuthorizeResult, CatalogEntry, CommitmentView, ConnectorHealth,
   CreateCommitment, McpServerView, SetCredential, SetToolPolicy, SyncResult, UpdateCommitment,
-  CalendarWindow, Conversation, DraftReply, SourceGroup, TargetGroup, TaskContext, type SourceGrouping,
+  CalendarWindow, Conversation, DraftReply, FollowupsResult, SourceGroup, TargetGroup, TaskContext, type SourceGrouping,
 } from '@weftotum/schema'
 
 /**
@@ -58,6 +58,8 @@ export class ApiClient {
     sources: (groupBy: SourceGrouping) => this.call(SourceGroup.array(), 'GET', `/api/workspace/sources?groupBy=${groupBy}`),
     targets: (groupBy: SourceGrouping) => this.call(TargetGroup.array(), 'GET', `/api/workspace/targets?groupBy=${groupBy}`),
     task: (id: string) => this.call(TaskContext, 'GET', `/api/workspace/tasks/${id}`),
+    /** POST /api/workspace/tasks/:id/followups-from-notes — the follow-up agent proposes linked follow-ups */
+    followupsFromNotes: (id: string, notes: string) => this.call(FollowupsResult, 'POST', `/api/workspace/tasks/${id}/followups-from-notes`, { notes }),
     addLinked: (id: string, kind: 'prep' | 'followup', title?: string) => this.call(CommitmentView, 'POST', `/api/workspace/tasks/${id}/linked`, title ? { kind, title } : { kind }),
     conversation: (messageId: string) => this.call(Conversation, 'GET', `/api/workspace/messages/${messageId}/conversation`),
     draft: (messageId: string, taskId?: string) => this.call(DraftReply, 'POST', `/api/workspace/messages/${messageId}/draft`, taskId ? { taskId } : {}),

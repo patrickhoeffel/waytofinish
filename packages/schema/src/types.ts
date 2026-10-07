@@ -330,3 +330,12 @@ export const CalendarWindow = z.object({
   connected: z.number().int(),
 })
 export type CalendarWindow = z.infer<typeof CalendarWindow>
+
+// ---- Meeting agents ----
+
+/** Paste a transcript, notes, or plain instructions; the follow-up agent proposes linked follow-ups. */
+export const FollowupsFromNotes = z.object({ notes: z.string().trim().min(1).max(200_000) })
+export type FollowupsFromNotes = z.infer<typeof FollowupsFromNotes>
+
+export const FollowupsResult = z.object({ created: z.array(CommitmentView) })
+export type FollowupsResult = z.infer<typeof FollowupsResult>
