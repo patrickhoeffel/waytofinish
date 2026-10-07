@@ -1,17 +1,14 @@
 import { useEffect, useState } from 'react'
-import type { SourceGroup, SourceGrouping } from '@weftotum/schema'
+import type { SourceGroup, SourceGrouping, Tier } from '@weftotum/schema'
 import { api } from '../api'
 import { ConnectorIcon } from './ConnectorIcon'
-import { GROUPINGS, Segmented } from './Segmented'
+import { SOURCE_GROUPINGS, Segmented } from './Segmented'
 import { fmtWhen } from './time'
+import { ImportanceMarker, MessageTriageMenu, TagChips, TierSwitch, tierLabel } from './TriageControls'
 
 export type SourceFilter = { label: string; taskIds: string[] } | null
 
-/**
- * Left column: everything the agents have read, grouped by system, by person, or by project.
- * Selecting a group filters the task list; selecting a message opens its conversation in the workspace.
- */
-export function SourcesPanel(p: {
+type PanelProps = {
   grouping: SourceGrouping
   onGrouping: (g: SourceGrouping) => void
   filter: SourceFilter
@@ -21,29 +18,42 @@ export function SourcesPanel(p: {
   /** Calendar entries open their meeting task rather than a conversation */
   onSelectTask: (id: string) => void
   version: number
-}) {
+}
+
+/**
+ * Left column: everything the agents have read, grouped by system (account > system > Chat channel),
+ * by person (tiered: important first, ignored senders tucked away), by project, or by tag.
+ * Selecting a group filters the task list; selecting a message opens its conversation.
+ */
+export function SourcesPanel(p: PanelProps) {
   const [groups, setGroups] = useState<SourceGroup[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [open, setOpen] = useState<Record<string, boolean>>({})
+  const [refresh, setRefresh] = useState(0)
 
   useEffect(() => {
-    setGroups(null)
+    setError(null)
     api.workspace.sources(p.grouping).then(setGroups, (e) => setError(String(e)))
-  }, [p.grouping, p.version])
+  }, [p.grouping, p.version, refresh])
+  useEffect(() => setGroups(null), [p.grouping])
+
+  const ctx: Ctx = { p, open, setOpen, reload: () => setRefresh((n) => n + 1), all: groups ?? [] }
+  const top = (groups ?? []).filter((g) => !g.parent)
 
   return (
     <section className="panel" aria-labelledby="sources-heading">
       <header className="panel-head">
         <h2 id="sources-heading">Sources</h2>
-        <Segmented label="Group sources by" value={p.grouping} options={GROUPINGS} onChange={p.onGrouping} />
+        <Segmented label="Group sources by" value={p.grouping} options={SOURCE_GROUPINGS} onChange={p.onGrouping} />
       </header>
       <div className="panel-body">
         {error && <p className="muted alert" role="alert">{error}</p>}
         {groups === null && !error && <p className="muted">Loading…</p>}
         {groups?.length === 0 && <p className="muted">Nothing read yet. Connect a source on the Setup page and press Sync now.</p>}
-        {p.grouping === 'system' && groups ? (
+
+        {p.grouping === 'system' && groups && (
           <ul className="groups">
-            {byAccount(groups).map(({ account, items }) => {
+            {byAccount(top).map(({ account, items }) => {
               const taskIds = [...new Set(items.flatMap((g) => g.taskIds))]
               const label = account ?? 'Other'
               const active = p.filter?.label === label
@@ -51,24 +61,116 @@ export function SourcesPanel(p: {
               return (
                 <li key={label} className={`group account${active ? ' active' : ''}`}>
                   <div className="group-head">
-                    <button className="disclose" aria-expanded={expanded} aria-label={`${expanded ? 'Collapse' : 'Expand'} ${label}`} onClick={() => setOpen({ ...open, [`acct:${label}`]: !expanded })}>
-                      {expanded ? '▾' : '▸'}
-                    </button>
+                    <Disclose expanded={expanded} label={label} onToggle={() => setOpen({ ...open, [`acct:${label}`]: !expanded })} />
                     <button className="group-name" aria-pressed={active} onClick={() => p.onFilter(active ? null : { label, taskIds })}>
                       <span className="truncate strong">{label}</span>
                     </button>
                     {taskIds.length > 0 && <span className="counts"><span className="pill small" title={`${taskIds.length} open tasks`}>{taskIds.length}</span></span>}
                   </div>
-                  {expanded && <ul className="groups nested">{items.map((g) => <Group key={g.key} g={g} {...{ p, open, setOpen }} chipLabel={`${label} · ${g.label}`} />)}</ul>}
+                  {expanded && <ul className="groups nested">{items.map((g) => <Group key={g.key} g={g} ctx={ctx} chipLabel={`${label} · ${g.label}`} />)}</ul>}
                 </li>
               )
             })}
           </ul>
-        ) : (
-          <ul className="groups">{groups?.map((g) => <Group key={g.key} g={g} {...{ p, open, setOpen }} chipLabel={g.label} />)}</ul>
+        )}
+
+        {p.grouping === 'sender' && groups && <PeopleGroups groups={top} ctx={ctx} />}
+
+        {(p.grouping === 'project' || p.grouping === 'tag') && groups && (
+          <ul className="groups">{top.map((g) => <Group key={g.key} g={g} ctx={ctx} chipLabel={g.label} />)}</ul>
         )}
       </div>
     </section>
+  )
+}
+
+type Ctx = { p: PanelProps; open: Record<string, boolean>; setOpen: (o: Record<string, boolean>) => void; reload: () => void; all: SourceGroup[] }
+
+/** People: tiered. Ignored senders collapse into one section at the end. */
+function PeopleGroups({ groups, ctx }: { groups: SourceGroup[]; ctx: Ctx }) {
+  const kept = groups.filter((g) => g.tier !== 'ignore')
+  const ignored = groups.filter((g) => g.tier === 'ignore')
+  const showIgnored = ctx.open['ignored'] ?? false
+  return (
+    <>
+      <ul className="groups">{kept.map((g) => <Group key={g.key} g={g} ctx={ctx} chipLabel={g.label} person />)}</ul>
+      {ignored.length > 0 && (
+        <div className="ignored-section">
+          <button className="section-toggle" aria-expanded={showIgnored} onClick={() => ctx.setOpen({ ...ctx.open, ignored: !showIgnored })}>
+            {showIgnored ? '▾' : '▸'} Ignored senders <span className="pill small">{ignored.length}</span>
+          </button>
+          {showIgnored && <ul className="groups dimmed">{ignored.map((g) => <Group key={g.key} g={g} ctx={ctx} chipLabel={g.label} person />)}</ul>}
+        </div>
+      )}
+    </>
+  )
+}
+
+function Disclose({ expanded, label, onToggle }: { expanded: boolean; label: string; onToggle: () => void }) {
+  return (
+    <button className="disclose" aria-expanded={expanded} aria-label={`${expanded ? 'Collapse' : 'Expand'} ${label}`} onClick={onToggle}>
+      {expanded ? '▾' : '▸'}
+    </button>
+  )
+}
+
+function Group({ g, ctx, chipLabel, person = false }: { g: SourceGroup; ctx: Ctx; chipLabel: string; person?: boolean }) {
+  const { p, open, setOpen } = ctx
+  const kids = ctx.all.filter((c) => c.parent === g.key)
+  const expanded = open[g.key] ?? false
+  const active = p.filter?.label === chipLabel
+  const items = g.messages.length + kids.reduce((n, k) => n + k.messages.length, 0)
+  const setTier = (t: Tier) => {
+    const id = g.key.startsWith('sender:') ? g.key.slice('sender:'.length) : null
+    if (id) void api.triage.setSenderTier(id, t).then(ctx.reload, () => {})
+  }
+  return (
+    <li className={`group${active ? ' active' : ''}${g.tier === 'ignore' ? ' ignored' : ''}`}>
+      <div className="group-head">
+        <Disclose expanded={expanded} label={g.label} onToggle={() => setOpen({ ...open, [g.key]: !expanded })} />
+        {g.slug && <ConnectorIcon slug={g.slug} size="sm" />}
+        <button className="group-name" aria-pressed={active} onClick={() => p.onFilter(active ? null : { label: chipLabel, taskIds: g.taskIds })}>
+          <span className="truncate">{g.label}</span>
+          {g.sublabel && <span className="muted truncate small">{g.sublabel}</span>}
+        </button>
+        <span className="counts" title={`${items} items, ${g.taskIds.length} open tasks`}>
+          {items}
+          {g.taskIds.length > 0 && <span className="pill small">{g.taskIds.length}</span>}
+        </span>
+      </div>
+      {person && g.key.startsWith('sender:') && (
+        <div className="tier-row">
+          <span className={`tier-badge tier-${g.tier ?? 'none'}`}>{tierLabel(g.tier)}</span>
+          <TierSwitch value={g.tier} onChange={setTier} label={`Tier for ${g.label}`} compact />
+        </div>
+      )}
+      {expanded && kids.length > 0 && (
+        <ul className="groups nested">{kids.map((k) => <Group key={k.key} g={k} ctx={ctx} chipLabel={`${chipLabel} · ${k.label}`} />)}</ul>
+      )}
+      {expanded && g.messages.length > 0 && (
+        <ul className="messages">
+          {g.messages.map((m) => (
+            <li key={m.id} className={m.importance === 'ignore' ? 'ignored' : undefined}>
+              <div className={`message${p.selectedMessageId === m.id ? ' selected' : ''}`}>
+                <button
+                  className="message-open"
+                  onClick={() => (m.kind === 'event' ? (m.taskIds[0] ? p.onSelectTask(m.taskIds[0]) : m.url && window.open(m.url, '_blank', 'noopener')) : p.onSelectMessage(m.id))}
+                >
+                  <span className="row between">
+                    <span className="row truncate"><ImportanceMarker value={m.importance} /><span className="truncate strong">{m.title}</span></span>
+                    <span className="muted small nowrap">{fmtWhen(m.observedAt)}</span>
+                  </span>
+                  {m.kind !== 'event' && m.system.slug !== 'google-chat' && <span className="muted small truncate">{m.from ?? m.system.label}</span>}
+                  {m.snippet && <span className="small clamp2">{m.snippet}</span>}
+                  <TagChips tags={m.tags} />
+                </button>
+                {m.kind !== 'event' && <MessageTriageMenu messageId={m.id} importance={m.importance} tags={m.tags} onChanged={ctx.reload} />}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
   )
 }
 
@@ -82,48 +184,4 @@ function byAccount(groups: SourceGroup[]) {
     else out.push({ account: a, items: [g] })
   }
   return out
-}
-
-type PanelProps = Parameters<typeof SourcesPanel>[0]
-
-function Group({ g, p, open, setOpen, chipLabel }: { g: SourceGroup; p: PanelProps; open: Record<string, boolean>; setOpen: (o: Record<string, boolean>) => void; chipLabel: string }) {
-  const expanded = open[g.key] ?? false
-  const active = p.filter?.label === chipLabel
-  return (
-    <li className={`group${active ? ' active' : ''}`}>
-      <div className="group-head">
-        <button className="disclose" aria-expanded={expanded} aria-label={`${expanded ? 'Collapse' : 'Expand'} ${g.label}`} onClick={() => setOpen({ ...open, [g.key]: !expanded })}>
-          {expanded ? '▾' : '▸'}
-        </button>
-        {g.slug && <ConnectorIcon slug={g.slug} size="sm" />}
-        <button className="group-name" aria-pressed={active} onClick={() => p.onFilter(active ? null : { label: chipLabel, taskIds: g.taskIds })}>
-          <span className="truncate">{g.label}</span>
-          {g.sublabel && <span className="muted truncate small">{g.sublabel}</span>}
-        </button>
-        <span className="counts" title={`${g.messages.length} items, ${g.taskIds.length} open tasks`}>
-          {g.messages.length}
-          {g.taskIds.length > 0 && <span className="pill small">{g.taskIds.length}</span>}
-        </span>
-      </div>
-      {expanded && (
-        <ul className="messages">
-          {g.messages.map((m) => (
-            <li key={m.id}>
-              <button
-                className={`message${p.selectedMessageId === m.id ? ' selected' : ''}`}
-                onClick={() => (m.kind === 'event' ? (m.taskIds[0] ? p.onSelectTask(m.taskIds[0]) : m.url && window.open(m.url, '_blank', 'noopener')) : p.onSelectMessage(m.id))}
-              >
-                <span className="row between">
-                  <span className="truncate strong">{m.title}</span>
-                  <span className="muted small nowrap">{fmtWhen(m.observedAt)}</span>
-                </span>
-                {m.kind !== 'event' && <span className="muted small truncate">{m.from ?? m.system.label}</span>}
-                {m.snippet && <span className="small clamp2">{m.snippet}</span>}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </li>
-  )
 }

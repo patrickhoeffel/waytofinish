@@ -161,8 +161,15 @@ describe('ingestItem', () => {
     await chat('4', 'Pat', { id: 'spaces/GRP', name: null, type: 'group' })
     await chat('5', 'Pat', { id: 'spaces/DM1', name: null, type: 'dm' })
     await chat('6', 'Ana Ruiz', { id: 'spaces/DM1', name: null, type: 'dm' })
-    const labels = (await graph.groupSources('system')).filter((g) => g.sublabel?.startsWith('google-chat') || g.sublabel?.startsWith('Google Chat')).map((g) => [g.label, g.messages.length])
+    const system = await graph.groupSources('system')
+    // One "Google Chat" row per account, with each channel under it
+    const chatRow = system.find((g) => g.label === 'Google Chat')!
+    expect(chatRow.messages).toHaveLength(0)
+    const labels = system.filter((g) => g.parent === chatRow.key).map((g) => [g.label, g.messages.length])
     expect(labels.sort()).toEqual([['DM with Ana Ruiz', 2], ['Group chat with Joseph Lee, Sanjay Mehta', 3], ['Launch', 1]])
+    // Chat messages are titled by their sender
+    const launch = system.find((g) => g.label === 'Launch')!
+    expect(launch.messages[0]!.title).toBe('Sam Lee')
   })
 
   it('extracts an item with no commitments only once', async () => {

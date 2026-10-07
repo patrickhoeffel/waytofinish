@@ -320,7 +320,12 @@ export class Graph {
       .limit(1)
     let id: string
     if (existing) {
-      await this.db.update(nodes).set({ title, props, updatedAt: new Date() }).where(eq(nodes.id, existing.id))
+      // Keep the user's own triage decisions across re-syncs; automatic ones are re-derived for the new message
+      const prior = ((await this.db.select({ props: nodes.props }).from(nodes).where(eq(nodes.id, existing.id)).limit(1))[0]?.props ?? {}) as Record<string, unknown>
+      const kept: Record<string, unknown> = {}
+      if (prior.classifiedBy === 'user') for (const k of ['importance', 'importanceReason', 'classifiedBy']) kept[k] = prior[k]
+      if (prior.tagsBy === 'user') for (const k of ['tagsBy', 'tagged']) kept[k] = prior[k]
+      await this.db.update(nodes).set({ title, props: { ...props, ...kept }, updatedAt: new Date() }).where(eq(nodes.id, existing.id))
       id = existing.id
     } else {
       const [created] = await this.db.insert(nodes).values({ userId: this.userId, kind: 'message', title, props }).returning()
@@ -606,32 +611,62 @@ export class Graph {
   /** Left column: ingested items grouped by system, sender or project. */
   async groupSources(by: SourceGrouping): Promise<SourceGroup[]> {
     const ws = await this.loadWorkspace()
-    type G = { label: string; sublabel: string | null; slug: string | null; account: string | null; order: 'recent' | 'upcoming'; messages: MessageView[] }
-    const groups = new Map<string, G>()
-    const add = (key: string, g: Omit<G, 'messages'>, m: MessageView) => {
-      const cur = groups.get(key) ?? { ...g, messages: [] }
-      if (!cur.messages.some((x) => x.id === m.id)) cur.messages.push(m)
-      groups.set(key, cur)
+    type Tier = 'important' | 'sometimes' | 'ignore'
+    type G = {
+      label: string
+      sublabel: string | null
+      slug: string | null
+      account: string | null
+      parent: string | null
+      tier: Tier | null
+      order: 'recent' | 'upcoming'
+      messages: MessageView[]
     }
+    const groups = new Map<string, G>()
+    const blank = { sublabel: null, slug: null, account: null, parent: null, tier: null, order: 'recent' as const }
+    const ensure = (key: string, g: Omit<G, 'messages'>) => {
+      const cur = groups.get(key) ?? { ...g, messages: [] }
+      groups.set(key, cur)
+      return cur
+    }
+    const add = (key: string, g: Omit<G, 'messages'>, m: MessageView) => {
+      const cur = ensure(key, g)
+      if (!cur.messages.some((x) => x.id === m.id)) cur.messages.push(m)
+    }
+
     for (const m of ws.messages) {
       if (by === 'system') {
-        // Grouped under the connected account: its mail, each chat channel, its calendar
+        // Account > system > (Google Chat only) channel > messages
         const account = m.view.system.label
         const ch = channelOf(m.props)
-        const base = { slug: m.view.system.slug, account, order: 'recent' as const }
-        if (ch) add(`system:${m.serverKey}:${ch.id}`, { ...base, label: ws.channelLabel(ch), sublabel: ws.systemName(m.view.system.slug) }, m.view)
-        else add(`system:${m.serverKey}`, { ...base, label: ws.systemName(m.view.system.slug), sublabel: null }, m.view)
+        const base = { ...blank, slug: m.view.system.slug, account }
+        if (ch) {
+          const chatKey = `system:${m.serverKey}:chat`
+          ensure(chatKey, { ...base, label: ws.systemName(m.view.system.slug) })
+          add(`${chatKey}:${ch.id}`, { ...base, label: ws.channelLabel(ch), parent: chatKey }, m.view)
+        } else {
+          add(`system:${m.serverKey}`, { ...base, label: ws.systemName(m.view.system.slug) }, m.view)
+        }
       } else if (by === 'sender') {
         const senders = ws.out(m.id, 'sent_by')
-        if (senders.length === 0) add('sender:unknown', { label: 'Unknown sender', sublabel: null, slug: null, account: null, order: 'recent' }, m.view)
-        for (const p of senders) { const person = ws.person(p); if (person) add(`sender:${p}`, { label: person.name, sublabel: person.email, slug: null, account: null, order: 'recent' }, m.view) }
+        if (senders.length === 0) add('sender:unknown', { ...blank, label: 'Unknown sender' }, m.view)
+        for (const pid of senders) {
+          const person = ws.person(pid)
+          if (person) add(`sender:${pid}`, { ...blank, label: person.name, sublabel: person.email, tier: person.tier }, m.view)
+        }
+      } else if (by === 'tag') {
+        const tags = m.view.tags ?? []
+        if (tags.length === 0) add('tag:none', { ...blank, label: 'Untagged' }, m.view)
+        for (const t of tags) add(`tag:${t.id}`, { ...blank, label: t.name }, m.view)
       } else {
         const projects = new Set(m.view.taskIds.map((t) => ws.taskProject(t)?.id).filter((x): x is string => !!x))
-        const base = { sublabel: null, slug: null, account: null, order: 'recent' as const }
-        if (projects.size === 0) add('project:none', { ...base, label: 'No project' }, m.view)
-        for (const p of projects) add(`project:${p}`, { ...base, label: ws.node(p)?.title ?? 'Project' }, m.view)
+        if (projects.size === 0) add('project:none', { ...blank, label: 'No project' }, m.view)
+        for (const pid of projects) add(`project:${pid}`, { ...blank, label: ws.node(pid)?.title ?? 'Project' }, m.view)
       }
     }
+    // Tags with no messages yet still show, so new folders are visible
+    if (by === 'tag') for (const t of ws.tags) ensure(`tag:${t.id}`, { ...blank, label: t.title })
+
     // Calendars are sources too: upcoming events on your own calendars, each linked to its meeting task
     if (by === 'system') {
       const since = Date.now() - 12 * 3_600_000
@@ -641,7 +676,7 @@ export class Graph {
         const meetingTask = ws.into(ev.id, 'scheduled_as').filter(ws.isLive)
         const subs = [...ws.into(ev.id, 'prepares_for'), ...ws.into(ev.id, 'follows_up')].filter(ws.isLive)
         const account = ws.serverLabel(p.serverId) ?? p.account ?? 'Calendar'
-        add(`system:${p.serverId}`, { label: 'Google Calendar', sublabel: null, slug: 'google-calendar', account, order: 'upcoming' }, {
+        add(`system:${p.serverId}`, { ...blank, label: 'Google Calendar', slug: 'google-calendar', account, order: 'upcoming' }, {
           id: ev.id,
           title: ev.title,
           from: null,
@@ -654,16 +689,36 @@ export class Graph {
         })
       }
     }
+
     const isNone = (k: string) => k.endsWith(':none') || k.endsWith(':unknown')
-    const latest = (g: { messages: MessageView[] }) => g.messages.reduce((m, x) => (x.observedAt > m ? x.observedAt : m), '')
+    const children = (key: string) => [...groups.entries()].filter(([, g]) => g.parent === key).map(([, g]) => g)
+    const allMessages = (key: string, g: G): MessageView[] => [...g.messages, ...children(key).flatMap((c) => c.messages)]
+    const latest = (msgs: MessageView[]) => msgs.reduce((m, x) => (x.observedAt > m ? x.observedAt : m), '')
+    const tierRank = (t: Tier | null) => (t === 'important' ? 0 : t === 'sometimes' ? 1 : t === null ? 2 : 3)
     return [...groups.entries()]
       .map(([key, g]) => {
         const messages = g.order === 'upcoming'
           ? g.messages.sort((a, b) => a.observedAt.localeCompare(b.observedAt)).slice(0, 50)
           : g.messages.sort((a, b) => b.observedAt.localeCompare(a.observedAt)).slice(0, 50)
-        return { key, label: g.label, sublabel: g.sublabel, slug: g.slug, account: g.account, messages, taskIds: [...new Set(g.messages.flatMap((m) => m.taskIds))] }
+        const every = allMessages(key, g)
+        return {
+          key,
+          label: g.label,
+          sublabel: g.sublabel,
+          slug: g.slug,
+          account: g.account,
+          parent: g.parent,
+          tier: g.tier,
+          messages,
+          taskIds: [...new Set(every.flatMap((m) => m.taskIds))],
+          _latest: latest(every),
+        }
       })
-      .sort((a, b) => (isNone(a.key) ? 1 : 0) - (isNone(b.key) ? 1 : 0) || latest(b).localeCompare(latest(a)))
+      .sort((a, b) =>
+        (isNone(a.key) ? 1 : 0) - (isNone(b.key) ? 1 : 0) ||
+        (by === 'sender' ? tierRank(a.tier) - tierRank(b.tier) : 0) ||
+        b._latest.localeCompare(a._latest))
+      .map(({ _latest: _, ...g }) => g)
   }
 
   /** Right column, grouped mode: open tasks organised by where they are headed. */
@@ -767,8 +822,8 @@ export class Graph {
    */
   private async loadWorkspace() {
     const [allNodes, allEdges, servers, live, me] = await Promise.all([
-      this.db.select().from(nodes).where(and(eq(nodes.userId, this.userId), inArray(nodes.kind, ['message', 'person', 'project', 'commitment', 'event']))),
-      this.db.select().from(edges).where(and(eq(edges.userId, this.userId), inArray(edges.relation, ['mentioned_in', 'sent_by', 'part_of', 'owed_to', 'assigned_to', 'scheduled_as', 'prepares_for', 'follows_up']))),
+      this.db.select().from(nodes).where(and(eq(nodes.userId, this.userId), inArray(nodes.kind, ['message', 'person', 'project', 'commitment', 'event', 'tag']))),
+      this.db.select().from(edges).where(and(eq(edges.userId, this.userId), inArray(edges.relation, ['mentioned_in', 'sent_by', 'part_of', 'owed_to', 'assigned_to', 'scheduled_as', 'prepares_for', 'follows_up', 'tagged']))),
       this.db.select().from(mcpServers).where(eq(mcpServers.userId, this.userId)),
       this.db.select({ id: commitments.nodeId }).from(commitments).where(and(eq(commitments.userId, this.userId), inArray(commitments.status, OPEN))),
       this.db.select({ displayName: users.displayName }).from(users).where(eq(users.id, this.userId)).limit(1),
@@ -791,13 +846,30 @@ export class Graph {
       const srv = p.serverId ? serverById.get(p.serverId) : undefined
       return srv ? { slug: srv.catalogSlug ?? p.source, label: srv.label } : { slug: p.source, label: systemName(p.source) }
     }
+    type Triage = { importance?: 'important' | 'sometimes' | 'ignore' | null; tier?: 'important' | 'sometimes' | 'ignore' | null; color?: string | null }
+    const tagsOf = (messageId: string) =>
+      out(messageId, 'tagged')
+        .map((t) => byId.get(t))
+        .filter((t): t is NonNullable<typeof t> => !!t && t.kind === 'tag')
+        .map((t) => ({ id: t.id, name: t.title, color: (t.props as Triage).color ?? null }))
+    const senderTier = (messageId: string) => {
+      for (const p of out(messageId, 'sent_by')) {
+        const tier = (byId.get(p)?.props as Triage | undefined)?.tier
+        if (tier) return tier
+      }
+      return null
+    }
+    /** "Joseph Lee <joseph@x>" → "Joseph Lee" */
+    const displayName = (from: string | null) => (from ? from.replace(/\s*<[^>]*>\s*$/, '').replace(/^"|"$/g, '').trim() || from : null)
     const messageView = (id: string): MessageView | null => {
       const n = byId.get(id)
       if (!n || n.kind !== 'message') return null
       const p = n.props as MessageProps
+      // Chat messages have no subject; their sender is what tells them apart
+      const isChat = p.source === 'google-chat'
       return {
         id: n.id,
-        title: n.title,
+        title: isChat ? displayName(p.from) ?? 'Chat message' : n.title,
         from: p.from,
         snippet: p.snippet ?? '',
         observedAt: p.observedAt,
@@ -805,6 +877,9 @@ export class Graph {
         url: asGoogleAccount(p.url, systemOf(p).label),
         system: systemOf(p),
         taskIds: into(n.id, 'mentioned_in').filter((t) => liveTasks.has(t)),
+        importance: (n.props as Triage).importance ?? null,
+        tags: tagsOf(n.id),
+        senderTier: senderTier(n.id),
       }
     }
     const messages = allNodes
@@ -841,6 +916,7 @@ export class Graph {
     return {
       messages,
       events: allNodes.filter((n) => n.kind === 'event'),
+      tags: allNodes.filter((n) => n.kind === 'tag'),
       isLive: (taskId: string) => liveTasks.has(taskId),
       serverLabel: (id: string | null | undefined) => (id ? serverById.get(id)?.label ?? null : null),
       out,
@@ -850,7 +926,8 @@ export class Graph {
       person: (id: string) => {
         const n = byId.get(id)
         if (!n || n.kind !== 'person') return null
-        return { name: n.title, email: ((n.props as { email?: string }).email ?? null) as string | null }
+        const pp = n.props as { email?: string; tier?: 'important' | 'sometimes' | 'ignore' }
+        return { name: n.title, email: (pp.email ?? null) as string | null, tier: pp.tier ?? null }
       },
       messageView,
       systemName,
@@ -898,3 +975,4 @@ function toCommitmentView(row: {
     completedAt: row.c.completedAt?.toISOString() ?? null,
   }
 }
+export * from './triage'

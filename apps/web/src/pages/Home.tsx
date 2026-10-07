@@ -24,7 +24,7 @@ export function HomePage() {
   const [tasks, setTasks] = useState<CommitmentView[] | null>(null)
   const [completed, setCompleted] = useState<CommitmentView[]>([])
   const [version, setVersion] = useState(0)
-  const [sourceGrouping, setSourceGrouping] = useState<SourceGrouping>(() => remembered('weftotum.sources', 'system', ['system', 'sender', 'project']))
+  const [sourceGrouping, setSourceGrouping] = useState<SourceGrouping>(() => remembered('weftotum.sources', 'system', ['system', 'sender', 'project', 'tag']))
   const [mode, setMode] = useState<WorkspaceMode>(() => remembered('weftotum.workspace', 'task', ['task', 'system', 'sender', 'project']))
   const [filter, setFilter] = useState<SourceFilter>(null)
   const [taskId, setTaskId] = useState<string | null>(null)

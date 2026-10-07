@@ -5,6 +5,7 @@ import { api } from '../api'
 import { Icon } from './Icon'
 import { GROUPINGS, Segmented } from './Segmented'
 import { fmtRange, fmtWhen } from './time'
+import { MessageTriageMenu, TagChips } from './TriageControls'
 
 export type WorkspaceMode = 'task' | SourceGrouping
 export type Pomodoro = { taskId: string; phase: 'focus' | 'break'; endsAt: number; paused: number | null }
@@ -121,7 +122,7 @@ function TaskView(p: Parameters<typeof Workspace>[0]) {
           )}
         </div>
       )}
-      {activeMessage && <ConversationView messageId={activeMessage} taskId={p.taskId} intent={p.intent} onSent={p.onChanged} />}
+      {activeMessage && <ConversationView messageId={activeMessage} taskId={p.taskId} intent={p.intent} onSent={p.onChanged} meta={ctx?.messages.find((m) => m.id === activeMessage)} />}
     </div>
   )
 }
@@ -190,7 +191,7 @@ function MeetingCard({ ctx, onSelectTask, onChanged }: { ctx: TaskContext; onSel
   )
 }
 
-function ConversationView({ messageId, taskId, intent, onSent }: { messageId: string; taskId: string | null; intent: { kind: 'reply' | 'generate'; nonce: number } | null; onSent: () => void }) {
+function ConversationView({ messageId, taskId, intent, onSent, meta }: { messageId: string; taskId: string | null; intent: { kind: 'reply' | 'generate'; nonce: number } | null; onSent: () => void; meta?: TaskContext['messages'][number] | undefined }) {
   const [conv, setConv] = useState<Conversation | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [body, setBody] = useState('')
@@ -232,7 +233,11 @@ function ConversationView({ messageId, taskId, intent, onSent }: { messageId: st
   return (
     <div className="conversation">
       <div className="row between">
-        <span className="strong truncate">{conv.title}</span>
+        <span className="row truncate">
+          <span className="strong truncate">{conv.title}</span>
+          <TagChips tags={meta?.tags} />
+          <MessageTriageMenu messageId={messageId} importance={meta?.importance} tags={meta?.tags} onChanged={onSent} align="left" />
+        </span>
         {conv.url && <a className="small nowrap" href={conv.url} target="_blank" rel="noreferrer">Open in {conv.system.slug === 'gmail' ? 'Gmail' : 'Chat'} <Icon name="external" size={12} /></a>}
       </div>
       <ol className="entries" aria-label="Conversation">

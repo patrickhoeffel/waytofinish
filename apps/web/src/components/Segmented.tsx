@@ -16,3 +16,6 @@ export const GROUPINGS = [
   { value: 'sender' as const, label: 'People' },
   { value: 'project' as const, label: 'Project' },
 ]
+
+/** Sources can also be grouped by tag (folders the classifier and you maintain). */
+export const SOURCE_GROUPINGS = [...GROUPINGS, { value: 'tag' as const, label: 'Tags' }]

@@ -15,6 +15,7 @@ const paths: Record<string, string> = {
   video: 'M3 7h12v10H3zM15 10l6-3v10l-6-3',
   calendar: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4',
   chevron: 'M9 5l7 7-7 7',
+  tag: 'M3 12V4h8l10 10-8 8zM7.5 7.5h.01',
   trash: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3',
   mail: 'M3 6h18v12H3zM3 7l9 6 9-6',
   chat: 'M4 5h16v11H9l-5 4z',

@@ -4,6 +4,7 @@ import { BrowserRouter, NavLink, Route, Routes } from 'react-router'
 import { AuthGate, ThemePicker } from '@weftotum/ui-web'
 import '@weftotum/ui-web/styles.css'
 import { HomePage } from './pages/Home'
+import { TriagePage } from './pages/Triage'
 import { ZonePicker } from './components/ZonePicker'
 import { setZonePreference, zone } from './components/zone'
 import { api } from './api'
@@ -27,6 +28,7 @@ function App() {
           <nav className="topbar">
             <h1>Weftotum</h1>
             <NavLink to="/">Tasks</NavLink>
+            <NavLink to="/triage">Senders</NavLink>
             <NavLink to="/setup">Setup</NavLink>
             <ZonePicker onChange={(pref) => { setZonePreference(pref); setZ(zone()) }} />
             <ThemePicker />
@@ -36,6 +38,7 @@ function App() {
           </nav>
           <Routes key={z}>
             <Route path="/" element={<HomePage />} />
+            <Route path="/triage" element={<div className="shell"><TriagePage /></div>} />
             <Route path="/setup" element={<div className="shell"><SetupPage /></div>} />
           </Routes>
         </div>

@@ -179,3 +179,23 @@ test('column dividers resize, respect limits, remember, and reset', async ({ pag
   await page.getByRole('separator', { name: 'Resize sources and tasks' }).dblclick()
   expect(await share('.col-tasks')).toBeCloseTo(0.4, 1)
 })
+
+test('sources can be grouped by tags', async ({ page }) => {
+  await page.goto('/')
+  const group = page.getByRole('radiogroup', { name: 'Group sources by' })
+  await group.getByRole('radio', { name: 'Tags' }).click()
+  await expect(group.getByRole('radio', { name: 'Tags' })).toHaveAttribute('aria-checked', 'true')
+  await expect(page.getByRole('heading', { name: 'Sources' })).toBeVisible()
+  await page.reload()
+  await expect(page.getByRole('radiogroup', { name: 'Group sources by' }).getByRole('radio', { name: 'Tags' })).toHaveAttribute('aria-checked', 'true')
+})
+
+test('senders page offers review filters, Classify now and tags', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('link', { name: 'Senders' }).click()
+  await expect(page.getByRole('heading', { name: 'Senders' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Classify now' })).toBeVisible()
+  await expect(page.getByRole('radiogroup', { name: 'Show senders' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Tags' })).toBeVisible()
+  await expect(page.getByLabel('New tag')).toBeVisible()
+})
