@@ -3,7 +3,7 @@ import { Hono } from 'hono'
 import { zValidator } from '@hono/zod-validator'
 import { z } from 'zod'
 import { AddLinkedTask, AddMessageTask, FollowupsFromNotes, ImportThread, type MailSearchHit, SendReply, SourceGrouping, mcpServers, users, type Conversation, type FollowupsResult } from '@weftotum/schema'
-import { catalogEntry, chatConversation, gmailConversation, gmailThreadItem, googleAccessToken, loadGoogleTokens, searchGmail, sendChatReply, sendGmailReply } from '@weftotum/mcp'
+import { catalogEntry, chatConversation, gmailAttachment, gmailConversation, gmailThreadItem, googleAccessToken, loadGoogleTokens, searchGmail, sendChatReply, sendGmailReply } from '@weftotum/mcp'
 import { CommitmentExtractor, MIN_CONFIDENCE, PRIORITY_VALUE, ReplyDrafter, proposeFollowups } from '@weftotum/agents'
 import type { Deps } from '../deps'
 import type { AppEnv } from '../auth/middleware'
@@ -32,11 +32,11 @@ export function workspaceRoutes(deps: Deps) {
     const system = { slug: r.server.catalogSlug ?? 'custom', label: r.server.label }
     if (r.server.catalogSlug === 'gmail') {
       const conv = await gmailConversation({ token: r.token, threadId: r.message.props.threadKey, account: r.account })
-      return { system, title: conv.subject || r.message.title, url: r.message.props.url, entries: conv.entries, replyTo: conv.reply?.to ?? null, warning: conv.warning }
+      return { system, title: conv.subject || r.message.title, url: r.message.props.url, entries: conv.entries, replyTo: conv.reply?.to ?? null, warning: conv.warning, documents: await deps.graphFor(r.server.userId).documentsForMessage(r.message.id) }
     }
     if (r.server.catalogSlug === 'google-chat') {
       const conv = await chatConversation({ token: r.token, messageName: r.message.props.externalId })
-      return { system, title: conv.title, url: r.message.props.url, entries: conv.entries, replyTo: conv.title }
+      return { system, title: conv.title, url: r.message.props.url, entries: conv.entries, replyTo: conv.title, documents: await deps.graphFor(r.server.userId).documentsForMessage(r.message.id) }
     }
     return null
   }
@@ -138,11 +138,93 @@ export function workspaceRoutes(deps: Deps) {
           serverId: s.id, source: 'gmail', threadKey: item.meta.threadKey, externalId: item.externalId, observedAt: item.observedAt,
           url: item.externalUrl, subject: item.meta.subject, from: item.meta.from, snippet: item.meta.snippet,
         })
+        await graph.storeDocuments(messageId, { serverId: s.id, attachments: item.meta.attachments, links: item.meta.links })
         await deps.audit(user.id, 'user', 'message.imported', messageId, { threadId })
         return c.json({ messageId }, 201)
       } catch (err) {
         return c.json({ error: err instanceof Error ? err.message : String(err) }, 502)
       }
+    })
+    /** Attachments and links in one message (email thread or chat message). */
+    .get('/messages/:id/documents', async (c) => {
+      const graph = deps.graphFor(c.get('user').id)
+      if (!(await graph.getMessage(c.req.param('id')))) return c.json({ error: 'message not found' }, 404)
+      return c.json(await graph.documentsForMessage(c.req.param('id')))
+    })
+    /**
+     * A file attachment's bytes, fetched from Gmail with the connection's token and marked opened.
+     * Links are not proxied: the response says to open the URL instead.
+     */
+    .get('/documents/:id/content', async (c) => {
+      const user = c.get('user')
+      const graph = deps.graphFor(user.id)
+      const doc = await graph.materials.getDocument(c.req.param('id'))
+      if (!doc) return c.json({ error: 'document not found' }, 404)
+      if (doc.props.docKind === 'link' || !doc.props.attachment) return c.json({ error: 'this is a link; open it in the browser', url: doc.props.url }, 409)
+      const a = doc.props.attachment
+      if ((doc.props.size ?? 0) > MAX_ATTACHMENT) return c.json({ error: 'this attachment is too large to open here; open it in Gmail' }, 413)
+      const [s] = a.serverId ? await deps.db.select().from(mcpServers).where(eq(mcpServers.id, a.serverId)).limit(1) : []
+      if (!s || s.userId !== user.id) return c.json({ error: 'the connection for this attachment was removed' }, 404)
+      const token = await googleAccessToken(deps.vault, user.id, s.id)
+      if (!token) return c.json({ error: 'this connection needs to sign in again' }, 409)
+      let bytes: Uint8Array
+      try {
+        bytes = await gmailAttachment({ token, messageId: a.gmailMessageId, attachmentId: a.attachmentId, name: doc.title, maxBytes: MAX_ATTACHMENT })
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
+        return c.json({ error: message }, /too large/.test(message) ? 413 : 502)
+      }
+      await graph.markOpened(doc.id, true)
+      await deps.audit(user.id, 'user', 'document.opened', doc.id, { bytes: bytes.byteLength })
+      return new Response(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), {
+        headers: {
+          'content-type': safeMime(doc.props.mimeType),
+          'content-length': String(bytes.byteLength),
+          'content-disposition': contentDisposition(doc.title),
+          // Third-party content: never sniffed, never run as a page of this origin
+          'x-content-type-options': 'nosniff',
+          'content-security-policy': "sandbox; default-src 'none'",
+          'cache-control': 'private, no-store',
+        },
+      })
+    })
+    /** Ticks (or un-ticks) a document as read; its checklist items follow. */
+    .put('/documents/:id/opened', zValidator('json', z.object({ opened: z.boolean() })), async (c) => {
+      const ok = await deps.graphFor(c.get('user').id).markOpened(c.req.param('id'), c.req.valid('json').opened)
+      return ok ? c.json({ ok: true as const }) : c.json({ error: 'document not found' }, 404)
+    })
+    /**
+     * Inventories attachments and links of Gmail messages from the last 30 days that arrived before
+     * the inventory existed (at most 150), then brings materials checklists and join links up to date.
+     */
+    .post('/inventory/backfill', async (c) => {
+      const user = c.get('user')
+      const graph = deps.graphFor(user.id)
+      const since = new Date(Date.now() - 30 * 86_400_000).toISOString()
+      const servers = (await deps.db.select().from(mcpServers).where(eq(mcpServers.userId, user.id))).filter((s) => s.catalogSlug === 'gmail')
+      const tokens = new Map<string, Promise<string | null>>()
+      const tokenFor = (id: string) => { if (!tokens.has(id)) tokens.set(id, googleAccessToken(deps.vault, user.id, id).catch(() => null)); return tokens.get(id)! }
+      const queue = (await graph.recentMessages({ source: 'gmail', since, limit: 150 })).filter((m) => m.serverId && servers.some((s) => s.id === m.serverId))
+      const result = { messages: 0, documents: 0, errors: [] as string[] }
+      const worker = async () => {
+        for (let m = queue.shift(); m; m = queue.shift()) {
+          try {
+            const token = await tokenFor(m.serverId!)
+            if (!token) throw new Error('connection needs to sign in again')
+            const account = servers.find((s) => s.id === m.serverId)?.label
+            const item = await gmailThreadItem({ token, threadId: m.threadKey, ...(account ? { account } : {}) })
+            if (!item?.meta) continue
+            result.documents += await graph.storeDocuments(m.id, { serverId: m.serverId, attachments: item.meta.attachments, links: item.meta.links })
+            result.messages++
+          } catch (err) {
+            result.errors.push(`${m.title}: ${err instanceof Error ? err.message : String(err)}`)
+          }
+        }
+      }
+      await Promise.all(Array.from({ length: 4 }, worker))
+      try { await graph.syncMaterials() } catch (err) { result.errors.push(`materials: ${err instanceof Error ? err.message : String(err)}`) }
+      await deps.audit(user.id, 'user', 'inventory.backfill', undefined, { messages: result.messages, documents: result.documents, errors: result.errors.length })
+      return c.json(result)
     })
     /** Link related messages to meetings now (also runs after every sync). */
     .post('/context/relink', async (c) => c.json({ linked: await deps.graphFor(c.get('user').id).autoLinkContext() }))
@@ -278,4 +360,17 @@ export function workspaceRoutes(deps: Deps) {
         return c.json({ error: message }, 502)
       }
     })
+}
+
+const MAX_ATTACHMENT = 25 * 1024 * 1024
+
+/** A stored MIME type, or a safe default when it is missing or malformed. */
+export function safeMime(m: string | null | undefined): string {
+  return m && /^[\w.+-]+\/[\w.+-]+$/.test(m) ? m.toLowerCase() : 'application/octet-stream'
+}
+
+/** inline; filename="report.pdf" with anything that could break the header taken out. */
+export function contentDisposition(name: string): string {
+  const clean = name.replace(/[\r\n"\\/]/g, '_').replace(/[^\x20-\x7e]/g, '_').slice(0, 150) || 'attachment'
+  return `inline; filename="${clean}"; filename*=UTF-8''${encodeURIComponent(name.replace(/[\r\n]/g, '').slice(0, 150))}`
 }

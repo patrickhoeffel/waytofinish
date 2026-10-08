@@ -40,6 +40,8 @@ export const IngestItemInput = z.object({
       threadKey: z.string(), subject: z.string().optional(), from: z.string().optional(), conversation: z.string().optional(), snippet: z.string().optional(),
       channel: z.object({ id: z.string(), name: z.string().nullable(), type: z.enum(['space', 'group', 'dm']) }).optional(),
       labels: z.array(z.string()).optional(), bulk: z.boolean().optional(), fromEmail: z.string().nullable().optional(), dm: z.boolean().optional(),
+      attachments: z.array(z.object({ name: z.string(), mimeType: z.string().nullable(), size: z.number().nullable(), gmailMessageId: z.string(), attachmentId: z.string() })).optional(),
+      links: z.array(z.object({ url: z.string(), label: z.string(), provider: z.enum(['google-doc', 'google-sheet', 'google-slides', 'google-drive', 'dropbox', 'onedrive', 'sharepoint', 'box', 'docusign', 'zoom', 'meet', 'teams', 'webex', 'web']), actionable: z.boolean() })).optional(),
     })
     .optional(),
 })
@@ -92,6 +94,11 @@ export const ingestItem: Agent<IngestItemInput, IngestOutcome> = {
         await ctx.graph.markIngested(input.serverId, input.externalId, 'ignored', 0)
         return { status: 'ignored' }
       }
+    }
+
+    // Attachments and links become documents (materials) of the message; what triage ignores is not inventoried
+    if (input.meta?.attachments?.length || input.meta?.links?.length) {
+      await ctx.graph.storeDocuments(messageId, { serverId: input.serverId, attachments: input.meta.attachments, links: input.meta.links })
     }
 
     // Model and network errors throw out of here unmarked, so Temporal retries the item.

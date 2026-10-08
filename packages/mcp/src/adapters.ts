@@ -1,5 +1,6 @@
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { asGoogleAccount } from './google'
+import { extractLinks, type FoundLink } from './links'
 
 /**
  * Turns "what's new on this connector" into plain-text items the extractor can read. One adapter per
@@ -26,7 +27,28 @@ export type FetchedItem = {
     bulk?: boolean
     fromEmail?: string | null
     dm?: boolean
+    /** File attachments across the thread (inline images under 20 KB and calendar .ics files left out) */
+    attachments?: FetchedAttachment[]
+    /** Links across the thread's bodies, normalised and classified */
+    links?: FoundLink[]
   }
+}
+export type FetchedAttachment = { name: string; mimeType: string | null; size: number | null; gmailMessageId: string; attachmentId: string }
+
+/** Small inline images (logos, signatures, spacers) and invite .ics files are not materials. */
+export function keepAttachment(a: { name: string; mimeType?: string | null; size?: number | null; inline?: boolean }): boolean {
+  const name = a.name.trim(), mime = (a.mimeType ?? '').toLowerCase()
+  if (!name) return false
+  if (/\.ics$/i.test(name) || mime === 'text/calendar' || mime === 'application/ics') return false
+  if (mime.startsWith('image/') && (a.size ?? 0) < 20 * 1024) return false
+  return true
+}
+
+/** Links of several message bodies, de-duplicated by URL (first occurrence wins). */
+export function linksOf(bodies: { text?: string | null; html?: string | null }[]): FoundLink[] {
+  const seen = new Map<string, FoundLink>()
+  for (const b of bodies) for (const l of extractLinks(b)) if (!seen.has(l.url)) seen.set(l.url, l)
+  return [...seen.values()]
 }
 export type Adapter = (client: Pick<Client, 'callTool'>, o: { since: Date | null; max: number; account?: string }) => Promise<FetchedItem[]>
 
@@ -64,7 +86,9 @@ type GmailMessage = {
   ccRecipients?: string[]
   date?: string
   plaintextBody?: string
+  htmlBody?: string
   labelIds?: string[]
+  attachments?: { id?: string; attachmentId?: string; mimeType?: string; filename?: string; size?: number }[]
 }
 type GmailThread = { id: string; messages?: GmailMessage[] }
 
@@ -111,7 +135,16 @@ const gmail: Adapter = async (client, { since, max, account }) => {
       observedAt: toIso(last.date),
       text: renderThread(thread),
       raw: { threadId: thread.id, messageIds: thread.messages?.map((m) => m.id), labels: last.labelIds ?? [] },
-      meta: { threadKey: thread.id, subject: last.subject ?? thread.messages?.[0]?.subject ?? '', from: last.sender ?? '', snippet: snippetOf(last.plaintextBody ?? last.snippet), labels: last.labelIds ?? [], bulk: false, fromEmail: addressOf(last.sender) },
+      meta: {
+        threadKey: thread.id, subject: last.subject ?? thread.messages?.[0]?.subject ?? '', from: last.sender ?? '', snippet: snippetOf(last.plaintextBody ?? last.snippet), labels: last.labelIds ?? [], bulk: false, fromEmail: addressOf(last.sender),
+        attachments: (thread.messages ?? []).flatMap((m) => (m.attachments ?? []).flatMap((a) => {
+          const attachmentId = a.attachmentId ?? a.id
+          return attachmentId && a.filename && keepAttachment({ name: a.filename, mimeType: a.mimeType ?? null, size: a.size ?? null })
+            ? [{ name: a.filename, mimeType: a.mimeType ?? null, size: a.size ?? null, gmailMessageId: m.id, attachmentId }]
+            : []
+        })),
+        links: linksOf((thread.messages ?? []).map((m) => ({ text: m.plaintextBody ?? null, html: m.htmlBody ?? null }))),
+      },
     })
   }
   return items
@@ -155,7 +188,7 @@ const googleChat: Adapter = async (client, { since, max, account }) => {
         observedAt: toIso(m.createTime),
         text: `${where}\nFrom: ${who}\nSent: ${m.createTime ?? ''}\n\n${text}`,
         raw: { conversationId: conv.conversationId, threadId: m.threadId ?? null },
-        meta: { threadKey: m.messageId, from: who, conversation: where, snippet: snippetOf(text), channel: { id: conv.conversationId, name: conv.displayName || null, type: chatType(conv.conversationType) }, fromEmail: m.sender?.email?.toLowerCase() ?? null, dm: chatType(conv.conversationType) === 'dm' },
+        meta: { threadKey: m.messageId, from: who, conversation: where, snippet: snippetOf(text), channel: { id: conv.conversationId, name: conv.displayName || null, type: chatType(conv.conversationType) }, fromEmail: m.sender?.email?.toLowerCase() ?? null, dm: chatType(conv.conversationType) === 'dm', links: linksOf([{ text }]) },
       })
     }
   }

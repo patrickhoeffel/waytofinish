@@ -1,5 +1,5 @@
 import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js'
-import { chatType, snippetOf, type FetchedItem } from './adapters'
+import { chatType, linksOf, snippetOf, type FetchedItem } from './adapters'
 import { asGoogleAccount } from './google'
 
 /**
@@ -54,7 +54,7 @@ export async function chatViaRest(o: { token: string; since: Date | null; max: n
         observedAt: m.createTime ? new Date(m.createTime).toISOString() : new Date().toISOString(),
         text: `${where}\nFrom: ${m.sender?.displayName ?? m.sender?.name ?? 'unknown'}\nSent: ${m.createTime ?? ''}\n\n${text}`,
         raw: { conversationId: space.name, threadId: m.thread?.name ?? null, via: 'chat-api' },
-        meta: { threadKey: m.name, from: m.sender?.displayName ?? m.sender?.name ?? 'unknown', conversation: where, snippet: snippetOf(text), channel: { id: space.name, name: space.displayName || null, type: chatType(space.spaceType) }, fromEmail: null, dm: chatType(space.spaceType) === 'dm' },
+        meta: { threadKey: m.name, from: m.sender?.displayName ?? m.sender?.name ?? 'unknown', conversation: where, snippet: snippetOf(text), channel: { id: space.name, name: space.displayName || null, type: chatType(space.spaceType) }, fromEmail: null, dm: chatType(space.spaceType) === 'dm', links: linksOf([{ text }]) },
       })
     }
   }

@@ -39,6 +39,23 @@ describe('Gmail adapter', () => {
     expect(items[0]!.externalUrl).toContain('authuser=pat%40x.test')
   })
 
+  it('carries attachment metadata and links from get_thread', async () => {
+    const c = fakeClient({
+      search_threads: () => ({ threads: [{ id: 't1' }] }),
+      get_thread: () => ({
+        id: 't1',
+        messages: [{
+          id: 'm1', sender: 'Dana <dana@x.test>', date: '2026-10-03T15:00:00Z', subject: 'Pack', plaintextBody: 'Slides: https://docs.google.com/presentation/d/S/edit',
+          htmlBody: '<a href="https://teams.microsoft.com/l/meetup-join/abc">Join</a>',
+          attachments: [{ id: 'A1', mimeType: 'application/pdf', filename: 'Pack.pdf' }, { id: 'A2', mimeType: 'text/calendar', filename: 'invite.ics' }],
+        }],
+      }),
+    })
+    const [item] = await ADAPTERS.gmail!(c, { since: null, max: 5 })
+    expect(item!.meta!.attachments).toEqual([{ name: 'Pack.pdf', mimeType: 'application/pdf', size: null, gmailMessageId: 'm1', attachmentId: 'A1' }])
+    expect(item!.meta!.links!.map((l) => l.provider).sort()).toEqual(['google-slides', 'teams'])
+  })
+
   it('continues from the last sync', async () => {
     const c = fakeClient({ search_threads: () => ({ threads: [] }) })
     await ADAPTERS.gmail!(c, { since: new Date('2026-10-04T00:00:00Z'), max: 80 })

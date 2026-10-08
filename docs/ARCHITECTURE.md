@@ -296,6 +296,12 @@ server, at the cadence in the catalog, runs `pollConnector`. It fetches recent i
 tools, de-duplicates on provenance, and runs the extractor. Webhooks feed the same path where a provider
 offers them.
 
+## Materials
+
+Attachments and links in messages are inventoried at ingestion (`packages/mcp/src/links.ts`, `packages/graph/src/materials.ts`). Gmail file parts become `document` nodes (inline images under 20 KB and `.ics` invites skipped), deduped by lower-cased name plus size; links from plain and HTML bodies are unwrapped from Google/Outlook safe links, stripped of tracking parameters, classified by provider (Google Docs/Sheets/Slides/Drive, Dropbox, OneDrive, SharePoint, Box, DocuSign, Zoom, Meet, Teams, Webex) and deduped by URL. Beacons, `mailto:`/`tel:`, home pages and social profiles are dropped. Links that act when opened (unsubscribe, sign-in, verify, one-time tokens, DocuSign) are flagged `actionable` and never opened for the user. Each document is `attached_to` every message that carried it.
+
+Meetings get their materials through linked (`about`) messages. An upcoming meeting with something to read gets one "Read the materials for …" prep task, due 18 hours before, whose checklist (files and cloud documents, not web or actionable links) follows the linked messages and ticks itself when a document is opened; all ticked completes the task. It replaces the prep agent's untouched "read the agenda" proposals. A meeting whose invite has no video link takes one from its description or from the newest linked message (`joinUrl`, `joinFrom`). Attachment bytes are fetched from Gmail on demand (`GET /api/workspace/documents/:id/content`, 25 MB cap, `nosniff` and a sandbox CSP), never stored. `POST /api/workspace/inventory/backfill` inventories the last 30 days of Gmail (at most 150 threads).
+
 ## Open items
 
 - Native Google sign-in on mobile (expo-auth-session).

@@ -1,6 +1,7 @@
 import { and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm'
 import type { Db } from '@weftotum/db'
-import { asGoogleAccount, catalogEntry } from '@weftotum/mcp'
+import { asGoogleAccount, catalogEntry, classify, isJoinProvider } from '@weftotum/mcp'
+import { Materials, type JoinProvider } from './materials'
 import { AUTO_LINK, SUGGEST, isCalendarNotice, scoreLink, words as contextWords, type ScoreEvent, type ScoreMessage, type ScoreOptions } from './context'
 import {
   commitments,
@@ -13,6 +14,7 @@ import {
   type CommitmentStatus,
   type CommitmentView,
   type CreateCommitment,
+  type DocumentView,
   type MeetingMessages,
   type MeetingRef,
   type MessageMeetings,
@@ -53,7 +55,7 @@ export type EventInput = {
   /** false for events on calendars other people share with you: shown on the strip, never a task */
   owned?: boolean
 }
-type EventProps = Omit<EventInput, 'title'> & { cancelled?: boolean; prepChecked?: boolean; dismissed?: boolean }
+type EventProps = Omit<EventInput, 'title'> & { cancelled?: boolean; prepChecked?: boolean; dismissed?: boolean; joinUrl?: string | null; joinProvider?: JoinProvider | null; joinFrom?: string | null }
 
 /** An upcoming meeting the prep agent has not looked at yet. */
 export type MeetingForPrep = {
@@ -116,6 +118,10 @@ function channelOf(p: MessageProps): { id: string; name: string | null; type: 's
 export class Graph {
   constructor(private readonly db: Db, private readonly userId: string) {}
 
+  /** Attachments and links found in messages, and the meeting checklists built from them */
+  private _materials: Materials | null = null
+  get materials(): Materials { return (this._materials ??= new Materials(this.db, this.userId, this)) }
+
   // ---- commitments (the task list) ----
 
   async listCommitments(opts: { status?: CommitmentStatus[]; limit?: number } = {}): Promise<CommitmentView[]> {
@@ -134,12 +140,14 @@ export class Graph {
     const views = rows.map(toCommitmentView)
     if (views.length === 0) return views
     const ws = await this.loadWorkspace()
+    const checklists = await this.materials.checklists(rows.map((r) => ({ id: r.node.id, props: r.node.props })))
     return views.map((v) => {
       const m = ws.taskMeeting(v.id)
       const msg = ws.out(v.id, 'mentioned_in').map((id) => ws.messageView(id)).find((x) => !!x)
       return {
         ...v, source: ws.taskSystem(v.id), project: ws.taskProject(v.id)?.name ?? null, kind: m?.kind ?? 'task', meetingId: m?.eventId ?? null, meetingTitle: m?.title ?? null,
         regarding: msg ? { messageId: msg.id, title: msg.title } : null,
+        ...(checklists.has(v.id) ? { checklist: checklists.get(v.id)! } : {}),
       }
     })
   }
@@ -387,7 +395,7 @@ export class Graph {
     // The prep check survives re-syncs: one look per meeting, not one per sync
     // The prep check and a user's deletion survive re-syncs
     const prior = existing?.props as EventProps | undefined
-    const props: EventProps = { ...rest, cancelled: false, ...(prior?.prepChecked ? { prepChecked: true } : {}), ...(prior?.dismissed ? { dismissed: true } : {}) }
+    const props: EventProps = { ...rest, cancelled: false, ...(prior?.prepChecked ? { prepChecked: true } : {}), ...(prior?.dismissed ? { dismissed: true } : {}), ...(prior?.joinUrl && !e.meetUrl ? { joinUrl: prior.joinUrl, joinProvider: prior.joinProvider ?? null, joinFrom: prior.joinFrom ?? null } : {}) }
     if (existing) {
       await this.db.update(nodes).set({ title, props, updatedAt: new Date() }).where(eq(nodes.id, existing.id))
       eventId = existing.id
@@ -522,7 +530,7 @@ export class Graph {
         allDay: !!p.allDay,
         location: p.location,
         url: asGoogleAccount(p.url, p.account),
-        meetUrl: asGoogleAccount(p.meetUrl, p.account),
+        meetUrl: asGoogleAccount(p.meetUrl ?? p.joinUrl ?? null, p.account),
         attendees: p.attendees,
         response: (p.response as 'accepted' | 'tentative' | 'declined' | 'needsAction' | null) ?? null,
         calendar: { id: p.calendar, name: p.calendar, account: p.account ?? '', color: p.color ?? null, owned: p.owned !== false },
@@ -691,6 +699,7 @@ export class Graph {
     const [n] = await this.db.select().from(nodes).where(eq(nodes.id, messageId)).limit(1)
     const p = (n?.props ?? {}) as { rejectedEvents?: string[] }
     if (p.rejectedEvents?.includes(eventId)) await this.db.update(nodes).set({ props: { ...(n!.props as object), rejectedEvents: p.rejectedEvents.filter((x) => x !== eventId) } }).where(eq(nodes.id, messageId))
+    await this.syncMaterials()
     return true
   }
 
@@ -705,6 +714,7 @@ export class Graph {
       const rejectedEvents = [...new Set([...(p.rejectedEvents ?? []), eventId])]
       await this.db.update(nodes).set({ props: { ...(n.props as object), rejectedEvents } }).where(eq(nodes.id, messageId))
     }
+    await this.syncMaterials()
     return true
   }
 
@@ -797,7 +807,21 @@ export class Graph {
         made++
       }
     }
+    await this.syncMaterials(now)
     return made
+  }
+
+  // ---- materials (see materials.ts) ----
+
+  /** Stores a message's attachments and links as documents. Returns how many were new. */
+  storeDocuments(messageId: string, o: Parameters<Materials['store']>[1]): Promise<number> { return this.materials.store(messageId, o) }
+  documentsForMessage(messageId: string): Promise<DocumentView[]> { return this.materials.forMessage(messageId) }
+  materialsForEvent(eventId: string): Promise<DocumentView[]> { return this.materials.forEvent(eventId) }
+  markOpened(documentId: string, opened: boolean): Promise<boolean> { return this.materials.markOpened(documentId, opened) }
+  /** Materials prep tasks and join links follow the meetings' linked messages */
+  async syncMaterials(now = new Date()): Promise<{ created: number; updated: number; joinLinks: number }> {
+    const prep = await this.materials.syncPrep(now)
+    return { ...prep, joinLinks: await this.materials.syncJoinLinks(now) }
   }
 
   /** Removes every automatic link (yours stay); used when the linking rules change. */
@@ -1039,6 +1063,7 @@ export class Graph {
       project: proj ? { id: proj.id, name: proj.name } : null,
       messages: ws.out(id, 'mentioned_in').map((m) => ws.messageView(m)).filter((m): m is MessageView => !!m),
       ...(await this.meetingContext(ws, id)),
+      materials: await this.materials.forTask(id),
     }
   }
 
@@ -1059,11 +1084,13 @@ export class Graph {
         end: p.end,
         location: p.location,
         url: asGoogleAccount(p.url, p.account),
-        meetUrl: asGoogleAccount(p.meetUrl, p.account),
+        meetUrl: asGoogleAccount(p.meetUrl ?? p.joinUrl ?? null, p.account),
         attendees: p.attendees,
         response: p.response,
         calendar: p.calendar,
         cancelled: !!p.cancelled,
+        joinFrom: p.meetUrl ? null : (p.joinFrom ?? null),
+        joinProvider: p.meetUrl ? joinProviderOf(p.meetUrl) : (p.joinProvider ?? null),
       },
       prep: pick('prepares_for'),
       followups: pick('follows_up'),
@@ -1079,6 +1106,15 @@ export class Graph {
       .where(and(eq(nodes.userId, this.userId), eq(nodes.kind, 'message'), sql`${nodes.props}->>'threadKey' = ${threadKey}`, sql`${nodes.props}->>'serverId' = ${serverId}`))
       .limit(1)
     return hit?.id ?? null
+  }
+
+  /** Recent messages from one source, newest first, without the ones triage ignores. */
+  async recentMessages(o: { source: string; since: string; limit: number }): Promise<{ id: string; title: string; serverId: string | null; threadKey: string }[]> {
+    const rows = await this.db.select().from(nodes)
+      .where(and(eq(nodes.userId, this.userId), eq(nodes.kind, 'message'), sql`${nodes.props}->>'source' = ${o.source}`, sql`${nodes.props}->>'observedAt' >= ${o.since}`, sql`coalesce(${nodes.props}->>'importance', '') <> 'ignore'`))
+      .orderBy(sql`${nodes.props}->>'observedAt' desc`)
+      .limit(o.limit)
+    return rows.map((r) => { const p = r.props as MessageProps; return { id: r.id, title: r.title, serverId: p.serverId, threadKey: p.threadKey } })
   }
 
   /** The stored message node, for the workspace to fetch its live conversation. */
@@ -1254,5 +1290,11 @@ function toCommitmentView(row: {
     completedAt: row.c.completedAt?.toISOString() ?? null,
   }
 }
+/** Which video service a join link belongs to. */
+function joinProviderOf(url: string): JoinProvider | null {
+  const p = classify(url)
+  return isJoinProvider(p) ? p : null
+}
 export * from './triage'
+export * from './materials'
 export * from './context'

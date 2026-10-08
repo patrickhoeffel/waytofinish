@@ -1,5 +1,5 @@
 import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js'
-import { addressOf, renderThread, snippetOf, type FetchedItem } from './adapters'
+import { addressOf, keepAttachment, linksOf, renderThread, snippetOf, type FetchedAttachment, type FetchedItem } from './adapters'
 
 /**
  * Temporary Gmail ingestion through the regular Gmail REST API, used while the Cloud project is not
@@ -12,7 +12,7 @@ import { addressOf, renderThread, snippetOf, type FetchedItem } from './adapters
 const BASE = 'https://gmail.googleapis.com/gmail/v1/users/me'
 
 type Header = { name: string; value: string }
-type Part = { mimeType?: string; filename?: string; body?: { data?: string }; parts?: Part[]; headers?: Header[] }
+type Part = { mimeType?: string; filename?: string; body?: { data?: string; attachmentId?: string; size?: number }; parts?: Part[]; headers?: Header[] }
 type RawMessage = { id: string; threadId: string; labelIds?: string[]; snippet?: string; internalDate?: string; payload?: Part }
 
 /**
@@ -71,6 +71,29 @@ export function bodyText(payload: Part | undefined): string {
   return payload.body?.data ? b64(payload.body.data).trim() : ''
 }
 
+/** File parts of one message: anything with a filename and an attachment id, minus logos and invites. */
+export function attachmentsOf(messageId: string, p: Part | undefined): FetchedAttachment[] {
+  if (!p) return []
+  const here: FetchedAttachment[] = []
+  if (p.filename && p.body?.attachmentId) {
+    const disp = p.headers?.find((h) => h.name.toLowerCase() === 'content-disposition')?.value ?? ''
+    const a = { name: p.filename, mimeType: p.mimeType ?? null, size: p.body.size ?? null, inline: /^\s*inline/i.test(disp) }
+    if (keepAttachment(a)) here.push({ name: a.name, mimeType: a.mimeType, size: a.size, gmailMessageId: messageId, attachmentId: p.body.attachmentId })
+  }
+  return [...here, ...(p.parts ?? []).flatMap((c) => attachmentsOf(messageId, c))]
+}
+
+/** Plain and HTML bodies of one message, for link extraction. */
+function bodiesOf(p: Part | undefined): { text: string | null; html: string | null } {
+  if (!p) return { text: null, html: null }
+  const plain = findPart(p, 'text/plain'), html = findPart(p, 'text/html')
+  const own = !p.parts && p.body?.data && !p.filename ? b64(p.body.data) : null
+  return {
+    text: plain?.body?.data ? b64(plain.body.data) : p.mimeType === 'text/plain' ? own : null,
+    html: html?.body?.data ? b64(html.body.data) : p.mimeType === 'text/html' ? own : null,
+  }
+}
+
 const split = (v: string) => (v ? v.split(',').map((s) => s.trim()).filter(Boolean) : [])
 
 function toMcpShape(m: RawMessage) {
@@ -122,7 +145,10 @@ export async function gmailThreadItem(o: { token: string; threadId: string; acco
     observedAt: last.date || new Date().toISOString(),
     text: renderThread({ id: t.id, messages }),
     raw: { threadId: t.id, messageIds: messages.map((m) => m.id), labels: last.labelIds, via: 'gmail-api' },
-    meta: { threadKey: t.id, subject: last.subject || messages[0]?.subject || '', from: last.sender, snippet: snippetOf(last.plaintextBody), labels: last.labelIds, bulk, fromEmail: addressOf(last.sender) },
+    meta: { threadKey: t.id, subject: last.subject || messages[0]?.subject || '', from: last.sender, snippet: snippetOf(last.plaintextBody), labels: last.labelIds, bulk, fromEmail: addressOf(last.sender),
+      attachments: (t.messages ?? []).flatMap((m) => attachmentsOf(m.id, m.payload)),
+      links: linksOf((t.messages ?? []).map((m) => bodiesOf(m.payload))),
+    },
   }
 }
 
@@ -155,4 +181,26 @@ export async function searchGmail(o: { token: string; query: string; max?: numbe
       messages: msgs.length,
     }
   }))
+}
+
+/** One attachment's bytes (users.messages.attachments.get). Refuses anything over `maxBytes`. */
+export async function gmailAttachment(o: { token: string; messageId: string; attachmentId: string; name?: string; maxBytes?: number; fetchFn?: FetchLike }): Promise<Uint8Array> {
+  const fetchFn = o.fetchFn ?? fetch
+  const url = (id: string) => `${BASE}/messages/${encodeURIComponent(o.messageId)}/attachments/${encodeURIComponent(id)}`
+  let r: { size?: number; data?: string }
+  try {
+    r = await get<{ size?: number; data?: string }>(fetchFn, o.token, url(o.attachmentId))
+  } catch (err) {
+    // Attachment ids are not guaranteed stable: find the part again by its file name
+    if (!o.name) throw err
+    const m = await get<RawMessage>(fetchFn, o.token, `${BASE}/messages/${encodeURIComponent(o.messageId)}?format=full`)
+    const again = attachmentsOf(m.id, m.payload).find((a) => a.name === o.name)
+    if (!again) throw err
+    r = await get<{ size?: number; data?: string }>(fetchFn, o.token, url(again.attachmentId))
+  }
+  const max = o.maxBytes ?? 25 * 1024 * 1024
+  if ((r.size ?? 0) > max) throw new Error('attachment too large')
+  const bytes = new Uint8Array(Buffer.from(r.data ?? '', 'base64url'))
+  if (bytes.byteLength > max) throw new Error('attachment too large')
+  return bytes
 }

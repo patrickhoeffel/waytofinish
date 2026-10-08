@@ -173,6 +173,8 @@ export async function syncCalendar(o: {
   // Prep failures do not hold back the calendar itself: the strip stays current either way
   const eventErrors = result.errors.length
   if (o.prepAgent) result.prepProposed = await proposePrep({ db: o.db, userId: o.userId, graph, agent: o.prepAgent, errors: result.errors })
+  // A materials task replaces the prep agent's "read the agenda" proposals
+  if (o.prepAgent) { try { await graph.syncMaterials() } catch (err) { result.errors.push(`materials: ${err instanceof Error ? err.message : String(err)}`) } }
   if (eventErrors === 0) await o.db.update(mcpServers).set({ lastSyncedAt: new Date(), updatedAt: new Date() }).where(eq(mcpServers.id, o.server.id))
   return result
 }
