@@ -2,7 +2,7 @@ import type { z } from 'zod'
 import {
   AddMcpServer, AdminUserView, AuditEventView, AuthorizeResult, CatalogEntry, CommitmentView, ConnectorHealth,
   CreateCommitment, McpServerView, SetCredential, SetToolPolicy, SyncResult, UpdateCommitment,
-  CalendarWindow, Conversation, DraftReply, FollowupsResult, MeetingMessages, MessageMeetings, SenderView, TagView, TriageRunResult, type Tier, SourceGroup, TargetGroup, TaskContext, type SourceGrouping,
+  CalendarWindow, Conversation, DraftReply, FollowupsResult, MailSearchResult, MeetingMessages, MessageMeetings, SenderView, TagView, TriageRunResult, type Tier, SourceGroup, TargetGroup, TaskContext, type SourceGrouping,
 } from '@weftotum/schema'
 
 /**
@@ -70,6 +70,8 @@ export class ApiClient {
     addLinked: (id: string, kind: 'prep' | 'followup', title?: string) => this.call(CommitmentView, 'POST', `/api/workspace/tasks/${id}/linked`, title ? { kind, title } : { kind }),
     conversation: (messageId: string) => this.call(Conversation, 'GET', `/api/workspace/messages/${messageId}/conversation`),
     draft: (messageId: string, taskId?: string) => this.call(DraftReply, 'POST', `/api/workspace/messages/${messageId}/draft`, taskId ? { taskId } : {}),
+    searchMail: (q: string) => this.call(MailSearchResult, 'GET', `/api/workspace/search/mail?q=${encodeURIComponent(q)}`),
+    importMail: (serverId: string, threadId: string) => this.call(zod.object({ messageId: zod.string() }), 'POST', '/api/workspace/import/mail', { serverId, threadId }),
     messageMeetings: (messageId: string) => this.call(MessageMeetings, 'GET', `/api/workspace/messages/${messageId}/meetings`),
     linkMeeting: (messageId: string, meetingId: string) => this.call(OkSchema, 'PUT', `/api/workspace/messages/${messageId}/meetings/${meetingId}`),
     unlinkMeeting: (messageId: string, meetingId: string) => this.call(OkSchema, 'DELETE', `/api/workspace/messages/${messageId}/meetings/${meetingId}`),

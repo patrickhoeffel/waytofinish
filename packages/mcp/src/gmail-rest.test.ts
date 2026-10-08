@@ -45,3 +45,22 @@ describe('Gmail REST fallback', () => {
     expect(bodyText({ mimeType: 'text/html', body: { data: enc('<p>a</p><p>b</p>') } })).toBe('a\nb')
   })
 })
+
+describe('searchGmail', () => {
+  it('searches all mail with Gmail syntax and returns thread summaries', async () => {
+    const { searchGmail } = await import('./gmail-rest')
+    const urls: string[] = []
+    const fetchFn = async (input: string | URL) => {
+      const u = new URL(input.toString()); urls.push(u.toString())
+      if (u.pathname.endsWith('/threads')) return json({ threads: [{ id: 'T1', snippet: 'Draft agenda &amp; minutes' }] })
+      return json({ messages: [
+        { id: 'a', internalDate: '1790000000000', payload: { headers: [{ name: 'Subject', value: 'HHLM board agenda' }, { name: 'From', value: 'Chair <chair@hhlm.test>' }] } },
+        { id: 'b', internalDate: '1790100000000', payload: { headers: [{ name: 'Subject', value: 'Re: HHLM board agenda' }, { name: 'From', value: 'Treasurer <t@hhlm.test>' }] } },
+      ] })
+    }
+    const hits = await searchGmail({ token: 't', query: 'from:hhlm.test board', fetchFn })
+    expect(new URL(urls[0]!).searchParams.get('q')).toBe('from:hhlm.test board')
+    expect(new URL(urls[1]!).searchParams.get('format')).toBe('metadata')
+    expect(hits).toEqual([{ threadId: 'T1', subject: 'HHLM board agenda', from: 'Treasurer <t@hhlm.test>', date: new Date(1790100000000).toISOString(), snippet: 'Draft agenda & minutes', messages: 2 }])
+  })
+})

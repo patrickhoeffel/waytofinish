@@ -445,3 +445,20 @@ export const MessageMeetings = z.object({
 export type MessageMeetings = z.infer<typeof MessageMeetings>
 export const MeetingMessages = z.object({ linked: z.array(MessageView), suggested: z.array(MessageView), recent: z.array(MessageView) })
 export type MeetingMessages = z.infer<typeof MeetingMessages>
+
+// ---- Searching Gmail beyond what has synced ----
+export const MailSearchHit = z.object({
+  serverId: z.uuid(),
+  account: z.string(),
+  threadId: z.string(),
+  subject: z.string(),
+  from: z.string(),
+  date: z.string(),
+  snippet: z.string(),
+  messages: z.number().int(),
+  /** Set when Weftotum already stores this thread */
+  messageId: z.uuid().nullable(),
+})
+export type MailSearchHit = z.infer<typeof MailSearchHit>
+export const MailSearchResult = z.object({ hits: z.array(MailSearchHit), errors: z.array(z.object({ account: z.string(), error: z.string() })) })
+export const ImportThread = z.object({ serverId: z.uuid(), threadId: z.string().min(1).max(200) })

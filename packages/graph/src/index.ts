@@ -954,6 +954,16 @@ export class Graph {
     }
   }
 
+  /** A stored message for one conversation thread on one connection, if Weftotum has it. */
+  async findMessageByThread(serverId: string, threadKey: string): Promise<string | null> {
+    const [hit] = await this.db
+      .select({ id: nodes.id })
+      .from(nodes)
+      .where(and(eq(nodes.userId, this.userId), eq(nodes.kind, 'message'), sql`${nodes.props}->>'threadKey' = ${threadKey}`, sql`${nodes.props}->>'serverId' = ${serverId}`))
+      .limit(1)
+    return hit?.id ?? null
+  }
+
   /** The stored message node, for the workspace to fetch its live conversation. */
   async getMessage(id: string): Promise<{ id: string; title: string; props: MessageProps } | null> {
     const [row] = await this.db.select().from(nodes).where(and(eq(nodes.id, id), eq(nodes.userId, this.userId), eq(nodes.kind, 'message'))).limit(1)

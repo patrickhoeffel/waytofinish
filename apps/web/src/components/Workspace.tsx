@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { CommitmentView, Conversation, MeetingMessages, MessageMeetings, MessageView, SourceGrouping, TargetGroup, TaskContext } from '@weftotum/schema'
+import type { CommitmentView, Conversation, MailSearchHit, MeetingMessages, MessageMeetings, MessageView, SourceGrouping, TargetGroup, TaskContext } from '@weftotum/schema'
 import { ApiError } from '@weftotum/ui-core'
 import { api } from '../api'
 import { Icon } from './Icon'
@@ -205,12 +205,40 @@ function RelatedMessages({ ctx, activeMessage, onOpenMessage, onChanged }: { ctx
   const [q, setQ] = useState('')
   const [chosen, setChosen] = useState<Set<string>>(new Set())
   const [busy, setBusy] = useState(false)
+  const [mail, setMail] = useState<{ q: string; hits: MailSearchHit[]; errors: string[] } | null>(null)
+  const [searching, setSearching] = useState(false)
+
+  // Search Gmail itself (all mail, every connected account) as you type, so older or unsynced
+  // threads can be linked too. Debounced; plain words or Gmail syntax (from:, subject:, after:).
+  useEffect(() => {
+    if (!picking || q.trim().length < 3) { setMail(null); return }
+    const term = q.trim()
+    const t = setTimeout(() => {
+      setSearching(true)
+      api.workspace.searchMail(term)
+        .then((r) => setMail({ q: term, hits: r.hits, errors: r.errors.map((e) => `${e.account}: ${e.error}`) }), (e) => setMail({ q: term, hits: [], errors: [errText(e)] }))
+        .finally(() => setSearching(false))
+    }, 450)
+    return () => clearTimeout(t)
+  }, [q, picking])
 
   const openPicker = () => { setPicking(true); setChosen(new Set()); setQ(''); api.workspace.meetingMessages(eventId).then(setData, () => setData({ linked: [], suggested: [], recent: [] })) }
   const toggle = (id: string) => setChosen((c) => { const n = new Set(c); if (n.has(id)) n.delete(id); else n.add(id); return n })
   const link = async () => {
     setBusy(true)
-    try { for (const id of chosen) await api.workspace.linkMeeting(id, eventId); setPicking(false); onChanged() } finally { setBusy(false) }
+    try {
+      for (const key of chosen) {
+        // "gmail:<serverId>:<threadId>" is a search hit; bring it in first unless it is already stored
+        let id = key
+        if (key.startsWith('gmail:')) {
+          const [, serverId, threadId] = key.split(':')
+          const hit = mail?.hits.find((h) => h.serverId === serverId && h.threadId === threadId)
+          id = hit?.messageId ?? (await api.workspace.importMail(serverId!, threadId!)).messageId
+        }
+        await api.workspace.linkMeeting(id, eventId)
+      }
+      setPicking(false); onChanged()
+    } finally { setBusy(false) }
   }
   const unlink = async (id: string) => { await api.workspace.unlinkMeeting(id, eventId); onChanged() }
   const match = (m: MessageView) => !q || `${m.title} ${m.from ?? ''} ${m.snippet}`.toLowerCase().includes(q.toLowerCase())
@@ -247,10 +275,34 @@ function RelatedMessages({ ctx, activeMessage, onOpenMessage, onChanged }: { ctx
       </ul>
       {picking && (
         <div className="card picker" role="group" aria-label="Link messages to this meeting">
-          <input aria-label="Search messages" placeholder="Search subject, sender or text" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
+          <input aria-label="Search messages" placeholder="Search your mail: words, from:name, subject:…" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
           {!data && <p className="muted small">Loading…</p>}
           {data && data.suggested.filter(match).length > 0 && <><div className="section-label">Likely</div><ul className="pick-list">{data.suggested.filter(match).map(row)}</ul></>}
-          {data && <><div className="section-label">Recent</div><ul className="pick-list">{data.recent.filter((m) => !suggestedIds.has(m.id)).filter((m) => q || m.importance !== 'ignore').filter(match).slice(0, 60).map(row)}</ul>{!q && <p className="muted small">Messages triaged as Ignore are hidden; search to find them.</p>}</>}
+          {q.trim().length >= 3 && (
+            <>
+              <div className="section-label">In Gmail{searching ? ' · searching…' : mail ? ` · ${mail.hits.length}` : ''}</div>
+              {mail && mail.hits.length === 0 && !searching && <p className="muted small">No Gmail threads match “{mail.q}”.</p>}
+              {mail?.errors.map((e) => <p key={e} className="muted small alert">{e}</p>)}
+              <ul className="pick-list">
+                {mail?.hits.filter((h) => !h.messageId || !related.some((m) => m.id === h.messageId)).map((h) => {
+                  const key = `gmail:${h.serverId}:${h.threadId}`
+                  return (
+                    <li key={key}>
+                      <label className="pick-row">
+                        <input type="checkbox" checked={chosen.has(key)} onChange={() => toggle(key)} />
+                        <span className="pick-text">
+                          <span className="truncate strong">{h.subject}{h.messages > 1 ? ` (${h.messages})` : ''}</span>
+                          <span className="muted small truncate">{h.from} · {fmtWhen(h.date)} · {h.account}</span>
+                          <span className="small clamp2">{h.snippet}</span>
+                        </span>
+                      </label>
+                    </li>
+                  )
+                })}
+              </ul>
+            </>
+          )}
+          {data && <><div className="section-label">{q.trim().length >= 3 ? 'Already in Weftotum' : 'Recent'}</div><ul className="pick-list">{data.recent.filter((m) => !suggestedIds.has(m.id)).filter((m) => q || m.importance !== 'ignore').filter(match).slice(0, 60).map(row)}</ul>{!q && <p className="muted small">Messages triaged as Ignore are hidden; search to find them.</p>}</>}
           <div className="row"><span className="spacer" /><button onClick={() => setPicking(false)}>Cancel</button><button className="primary" disabled={chosen.size === 0 || busy} onClick={() => void link()}>{busy ? 'Linking…' : `Link ${chosen.size || ''}`.trim()}</button></div>
         </div>
       )}

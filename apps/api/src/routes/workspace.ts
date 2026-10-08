@@ -2,8 +2,8 @@ import { eq } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { zValidator } from '@hono/zod-validator'
 import { z } from 'zod'
-import { AddLinkedTask, AddMessageTask, FollowupsFromNotes, SendReply, SourceGrouping, mcpServers, users, type Conversation, type FollowupsResult } from '@weftotum/schema'
-import { catalogEntry, chatConversation, gmailConversation, googleAccessToken, loadGoogleTokens, sendChatReply, sendGmailReply } from '@weftotum/mcp'
+import { AddLinkedTask, AddMessageTask, FollowupsFromNotes, ImportThread, type MailSearchHit, SendReply, SourceGrouping, mcpServers, users, type Conversation, type FollowupsResult } from '@weftotum/schema'
+import { catalogEntry, chatConversation, gmailConversation, gmailThreadItem, googleAccessToken, loadGoogleTokens, searchGmail, sendChatReply, sendGmailReply } from '@weftotum/mcp'
 import { CommitmentExtractor, MIN_CONFIDENCE, PRIORITY_VALUE, ReplyDrafter, proposeFollowups } from '@weftotum/agents'
 import type { Deps } from '../deps'
 import type { AppEnv } from '../auth/middleware'
@@ -96,6 +96,50 @@ export function workspaceRoutes(deps: Deps) {
         const view = await conversation(r)
         if (!view) return c.json({ error: `conversations are not available for ${catalogEntry(r.server.catalogSlug ?? '')?.name ?? 'this connector'} yet` }, 501)
         return c.json(view)
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 502)
+      }
+    })
+    /** Search every connected Gmail account (all mail, Gmail query syntax), not just what has synced. */
+    .get('/search/mail', zValidator('query', z.object({ q: z.string().trim().min(2).max(300) })), async (c) => {
+      const user = c.get('user')
+      const { q } = c.req.valid('query')
+      const graph = deps.graphFor(user.id)
+      const conns = (await deps.db.select().from(mcpServers).where(eq(mcpServers.userId, user.id))).filter((s) => s.catalogSlug === 'gmail' && s.status === 'connected')
+      const hits: MailSearchHit[] = []
+      const errors: { account: string; error: string }[] = []
+      await Promise.all(conns.map(async (s) => {
+        try {
+          const token = await googleAccessToken(deps.vault, user.id, s.id)
+          if (!token) throw new Error('needs to sign in again')
+          for (const h of await searchGmail({ token, query: q, max: 10 })) {
+            hits.push({ ...h, serverId: s.id, account: s.label, messageId: await graph.findMessageByThread(s.id, h.threadId) })
+          }
+        } catch (err) { errors.push({ account: s.label, error: err instanceof Error ? err.message : String(err) }) }
+      }))
+      hits.sort((a, b) => b.date.localeCompare(a.date))
+      return c.json({ hits, errors })
+    })
+    /** Bring one Gmail thread into Weftotum (as a message) so it can be linked or turned into tasks. */
+    .post('/import/mail', zValidator('json', ImportThread), async (c) => {
+      const user = c.get('user')
+      const { serverId, threadId } = c.req.valid('json')
+      const [s] = await deps.db.select().from(mcpServers).where(eq(mcpServers.id, serverId)).limit(1)
+      if (!s || s.userId !== user.id || s.catalogSlug !== 'gmail') return c.json({ error: 'Gmail connection not found' }, 404)
+      const graph = deps.graphFor(user.id)
+      const existing = await graph.findMessageByThread(s.id, threadId)
+      if (existing) return c.json({ messageId: existing })
+      const token = await googleAccessToken(deps.vault, user.id, s.id)
+      if (!token) return c.json({ error: 'this connection needs to sign in again' }, 409)
+      try {
+        const item = await gmailThreadItem({ token, threadId, account: s.label })
+        if (!item?.meta) return c.json({ error: 'thread is empty' }, 404)
+        const messageId = await graph.upsertMessage({
+          serverId: s.id, source: 'gmail', threadKey: item.meta.threadKey, externalId: item.externalId, observedAt: item.observedAt,
+          url: item.externalUrl, subject: item.meta.subject, from: item.meta.from, snippet: item.meta.snippet,
+        })
+        await deps.audit(user.id, 'user', 'message.imported', messageId, { threadId })
+        return c.json({ messageId }, 201)
       } catch (err) {
         return c.json({ error: err instanceof Error ? err.message : String(err) }, 502)
       }

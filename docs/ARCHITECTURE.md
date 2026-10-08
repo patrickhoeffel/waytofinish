@@ -140,7 +140,9 @@ lists every task from the message.
 (`about`, message -> event), from either side: "Link messages…" on the meeting (searchable, likely
 ones first: from attendees, or sharing words with the title) or "Link to meeting" on the message
 (likely meetings first, then upcoming). Linked messages are listed on the meeting and open in its
-workspace for reading and replying.
+workspace for reading and replying. The picker also searches Gmail itself (every connected account,
+all mail, Gmail query syntax), so threads older than the sync window can be linked; picking one
+brings it into Weftotum first.
 
 **Deleting.** Any task can be deleted after an inline confirmation. A meeting takes its prep and
 follow-ups with it and the event is marked dismissed, so sync never recreates it. Only meetings on

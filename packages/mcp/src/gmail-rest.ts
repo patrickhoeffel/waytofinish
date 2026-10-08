@@ -99,22 +99,60 @@ export async function gmailViaRest(o: { token: string; since: Date | null; max: 
 
   const items: FetchedItem[] = []
   for (const { id } of threads) {
-    const t = await get<{ id: string; messages?: RawMessage[] }>(fetchFn, o.token, `${BASE}/threads/${encodeURIComponent(id)}?format=full`)
-    const messages = (t.messages ?? []).map(toMcpShape)
-    const last = messages.at(-1)
-    if (!last) continue
-    // Bulk-mail markers on the newest message: an unsubscribe header or a bulk/list precedence
-    const lastRaw = t.messages?.at(-1)
-    const hdr = (n: string) => lastRaw?.payload?.headers?.find((x) => x.name.toLowerCase() === n)?.value ?? ''
-    const bulk = !!hdr('list-unsubscribe') || /^(bulk|list|junk)$/i.test(hdr('precedence').trim())
-    items.push({
-      externalId: `${t.id}:${last.id}`,
-      externalUrl: `https://mail.google.com/mail/${o.account ? `?authuser=${encodeURIComponent(o.account)}` : ''}#all/${t.id}`,
-      observedAt: last.date || new Date().toISOString(),
-      text: renderThread({ id: t.id, messages }),
-      raw: { threadId: t.id, messageIds: messages.map((m) => m.id), labels: last.labelIds, via: 'gmail-api' },
-      meta: { threadKey: t.id, subject: last.subject || messages[0]?.subject || '', from: last.sender, snippet: snippetOf(last.plaintextBody), labels: last.labelIds, bulk, fromEmail: addressOf(last.sender) },
-    })
+    const item = await gmailThreadItem({ token: o.token, threadId: id, ...(o.account ? { account: o.account } : {}), fetchFn })
+    if (item) items.push(item)
   }
   return items
+}
+
+/** One Gmail thread as an ingestion item (the same shape the sync produces). */
+export async function gmailThreadItem(o: { token: string; threadId: string; account?: string; fetchFn?: FetchLike }): Promise<FetchedItem | null> {
+  const fetchFn = o.fetchFn ?? fetch
+  const t = await get<{ id: string; messages?: RawMessage[] }>(fetchFn, o.token, `${BASE}/threads/${encodeURIComponent(o.threadId)}?format=full`)
+  const messages = (t.messages ?? []).map(toMcpShape)
+  const last = messages.at(-1)
+  if (!last) return null
+  // Bulk-mail markers on the newest message: an unsubscribe header or a bulk/list precedence
+  const lastRaw = t.messages?.at(-1)
+  const hdr = (n: string) => lastRaw?.payload?.headers?.find((x) => x.name.toLowerCase() === n)?.value ?? ''
+  const bulk = !!hdr('list-unsubscribe') || /^(bulk|list|junk)$/i.test(hdr('precedence').trim())
+  return {
+    externalId: `${t.id}:${last.id}`,
+    externalUrl: `https://mail.google.com/mail/${o.account ? `?authuser=${encodeURIComponent(o.account)}` : ''}#all/${t.id}`,
+    observedAt: last.date || new Date().toISOString(),
+    text: renderThread({ id: t.id, messages }),
+    raw: { threadId: t.id, messageIds: messages.map((m) => m.id), labels: last.labelIds, via: 'gmail-api' },
+    meta: { threadKey: t.id, subject: last.subject || messages[0]?.subject || '', from: last.sender, snippet: snippetOf(last.plaintextBody), labels: last.labelIds, bulk, fromEmail: addressOf(last.sender) },
+  }
+}
+
+export type MailHit = { threadId: string; subject: string; from: string; date: string; snippet: string; messages: number }
+
+/**
+ * Searches one Gmail account with Gmail's own query syntax (words, from:, subject:, before:/after:),
+ * across all mail, not only what Weftotum has synced. Metadata only, so it is quick.
+ */
+export async function searchGmail(o: { token: string; query: string; max?: number; fetchFn?: FetchLike }): Promise<MailHit[]> {
+  const fetchFn = o.fetchFn ?? fetch
+  const u = new URL(`${BASE}/threads`)
+  u.searchParams.set('q', o.query)
+  u.searchParams.set('maxResults', String(Math.min(o.max ?? 10, 25)))
+  const { threads = [] } = await get<{ threads?: { id: string; snippet?: string }[] }>(fetchFn, o.token, u.toString())
+  return Promise.all(threads.map(async (th) => {
+    const m = new URL(`${BASE}/threads/${encodeURIComponent(th.id)}`)
+    m.searchParams.set('format', 'metadata')
+    for (const h of ['Subject', 'From', 'Date']) m.searchParams.append('metadataHeaders', h)
+    const t = await get<{ messages?: RawMessage[] }>(fetchFn, o.token, m.toString())
+    const msgs = t.messages ?? []
+    const first = msgs[0], last = msgs.at(-1)
+    const h = (x: RawMessage | undefined, n: string) => x?.payload?.headers?.find((y) => y.name.toLowerCase() === n)?.value ?? ''
+    return {
+      threadId: th.id,
+      subject: h(first, 'subject') || '(no subject)',
+      from: h(last, 'from'),
+      date: last?.internalDate ? new Date(Number(last.internalDate)).toISOString() : h(last, 'date'),
+      snippet: (th.snippet ?? last?.snippet ?? '').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&'),
+      messages: msgs.length,
+    }
+  }))
 }
