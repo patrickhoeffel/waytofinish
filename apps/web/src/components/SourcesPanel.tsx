@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { SourceGroup, SourceGrouping, Tier } from '@weftotum/schema'
+import { Link } from 'react-router'
 import { api } from '../api'
 import { ConnectorIcon } from './ConnectorIcon'
 import { Icon } from './Icon'
@@ -82,6 +83,7 @@ export function SourcesPanel(p: PanelProps) {
         {(p.grouping === 'project' || p.grouping === 'tag') && groups && (
           <ul className="groups">{top.map((g) => <Group key={g.key} g={g} ctx={ctx} chipLabel={g.label} />)}</ul>
         )}
+        {p.grouping === 'tag' && groups && <NewTag onCreated={ctx.reload} />}
       </div>
     </section>
   )
@@ -190,4 +192,31 @@ function byAccount(groups: SourceGroup[]) {
     else out.push({ account: a, items: [g] })
   }
   return out
+}
+
+/** Create a tag right from the Tags view; the full tag settings live on the Senders page. */
+function NewTag({ onCreated }: { onCreated: () => void }) {
+  const [name, setName] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const create = async () => {
+    if (!name.trim()) return
+    setBusy(true); setError(null)
+    try { await api.triage.createTag(name.trim()); setName(''); onCreated() }
+    catch (e) { setError(e instanceof Error ? e.message.replace(/^API \d+: /, '') : String(e)) }
+    finally { setBusy(false) }
+  }
+  return (
+    <div className="new-tag">
+      <form className="row" onSubmit={(e) => { e.preventDefault(); void create() }}>
+        <input aria-label="New tag name" placeholder="New tag" maxLength={40} value={name} onChange={(e) => setName(e.target.value)} />
+        <button type="submit" disabled={!name.trim() || busy}>Add tag</button>
+      </form>
+      <div className="row between small">
+        <span className="muted">Tag messages from their tags menu.</span>
+        <Link to="/triage#tags" className="small">Manage tags</Link>
+      </div>
+      {error && <p className="small alert" role="alert">{error}</p>}
+    </div>
+  )
 }

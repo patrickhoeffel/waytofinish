@@ -216,3 +216,14 @@ test('workspace target groups are collapsible and remember their state', async (
   await page.getByRole('radiogroup', { name: 'Workspace view' }).getByRole('radio', { name: 'Project' }).click()
   await expect(page.locator('.col-workspace').getByText(title)).toBeVisible()
 })
+
+test('add a tag from the Tags view', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  await page.getByRole('radiogroup', { name: 'Group sources by' }).getByRole('radio', { name: 'Tags' }).click()
+  const name = `Board ${Date.now() % 10000}`
+  await page.getByLabel('New tag name').fill(name)
+  await page.getByRole('button', { name: 'Add tag' }).click()
+  await expect(page.locator('.col-sources').getByText(name, { exact: true })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Manage tags' })).toHaveAttribute('href', '/triage#tags')
+})

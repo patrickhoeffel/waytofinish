@@ -42,7 +42,7 @@ export function TriagePage() {
 
   const load = () => {
     api.triage.senders().then((s) => { setSenders(s); setError(null) }, (e) => { setSenders([]); setError(errText(e)) })
-    api.triage.tags().then(setTags, () => setTags([]))
+    api.triage.tags().then((t) => { setTags(t); if (window.location.hash === '#tags') setTimeout(() => document.getElementById('tags')?.scrollIntoView(), 0) }, () => setTags([]))
   }
   useEffect(load, [])
 
@@ -118,7 +118,7 @@ export function TriagePage() {
         ))}
       </ul>
 
-      <h3 style={{ marginTop: 32 }}>Tags</h3>
+      <h3 id="tags" style={{ marginTop: 32, scrollMarginTop: 72 }}>Tags</h3>
       <p className="muted">Folders the classifier fills from each message's source, sender, time and content. Rename, recolour or add your own.</p>
       <form className="row" onSubmit={(e) => { e.preventDefault(); if (!newTag.trim()) return; void api.triage.createTag(newTag.trim()).then(() => { setNewTag(''); load() }, (err) => setError(errText(err))) }}>
         <input aria-label="New tag" placeholder="New tag" value={newTag} onChange={(e) => setNewTag(e.target.value)} />
