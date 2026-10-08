@@ -92,6 +92,16 @@ describe('extractLinks', () => {
       { url: 'https://example.com/unsubscribe?u=9', label: 'Unsubscribe', provider: 'web', actionable: true },
     ])
   })
+  it('drops footer boilerplate but keeps the report link', () => {
+    const html = `<a href="https://lookerstudio.google.com/reporting/abc">Google Analytics for His Healing Light</a>
+      <a href="https://policies.google.com/privacy">Google Privacy Policy</a>
+      <a href="https://lookerstudio.google.com/legal">Data Studio Terms of Service</a>
+      <a href="https://example.org/terms">Google Terms of Service</a>
+      <a href="https://example.org/view">View this email in your browser</a>
+      <a href="https://www.linkedin.com/">LinkedIn</a>`
+    expect(extractLinks({ html }).map((l) => l.label)).toEqual(['Google Analytics for His Healing Light'])
+  })
+
   it('drops known open/click beacons', () => {
     expect(extractLinks({ text: 'https://list-manage.com/track/open.php?u=1 https://ct.sendgrid.net/ls/click?x=1' })).toEqual([])
   })

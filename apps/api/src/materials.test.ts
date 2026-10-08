@@ -49,7 +49,7 @@ describe('/api/workspace materials', () => {
       } }] })
     })
     const r = (await (await call('POST', '/api/workspace/inventory/backfill')).json()) as { messages: number; documents: number; errors: string[] }
-    expect(r).toEqual({ messages: 1, documents: 2, errors: [] })
+    expect(r).toEqual({ messages: 1, documents: 2, pruned: 0, errors: [] })
     expect(urls[0]).toContain('/threads/T1?format=full')
     const docs = (await (await call('GET', `/api/workspace/messages/${messageId}/documents`)).json()) as { id: string; kind: string; name: string; url: string | null }[]
     expect(docs.map((d) => [d.kind, d.name])).toEqual([['file', 'Pack "Q1".pdf'], ['link', 'docs.google.com / edit']])

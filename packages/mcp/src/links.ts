@@ -84,6 +84,14 @@ function isTracking(u: URL, label: string): boolean {
   return false
 }
 
+/**
+ * Footer boilerplate every newsletter and notice carries: legal pages, preference centres, "view in
+ * browser", app stores and social profiles. Not material anyone needs to read for a meeting.
+ */
+const BOILERPLATE_LABEL = /^(privacy( policy| notice| statement)?|(google |data studio |[\w.]+ )?(terms( of (service|use))?|privacy policy)|cookie (policy|settings)|legal|help( cent(er|re))?|support|contact us|about us|view (this )?(email |message )?(in|on) (your )?(a )?(web )?browser|view online|web version|manage (your )?(email )?(preferences|subscriptions?|notifications)|(email |notification )?(preferences|settings)|update (your )?preferences|download (on|from) the app store|get it on google play|app store|google play|facebook|twitter|x|linkedin|instagram|youtube|tiktok|follow us( on \w+)?|forward to a friend)$/i
+const BOILERPLATE_URL = /^https:\/\/(policies\.google\.com|www\.google\.com\/(intl\/[^/]+\/)?policies|support\.google\.com|(www\.)?(facebook|twitter|x|linkedin|instagram|youtube|tiktok)\.com\/?$|apps\.apple\.com|play\.google\.com\/store)|\/(privacy|privacy-policy|terms|terms-of-service|tos|legal|cookie-policy)\/?$/i
+export const isBoilerplate = (url: string, label: string) => BOILERPLATE_LABEL.test(label.trim()) || BOILERPLATE_URL.test(url)
+
 const decode = (s: string) => s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&nbsp;/g, ' ')
 
 function readableLabel(url: string, anchor: string | null): string {
@@ -104,7 +112,7 @@ export function extractLinks(o: { text?: string | null; html?: string | null }):
     if (!url) return
     const u = new URL(url)
     const label = readableLabel(url, anchor ? decode(anchor.replace(/<[^>]+>/g, '')) : null)
-    if (isTracking(u, anchor ?? '')) return
+    if (isTracking(u, anchor ?? '') || isBoilerplate(url, label)) return
     if (found.has(url)) {
       // Prefer an anchor-text label over a derived one
       if (anchor && !/^https?:/i.test(anchor)) found.set(url, { ...found.get(url)!, label })

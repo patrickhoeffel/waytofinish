@@ -205,7 +205,7 @@ export function workspaceRoutes(deps: Deps) {
       const tokens = new Map<string, Promise<string | null>>()
       const tokenFor = (id: string) => { if (!tokens.has(id)) tokens.set(id, googleAccessToken(deps.vault, user.id, id).catch(() => null)); return tokens.get(id)! }
       const queue = (await graph.recentMessages({ source: 'gmail', since, limit: 150 })).filter((m) => m.serverId && servers.some((s) => s.id === m.serverId))
-      const result = { messages: 0, documents: 0, errors: [] as string[] }
+      const result = { messages: 0, documents: 0, pruned: await graph.pruneBoilerplateDocuments(), errors: [] as string[] }
       const worker = async () => {
         for (let m = queue.shift(); m; m = queue.shift()) {
           try {

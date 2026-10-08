@@ -1,6 +1,6 @@
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import type { Db } from '@weftotum/db'
-import { asGoogleAccount, extractLinks, isJoinProvider, type FetchedAttachment, type FoundLink } from '@weftotum/mcp'
+import { asGoogleAccount, extractLinks, isBoilerplate, isJoinProvider, type FetchedAttachment, type FoundLink } from '@weftotum/mcp'
 import { commitments, edges, mcpServers, nodes, type CommitmentStatus, type DocProvider, type DocumentView } from '@weftotum/schema'
 import type { Graph } from './index'
 
@@ -58,6 +58,23 @@ export class Materials {
    * Stores what a message carries. Re-ingesting the same thread adds only what is new; a file sent
    * again in a later message (same name and size) is the same document. Returns how many were new.
    */
+  /**
+   * Removes stored links that the extractor now treats as footer boilerplate (legal pages, preference
+   * centres, social profiles). Links you opened are kept. Returns how many were removed.
+   */
+  async pruneBoilerplate(): Promise<number> {
+    const links = await this.db.select({ id: nodes.id, title: nodes.title, props: nodes.props }).from(nodes)
+      .where(and(eq(nodes.userId, this.userId), eq(nodes.kind, 'document'), sql`${nodes.props}->>'docKind' = 'link'`))
+    const drop = links.filter((l) => {
+      const p = l.props as DocProps
+      return !p.opened && !!p.url && (isBoilerplate(p.url, l.title) || !worthKeeping({ url: p.url, label: l.title, provider: p.provider as FoundLink['provider'], actionable: !!p.actionable }))
+    }).map((l) => l.id)
+    if (drop.length === 0) return 0
+    await this.db.delete(edges).where(and(eq(edges.userId, this.userId), inArray(edges.fromId, drop)))
+    await this.db.delete(nodes).where(and(eq(nodes.userId, this.userId), inArray(nodes.id, drop)))
+    return drop.length
+  }
+
   async store(messageId: string, o: { serverId: string | null; attachments?: FetchedAttachment[] | undefined; links?: FoundLink[] | undefined }): Promise<number> {
     type Want = { key: string; title: string; props: DocProps }
     const want: Want[] = []

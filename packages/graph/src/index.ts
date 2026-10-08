@@ -814,6 +814,7 @@ export class Graph {
   // ---- materials (see materials.ts) ----
 
   /** Stores a message's attachments and links as documents. Returns how many were new. */
+  pruneBoilerplateDocuments(): Promise<number> { return this.materials.pruneBoilerplate() }
   storeDocuments(messageId: string, o: Parameters<Materials['store']>[1]): Promise<number> { return this.materials.store(messageId, o) }
   documentsForMessage(messageId: string): Promise<DocumentView[]> { return this.materials.forMessage(messageId) }
   materialsForEvent(eventId: string): Promise<DocumentView[]> { return this.materials.forEvent(eventId) }
