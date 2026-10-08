@@ -136,6 +136,18 @@ missed, skipping titles already there). They link `mentioned_in` and `follows_up
 Reply here and Open in source work from the task, the row shows "re: <subject>", and the workspace
 lists every task from the message.
 
+**Event context (automatic).** After every mail, chat and calendar sync, messages are scored against
+meetings from 12 days back to 3 weeks ahead (`packages/graph/src/context.ts`). Evidence: the sender is
+invited (weak for colleagues on big meetings), a title word in the subject (full) or body (half), a
+title word embedded in the sender's address or domain (cyndy**hhlm**@), an acronym spelled out ("His
+Healing Light Ministries" → HHLM), a matching tag, the meeting's weekday mentioned, and, once other
+material from the same sender is linked, coherence. Years, your own name and organisation, words shared
+by three or more meeting series, role mailboxes (board@) and calendar notices count for little or
+nothing. A message links automatically only to its single best meeting (the nearest instance for a
+series), at score 4 or more and clearly ahead of any other meeting; 2–4 is a suggestion. Automatic
+links show their reason with Keep and Undo; Undo is remembered so it never comes back. Works for
+meetings with no invite or attendees.
+
 **Messages linked to meetings.** An email thread or chat message can be linked to a meeting
 (`about`, message -> event), from either side: "Link messages…" on the meeting (searchable, likely
 ones first: from attendees, or sharing words with the title) or "Link to meeting" on the message

@@ -244,21 +244,12 @@ function RelatedMessages({ ctx, activeMessage, onOpenMessage, onChanged }: { ctx
   const [busy, setBusy] = useState(false)
   const [mail, setMail] = useState<{ q: string; hits: MailSearchHit[]; errors: string[] } | null>(null)
   const [searching, setSearching] = useState(false)
-
-  // Search Gmail itself (all mail, every connected account) as you type, so older or unsynced
-  // threads can be linked too. Debounced; plain words or Gmail syntax (from:, subject:, after:).
-  useEffect(() => {
-    if (!picking || q.trim().length < 3) { setMail(null); return }
-    const term = q.trim()
-    const t = setTimeout(() => {
-      setSearching(true)
-      api.workspace.searchMail(term)
-        .then((r) => setMail({ q: term, hits: r.hits, errors: r.errors.map((e) => `${e.account}: ${e.error}`) }), (e) => setMail({ q: term, hits: [], errors: [errText(e)] }))
-        .finally(() => setSearching(false))
-    }, 450)
-    return () => clearTimeout(t)
-  }, [q, picking])
-
+  // Likely material is shown without opening the picker
+  useEffect(() => { api.workspace.meetingMessages(eventId).then(setData, () => setData(null)) }, [eventId, related.length])
+  const keep = async (id: string) => { await api.workspace.linkMeeting(id, eventId); onChanged() }
+  const linkOne = async (id: string) => { await api.workspace.linkMeeting(id, eventId); onChanged() }
+  const groups = (['before', 'during', 'after'] as const).map((w) => ({ w, items: related.filter((m) => (m.link?.when ?? 'before') === w) })).filter((g) => g.items.length)
+  const label = { before: 'Before the meeting', during: 'During', after: 'After the meeting' }
   const openPicker = () => { setPicking(true); setChosen(new Set()); setQ(''); api.workspace.meetingMessages(eventId).then(setData, () => setData({ linked: [], suggested: [], recent: [] })) }
   const toggle = (id: string) => setChosen((c) => { const n = new Set(c); if (n.has(id)) n.delete(id); else n.add(id); return n })
   const link = async () => {
@@ -298,18 +289,42 @@ function RelatedMessages({ ctx, activeMessage, onOpenMessage, onChanged }: { ctx
         <span className="section-label">Related messages{related.length ? ` · ${related.length}` : ''}</span>
         <button className="small" onClick={() => (picking ? setPicking(false) : openPicker())}>{picking ? 'Close' : 'Link messages…'}</button>
       </div>
-      <ul className="messages flush">
-        {related.map((m) => (
-          <li key={m.id} className="row">
-            <button className={`message${activeMessage === m.id ? ' selected' : ''}`} style={{ flex: 1 }} onClick={() => onOpenMessage(m.id)}>
-              <span className="truncate">{m.title}</span>
-              <span className="muted small truncate">{m.from ?? m.system.label} · {fmtWhen(m.observedAt)}</span>
-            </button>
-            <button className="icon" aria-label={`Unlink ${m.title}`} title="Unlink from this meeting" onClick={() => void unlink(m.id)}><Icon name="x" size={12} /></button>
-          </li>
-        ))}
-        {related.length === 0 && !picking && <li className="muted small">None yet. Link the emails and chats this meeting is about.</li>}
-      </ul>
+      {groups.map((g) => (
+        <div key={g.w}>
+          <div className="when-label small muted">{label[g.w]}</div>
+          <ul className="messages flush">
+            {g.items.map((m) => (
+              <li key={m.id} className="row related-row">
+                <button className={`message${activeMessage === m.id ? ' selected' : ''}`} style={{ flex: 1, minWidth: 0 }} onClick={() => onOpenMessage(m.id)}>
+                  <span className="truncate">{m.title}</span>
+                  <span className="muted small truncate">{m.from ?? m.system.label} · {fmtWhen(m.observedAt)}</span>
+                  {m.link?.by === 'auto' && <span className="small auto-reason truncate" title={m.link.reason ?? undefined}>Linked automatically{m.link.reason ? `: ${m.link.reason}` : ''}</span>}
+                </button>
+                {m.link?.by === 'auto' && <button className="icon" aria-label={`Keep ${m.title} linked`} title="Keep" onClick={() => void keep(m.id)}><Icon name="check" size={12} /></button>}
+                <button className="icon" aria-label={`${m.link?.by === 'auto' ? 'Undo' : 'Unlink'} ${m.title}`} title={m.link?.by === 'auto' ? 'Undo: not about this meeting' : 'Unlink from this meeting'} onClick={() => void unlink(m.id)}><Icon name="x" size={12} /></button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+      {related.length === 0 && !picking && !(data?.suggested.length) && <p className="muted small">Nothing yet. Material for this meeting links here as it arrives, or link it yourself.</p>}
+      {!picking && data && data.suggested.length > 0 && (
+        <div>
+          <div className="when-label small muted">Might be related</div>
+          <ul className="messages flush">
+            {data.suggested.map((m) => (
+              <li key={m.id} className="row related-row">
+                <button className="message" style={{ flex: 1, minWidth: 0 }} onClick={() => onOpenMessage(m.id)}>
+                  <span className="truncate">{m.title}</span>
+                  <span className="muted small truncate">{m.from ?? m.system.label} · {fmtWhen(m.observedAt)}</span>
+                  {m.link?.reason && <span className="small muted truncate" title={m.link.reason}>{m.link.reason}</span>}
+                </button>
+                <button className="small" onClick={() => void linkOne(m.id)}>Link</button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {picking && (
         <div className="card picker" role="group" aria-label="Link messages to this meeting">
           <input aria-label="Search messages" placeholder="Search your mail: words, from:name, subject:…" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
@@ -361,8 +376,8 @@ function MeetingLinks({ messageId, onSelectTask, onChanged }: { messageId: strin
       {data.linked.map((m) => (
         <span key={m.eventId} className="chip">
           <Icon name="calendar" size={12} />
-          <button className="link small" onClick={() => m.taskId && onSelectTask(m.taskId)}>{m.title} · {fmtWhen(m.start)}</button>
-          <button aria-label={`Unlink from ${m.title}`} onClick={() => void unlink(m.eventId)}><Icon name="x" size={11} /></button>
+          <button className="link small" onClick={() => m.taskId && onSelectTask(m.taskId)} title={m.by === 'auto' && m.reason ? `Linked automatically: ${m.reason}` : undefined}>{m.title} · {fmtWhen(m.start)}{m.by === 'auto' ? ' · auto' : ''}</button>
+          <button aria-label={`${m.by === 'auto' ? 'Undo link to' : 'Unlink from'} ${m.title}`} onClick={() => void unlink(m.eventId)}><Icon name="x" size={11} /></button>
         </span>
       ))}
       {data.linked.length === 0 && data.suggested[0] && (

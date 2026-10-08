@@ -113,6 +113,8 @@ export const SyncResult = z.object({
   prepProposed: z.number().int().optional(),
   /** Messages the triage classifier settled during this sync */
   triaged: z.number().int().optional(),
+  /** Messages linked to meetings automatically on this sync */
+  contextLinked: z.number().int().optional(),
   /** Items skipped before extraction because triage says they do not matter */
   ignored: z.number().int().optional(),
 })
@@ -238,6 +240,8 @@ export const MessageView = z.object({
   importance: Tier.nullable().optional(),
   tags: z.array(z.object({ id: z.uuid(), name: z.string(), color: z.string().nullable() })).optional(),
   senderTier: Tier.nullable().optional(),
+  /** When listed as a meeting's context: how it got linked, why, and when it arrived relative to the meeting */
+  link: z.object({ by: z.enum(['user', 'auto']), reason: z.string().nullable(), when: z.enum(['before', 'during', 'after']) }).optional(),
 })
 export type MessageView = z.infer<typeof MessageView>
 
@@ -437,7 +441,7 @@ export const AddMessageTask = z.object({
 export type AddMessageTask = z.infer<typeof AddMessageTask>
 
 // ---- Linking messages and meetings ----
-export const MeetingRef = z.object({ eventId: z.uuid(), taskId: z.uuid().nullable(), title: z.string(), start: z.string() })
+export const MeetingRef = z.object({ eventId: z.uuid(), taskId: z.uuid().nullable(), title: z.string(), start: z.string(), by: z.enum(['user', 'auto']).optional(), reason: z.string().nullable().optional() })
 export type MeetingRef = z.infer<typeof MeetingRef>
 export const MessageMeetings = z.object({
   linked: z.array(MeetingRef),

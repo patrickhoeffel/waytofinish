@@ -111,6 +111,9 @@ export async function syncConnection(o: {
     }
   }
 
+  // New mail and chat may belong to an upcoming or recent meeting (tags from triage help, so after it)
+  try { result.contextLinked = await graph.autoLinkContext() } catch (err) { result.errors.push(`context: ${err instanceof Error ? err.message : String(err)}`) }
+
   // Triage problems do not hold back the sync cursor; ingestion problems do
   if (ingestErrors === 0) {
     await o.db.update(mcpServers).set({ lastSyncedAt: startedAt, updatedAt: new Date() }).where(eq(mcpServers.id, server.id))
@@ -165,6 +168,8 @@ export async function syncCalendar(o: {
   }
   result.skipped = await graph.retireMissingEvents(o.server.id, from, to, seen)
   await graph.completeEndedMeetings()
+  // New or moved meetings may have material already waiting in the inbox
+  try { result.contextLinked = await graph.autoLinkContext() } catch (err) { result.errors.push(`context: ${err instanceof Error ? err.message : String(err)}`) }
   // Prep failures do not hold back the calendar itself: the strip stays current either way
   const eventErrors = result.errors.length
   if (o.prepAgent) result.prepProposed = await proposePrep({ db: o.db, userId: o.userId, graph, agent: o.prepAgent, errors: result.errors })

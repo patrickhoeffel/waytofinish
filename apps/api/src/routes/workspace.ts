@@ -144,6 +144,8 @@ export function workspaceRoutes(deps: Deps) {
         return c.json({ error: err instanceof Error ? err.message : String(err) }, 502)
       }
     })
+    /** Link related messages to meetings now (also runs after every sync). */
+    .post('/context/relink', async (c) => c.json({ linked: await deps.graphFor(c.get('user').id).autoLinkContext() }))
     /** Meetings this message is linked to, likely ones, and upcoming meetings to pick from. */
     .get('/messages/:id/meetings', async (c) => {
       const r = await deps.graphFor(c.get('user').id).meetingsForMessage(c.req.param('id'))

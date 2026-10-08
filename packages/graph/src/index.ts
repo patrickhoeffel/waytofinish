@@ -1,6 +1,7 @@
 import { and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm'
 import type { Db } from '@weftotum/db'
 import { asGoogleAccount, catalogEntry } from '@weftotum/mcp'
+import { AUTO_LINK, SUGGEST, isCalendarNotice, scoreLink, words as contextWords, type ScoreEvent, type ScoreMessage, type ScoreOptions } from './context'
 import {
   commitments,
   edges,
@@ -684,7 +685,12 @@ export class Graph {
   async linkMessageToMeeting(messageId: string, meetingId: string): Promise<boolean> {
     const eventId = await this.eventIdFor(meetingId)
     if (!eventId || !(await this.getMessage(messageId))) return false
+    // Linking by hand (also "Keep" on an automatic link) makes it yours
+    await this.db.delete(edges).where(and(eq(edges.userId, this.userId), eq(edges.fromId, messageId), eq(edges.toId, eventId), eq(edges.relation, 'about')))
     await this.link(messageId, eventId, 'about', { by: 'user' })
+    const [n] = await this.db.select().from(nodes).where(eq(nodes.id, messageId)).limit(1)
+    const p = (n?.props ?? {}) as { rejectedEvents?: string[] }
+    if (p.rejectedEvents?.includes(eventId)) await this.db.update(nodes).set({ props: { ...(n!.props as object), rejectedEvents: p.rejectedEvents.filter((x) => x !== eventId) } }).where(eq(nodes.id, messageId))
     return true
   }
 
@@ -692,71 +698,182 @@ export class Graph {
     const eventId = await this.eventIdFor(meetingId)
     if (!eventId) return false
     await this.db.delete(edges).where(and(eq(edges.userId, this.userId), eq(edges.fromId, messageId), eq(edges.toId, eventId), eq(edges.relation, 'about')))
+    // Remember it, so automatic linking never puts it back
+    const [n] = await this.db.select().from(nodes).where(and(eq(nodes.id, messageId), eq(nodes.userId, this.userId))).limit(1)
+    if (n) {
+      const p = n.props as { rejectedEvents?: string[] }
+      const rejectedEvents = [...new Set([...(p.rejectedEvents ?? []), eventId])]
+      await this.db.update(nodes).set({ props: { ...(n.props as object), rejectedEvents } }).where(eq(nodes.id, messageId))
+    }
     return true
   }
 
-  /**
-   * For a message: the meetings it is linked to, likely ones (the sender is invited, the subject
-   * shares words with the meeting title, or they share a project), and upcoming meetings to pick from.
-   */
-  async meetingsForMessage(messageId: string, now = new Date()): Promise<MessageMeetings | null> {
+  // ---- event context: scoring, automatic links, suggestions ----
+
+  private async contextInputs() {
     const ws = await this.loadWorkspace()
-    const msg = ws.node(messageId)
-    if (!msg || msg.kind !== 'message') return null
-    const mp = msg.props as MessageProps
-    const ref = (ev: (typeof ws.events)[number]): MeetingRef => ({ eventId: ev.id, taskId: ws.into(ev.id, 'scheduled_as').find(ws.isLive) ?? null, title: ev.title, start: (ev.props as EventProps).start })
+    const [u] = await this.db.select({ tz: users.timezone }).from(users).where(eq(users.id, this.userId)).limit(1)
+    const tz = u?.tz ?? 'UTC'
+    const weekdayOf = (iso: string) => {
+      const d = new Date(iso)
+      const name = new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'short' }).format(d)
+      return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(name)
+    }
+    const aboutEdges = await this.db.select().from(edges).where(and(eq(edges.userId, this.userId), eq(edges.relation, 'about')))
+    const linkInfo = new Map(aboutEdges.map((e) => [`${e.fromId}|${e.toId}`, e.props as { by?: 'user' | 'auto'; reason?: string }]))
     const usable = ws.events.filter((ev) => { const p = ev.props as EventProps; return !p.cancelled && !p.dismissed && p.owned !== false && !p.allDay })
-    const linkedIds = new Set(ws.out(messageId, 'about'))
-    const linked = usable.filter((ev) => linkedIds.has(ev.id)).map(ref)
-    const from = now.getTime() - 2 * 86_400_000, to = now.getTime() + 21 * 86_400_000
-    const window = usable.filter((ev) => { const t = new Date((ev.props as EventProps).start).getTime(); return t >= from && t <= to && !linkedIds.has(ev.id) })
-    const sender = (mp.from ?? '').match(/<([^>]+)>/)?.[1]?.toLowerCase() ?? (mp.from?.includes('@') ? mp.from.toLowerCase() : null)
-    const subjectWords = meaningfulWords(`${msg.title} ${mp.snippet ?? ''}`)
-    const msgProjects = new Set(ws.into(messageId, 'mentioned_in').map((t) => ws.taskProject(t)?.id).filter(Boolean))
-    const scored = window.map((ev) => {
+    const evInput = (ev: (typeof ws.events)[number]): ScoreEvent => {
       const p = ev.props as EventProps
-      const reasons: string[] = []
-      let score = 0
-      if (sender && p.attendeeEmails?.includes(sender)) { score += 3; reasons.push('the sender is invited') }
-      const overlap = [...meaningfulWords(ev.title)].filter((w) => subjectWords.has(w))
-      if (overlap.length) { score += 1.5 * overlap.length; reasons.push(`mentions “${overlap.slice(0, 3).join(' ')}”`) }
-      const evTask = ws.into(ev.id, 'scheduled_as')[0]
-      const evProject = evTask ? ws.taskProject(evTask)?.id : undefined
-      if (evProject && msgProjects.has(evProject)) { score += 2; reasons.push('same project') }
-      return { ev, score, reason: reasons.join(', ') }
+      return { title: ev.title, start: p.start, end: p.end, attendeeEmails: p.attendeeEmails ?? [], organizer: p.organizer ?? null, weekday: weekdayOf(p.start) }
+    }
+    const msgInput = (id: string): ScoreMessage | null => {
+      const n = ws.node(id)
+      if (!n || n.kind !== 'message') return null
+      const p = n.props as MessageProps
+      return { subject: n.title, snippet: p.snippet ?? '', from: p.from, observedAt: p.observedAt, tags: ws.out(id, 'tagged').map((t) => ws.node(t)?.title ?? '').filter(Boolean) }
+    }
+    const rejected = (messageId: string) => new Set(((ws.node(messageId)?.props ?? {}) as { rejectedEvents?: string[] }).rejectedEvents ?? [])
+    const senderOf = (messageId: string) => ws.out(messageId, 'sent_by')[0] ?? null
+    // Your own name and organisations (from your account emails) say nothing about which meeting
+    const [me] = await this.db.select({ email: users.email, name: users.displayName }).from(users).where(eq(users.id, this.userId)).limit(1)
+    const conns = await this.db.select({ label: mcpServers.label }).from(mcpServers).where(eq(mcpServers.userId, this.userId))
+    const ownWords = new Set<string>()
+    for (const e of [me?.email, ...conns.map((c) => c.label)]) {
+      if (!e || !e.includes('@')) continue
+      const [loc, dom] = e.toLowerCase().split('@')
+      for (const w of contextWords(`${loc} ${(dom ?? '').split('.')[0]}`)) if (!/^(gmail|googlemail|outlook|hotmail|yahoo|icloud|msn)$/.test(w)) ownWords.add(w)
+    }
+    for (const w of contextWords(me?.name ?? '')) ownWords.add(w)
+    // Title words shared by several different meeting series barely tell them apart (instances of
+    // one recurring meeting share all their words, so they count once)
+    const seriesKey = (title: string) => [...contextWords(title)].sort().join(' ')
+    const seriesByWord = new Map<string, Set<string>>()
+    for (const ev of usable) for (const w of contextWords(ev.title)) seriesByWord.set(w, (seriesByWord.get(w) ?? new Set()).add(seriesKey(ev.title)))
+    const commonWords = new Set([...seriesByWord].filter(([, k]) => k.size >= 3).map(([w]) => w))
+    const opts = (extra: ScoreOptions = {}): ScoreOptions => ({ ownWords, commonWords, ...extra })
+    return { ws, usable, evInput, msgInput, linkInfo, rejected, senderOf, opts }
+  }
+
+  /**
+   * Links messages to meetings by themselves when the evidence is strong (score >= AUTO_LINK),
+   * marked as automatic so the user can Undo. Runs after syncs; cheap, no model. Messages triaged as
+   * Ignore and links the user removed before are left alone. Returns how many links it made.
+   */
+  async autoLinkContext(now = new Date()): Promise<number> {
+    const { ws, usable, evInput, msgInput, linkInfo, rejected, senderOf, opts } = await this.contextInputs()
+    const lo = now.getTime() - 12 * 86_400_000, hi = now.getTime() + 21 * 86_400_000
+    const events = usable.filter((ev) => { const t = new Date((ev.props as EventProps).start).getTime(); return t >= lo && t <= hi })
+    const inputs = new Map(events.map((ev) => [ev.id, evInput(ev)]))
+    const linkedSenders = new Map(events.map((ev) => [ev.id, new Set(ws.into(ev.id, 'about').map(senderOf).filter(Boolean))]))
+    const alreadyLinked = (msgId: string) => events.some((ev) => linkInfo.has(`${msgId}|${ev.id}`))
+    const candidates = ws.messages.filter((m) => {
+      const p = m.props as { importance?: string }
+      return p.importance !== 'ignore' && !alreadyLinked(m.id) && !isCalendarNotice(ws.node(m.id)?.title ?? '')
     })
-    const suggested = scored.filter((x) => x.score >= 1.5).sort((a, b) => b.score - a.score).slice(0, 3).map((x) => ({ ...ref(x.ev), reason: x.reason }))
+    let made = 0
+    // Two passes: strong matches first, then their senders' other material for the same meeting
+    for (let pass = 0; pass < 2; pass++) {
+      for (const m of candidates) {
+        if (alreadyLinked(m.id)) continue
+        const input = msgInput(m.id)
+        if (!input) continue
+        const sid = senderOf(m.id)
+        const no = rejected(m.id)
+        const scored = events
+          .filter((ev) => !no.has(ev.id))
+          .map((ev) => ({ ev, r: scoreLink(input, inputs.get(ev.id)!, opts({ senderAlreadyLinked: !!sid && linkedSenders.get(ev.id)!.has(sid) })) }))
+          .filter((x) => x.r.score > 0)
+          // Best first; for the same score, the meeting nearest after the message (the next instance of a series)
+          .sort((a, b) => b.r.score - a.r.score || Math.abs(new Date((a.ev.props as EventProps).start).getTime() - new Date(input.observedAt).getTime()) - Math.abs(new Date((b.ev.props as EventProps).start).getTime() - new Date(input.observedAt).getTime()))
+        const best = scored[0]
+        if (!best || best.r.score < AUTO_LINK) continue
+        // Only when it clearly belongs to one meeting: ignore other instances of the same series
+        const sameSeries = (x: typeof best) => [...contextWords(x.ev.title)].sort().join(' ') === [...contextWords(best.ev.title)].sort().join(' ')
+        const rival = scored.slice(1).find((x) => !sameSeries(x))
+        if (rival && rival.r.score > best.r.score - 1.5) continue
+        await this.link(m.id, best.ev.id, 'about', { by: 'auto', score: best.r.score, reason: best.r.reasons.join(', ') })
+        linkInfo.set(`${m.id}|${best.ev.id}`, { by: 'auto', reason: best.r.reasons.join(', ') })
+        if (sid) linkedSenders.get(best.ev.id)!.add(sid)
+        made++
+      }
+    }
+    return made
+  }
+
+  /** Removes every automatic link (yours stay); used when the linking rules change. */
+  async clearAutoLinks(): Promise<number> {
+    const rows = await this.db.delete(edges).where(and(eq(edges.userId, this.userId), eq(edges.relation, 'about'), sql`${edges.props}->>'by' = 'auto'`)).returning()
+    return rows.length
+  }
+
+  /** For a message: meetings it is linked to (how and why), likely ones, and upcoming ones to pick from. */
+  async meetingsForMessage(messageId: string, now = new Date()): Promise<MessageMeetings | null> {
+    const { ws, usable, evInput, msgInput, linkInfo, rejected, senderOf, opts } = await this.contextInputs()
+    const m = msgInput(messageId)
+    if (!m) return null
+    const ref = (ev: (typeof ws.events)[number]): MeetingRef => {
+      const li = linkInfo.get(`${messageId}|${ev.id}`)
+      return { eventId: ev.id, taskId: ws.into(ev.id, 'scheduled_as').find(ws.isLive) ?? null, title: ev.title, start: (ev.props as EventProps).start, ...(li ? { by: li.by ?? 'user', reason: li.reason ?? null } : {}) }
+    }
+    const linked = usable.filter((ev) => linkInfo.has(`${messageId}|${ev.id}`)).map(ref)
+    const from = now.getTime() - 12 * 86_400_000, to = now.getTime() + 21 * 86_400_000
+    const window = usable.filter((ev) => { const t = new Date((ev.props as EventProps).start).getTime(); return t >= from && t <= to && !linkInfo.has(`${messageId}|${ev.id}`) })
+    const sid = senderOf(messageId)
+    const no = rejected(messageId)
+    const suggested = window
+      .filter((ev) => !no.has(ev.id))
+      .map((ev) => ({ ev, r: scoreLink(m, evInput(ev), opts({ senderAlreadyLinked: !!sid && ws.into(ev.id, 'about').some((x) => senderOf(x) === sid) })) }))
+      .filter((x) => x.r.score >= SUGGEST)
+      .sort((a, b) => b.r.score - a.r.score)
+      .slice(0, 3)
+      .map((x) => ({ ...ref(x.ev), reason: x.r.reasons.join(', ') }))
     const upcoming = window.filter((ev) => new Date((ev.props as EventProps).start).getTime() >= now.getTime() - 3_600_000)
       .sort((a, b) => (a.props as EventProps).start.localeCompare((b.props as EventProps).start)).slice(0, 60).map(ref)
     return { linked, suggested, upcoming }
   }
 
-  /**
-   * For a meeting: linked messages, likely ones (from attendees, or sharing words with the title),
-   * and recent messages to pick from.
-   */
+  /** For a meeting: linked messages (how, why, before/after), likely ones, and recent ones to pick from. */
   async messagesForMeeting(meetingId: string): Promise<MeetingMessages | null> {
     const eventId = await this.eventIdFor(meetingId)
     if (!eventId) return null
-    const ws = await this.loadWorkspace()
-    const ev = ws.node(eventId)
+    const { ws, usable, evInput, msgInput, linkInfo, rejected, senderOf, opts } = await this.contextInputs()
+    const ev = usable.find((x) => x.id === eventId) ?? ws.events.find((x) => x.id === eventId)
     if (!ev) return null
-    const p = ev.props as EventProps
-    const linkedIds = new Set(ws.into(eventId, 'about'))
-    const views = ws.messages.map((m) => ({ m, v: ws.messageView(m.id)! })).filter(({ v }) => !!v)
-    const linked = views.filter(({ m }) => linkedIds.has(m.id)).map(({ v }) => v)
-    const titleWords = meaningfulWords(ev.title)
-    const attendees = new Set(p.attendeeEmails ?? [])
-    const rest = views.filter(({ m }) => !linkedIds.has(m.id))
+    const e = evInput(ev)
+    const linkedSenders = new Set(ws.into(eventId, 'about').map(senderOf).filter(Boolean))
+    const view = (id: string) => ws.messageView(id)
+    const linked = this.relatedFor(ws, eventId, e, linkInfo)
+    const rest = ws.messages.filter((m) => !linkInfo.has(`${m.id}|${eventId}`))
     const suggested = rest
-      .map(({ m, v }) => {
-        const sender = (m.props.from ?? '').match(/<([^>]+)>/)?.[1]?.toLowerCase()
-        const overlap = [...meaningfulWords(`${v.title} ${v.snippet}`)].filter((w) => titleWords.has(w)).length
-        return { v, score: (sender && attendees.has(sender) ? 3 : 0) + 1.5 * overlap }
-      })
-      .filter((x) => x.score >= 1.5).sort((a, b) => b.score - a.score).slice(0, 8).map((x) => x.v)
-    const recent = rest.slice(0, 150).map(({ v }) => v)
+      .filter((m) => !rejected(m.id).has(eventId))
+      .map((m) => { const input = msgInput(m.id); const sid = senderOf(m.id); return { m, r: input ? scoreLink(input, e, opts({ senderAlreadyLinked: !!sid && linkedSenders.has(sid) })) : null } })
+      .filter((x) => x.r && x.r.score >= SUGGEST)
+      .sort((a, b) => b.r!.score - a.r!.score)
+      .slice(0, 8)
+      .map((x) => ({ ...view(x.m.id)!, link: { by: 'auto' as const, reason: x.r!.reasons.join(', '), when: x.r!.when } }))
+    const recent = rest.slice(0, 150).map((m) => view(m.id)!).filter(Boolean)
     return { linked, suggested, recent }
+  }
+
+  private async relatedWithInfo(eventId: string): Promise<MessageView[]> {
+    const { ws, evInput, linkInfo } = await this.contextInputs()
+    const ev = ws.events.find((x) => x.id === eventId)
+    return ev ? this.relatedFor(ws, eventId, evInput(ev), linkInfo) : []
+  }
+
+  /** Linked messages for an event, with how and why each got linked and whether it came before or after. */
+  private relatedFor(ws: Awaited<ReturnType<Graph['loadWorkspace']>>, eventId: string, e: ScoreEvent, linkInfo: Map<string, { by?: 'user' | 'auto'; reason?: string }>): MessageView[] {
+    const start = new Date(e.start).getTime(), end = new Date(e.end).getTime()
+    return ws.into(eventId, 'about')
+      .map((id) => {
+        const v = ws.messageView(id)
+        if (!v) return null
+        const li = linkInfo.get(`${id}|${eventId}`) ?? {}
+        const t = new Date(v.observedAt).getTime()
+        return { ...v, link: { by: li.by ?? 'user', reason: li.reason ?? null, when: t < start ? 'before' as const : t > end ? 'after' as const : 'during' as const } }
+      })
+      .filter((v): v is NonNullable<typeof v> => !!v)
+      .sort((a, b) => a.observedAt.localeCompare(b.observedAt))
   }
 
   /** Left column: ingested items grouped by system, sender or project. */
@@ -950,7 +1067,7 @@ export class Graph {
       },
       prep: pick('prepares_for'),
       followups: pick('follows_up'),
-      relatedMessages: ws.into(m.eventId, 'about').map((id) => ws.messageView(id)).filter((v): v is MessageView => !!v),
+      relatedMessages: await this.relatedWithInfo(m.eventId),
     }
   }
 
@@ -1138,3 +1255,4 @@ function toCommitmentView(row: {
   }
 }
 export * from './triage'
+export * from './context'

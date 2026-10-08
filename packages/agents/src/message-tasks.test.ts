@@ -54,7 +54,8 @@ describe('linking messages and meetings', () => {
     const mentionsBoard = await g.upsertMessage({ serverId: null, source: 'gmail', threadKey: 't2', externalId: 't2:a', observedAt: '2026-10-06T16:00:00Z', subject: 'HHLM board agenda', from: 'Chair <chair@hhlm.test>', snippet: 'Draft agenda attached' })
 
     const s1 = await g.meetingsForMessage(fromTreasurer, now)
-    expect(s1!.suggested[0]).toMatchObject({ eventId: board.eventId, reason: 'the sender is invited' })
+    expect(s1!.suggested[0]!.eventId).toBe(board.eventId)
+    expect(s1!.suggested[0]!.reason).toContain('the sender is invited')
     const s2 = await g.meetingsForMessage(mentionsBoard, now)
     expect(s2!.suggested[0]!.eventId).toBe(board.eventId)
     expect(s2!.suggested[0]!.reason).toContain('hhlm')
