@@ -185,6 +185,8 @@ export async function proposePrep(o: { db: Db; userId: string; graph: Graph; age
   let proposed = 0
   const worker = async () => {
     for (let m = queue.shift(); m; m = queue.shift()) {
+      // Another sync may have taken this meeting since the queue was read
+      if (!(await o.graph.claimPrepCheck(m.eventId))) continue
       try {
         const r = await o.agent.propose({ user, ...m })
         if (r.ok) {
@@ -199,8 +201,8 @@ export async function proposePrep(o: { db: Db; userId: string; graph: Graph; age
             proposed++
           }
         }
-        await o.graph.markPrepChecked(m.eventId)
       } catch (err) {
+        await o.graph.releasePrepCheck(m.eventId)
         o.errors.push(`prep for ${m.title}: ${err instanceof Error ? err.message : String(err)}`)
       }
     }

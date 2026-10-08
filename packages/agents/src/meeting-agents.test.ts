@@ -154,3 +154,34 @@ describe('meeting agents in the graph', () => {
     expect(await proposeFollowups({ graph, extractor, user, taskId: plain.id, notes: 'x' })).toEqual({ ok: false, reason: 'not_a_meeting' })
   })
 })
+
+describe('prep runs once per meeting under concurrent syncs', () => {
+  it('only one of several simultaneous proposePrep calls asks the agent', async () => {
+    const { createDb } = await import('@weftotum/db')
+    const { Graph } = await import('@weftotum/graph')
+    const { mcpServers, users } = await import('@weftotum/schema')
+    const { proposePrep } = await import('./sync')
+    const { db, close } = await createDb({ mode: 'pglite', dataDir: 'memory://' })
+    const [u] = await db.insert(users).values({ authUid: 'race', email: 'pat@x.test' }).returning()
+    const [srv] = await db.insert(mcpServers).values({ userId: u!.id, label: 'pat@x.test', catalogSlug: 'google-calendar', transport: 'streamable_http', endpoint: 'x', status: 'connected' }).returning()
+    const graph = new Graph(db, u!.id)
+    const start = new Date(Date.now() + 2 * 86_400_000).toISOString()
+    const end = new Date(Date.now() + 2 * 86_400_000 + 3_600_000).toISOString()
+    await graph.upsertEvent({ key: 'board|1', serverId: srv!.id, title: 'Board Mtg', start, end, location: null, url: null, meetUrl: null, attendees: 6, response: 'accepted', calendar: 'Work' })
+    let calls = 0
+    const agent = { propose: async () => { calls++; await new Promise((r) => setTimeout(r, 20)); return { ok: true as const, prep: [{ title: 'Review the board pack', summary: null, minutes_before_start: 60, estimated_minutes: 30 }] } } }
+    const counts = await Promise.all([1, 2, 3, 4, 5].map(() => proposePrep({ db, userId: u!.id, graph, agent, errors: [] })))
+    expect(calls).toBe(1)
+    expect(counts.reduce((a, b) => a + b, 0)).toBe(1)
+    expect((await graph.listCommitments({ status: ['proposed'] })).filter((t) => t.kind === 'prep')).toHaveLength(1)
+
+    // A failed call gives the meeting back for the next sync
+    await graph.upsertEvent({ key: 'retry|1', serverId: srv!.id, title: 'Investor call', start, end, location: null, url: null, meetUrl: null, attendees: 3, response: 'accepted', calendar: 'Work' })
+    const boom = { propose: async () => { throw new Error('overloaded') } }
+    const errors: string[] = []
+    await proposePrep({ db, userId: u!.id, graph, agent: boom, errors })
+    expect(errors[0]).toMatch(/overloaded/)
+    expect((await graph.meetingsNeedingPrep()).map((m) => m.title)).toEqual(['Investor call'])
+    await close()
+  })
+})

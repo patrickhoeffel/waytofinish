@@ -606,6 +606,28 @@ export class Graph {
       .sort((a, b) => a.start.localeCompare(b.start))
   }
 
+  /**
+   * Claims a meeting for its one prep check. Calendar syncs for several accounts (and page loads)
+   * run at the same time; only the caller that flips prepChecked from unset gets true, so the prep
+   * agent runs once per meeting. Done as a single conditional UPDATE so two syncs cannot both win.
+   */
+  async claimPrepCheck(eventId: string): Promise<boolean> {
+    const rows = await this.db
+      .update(nodes)
+      .set({ props: sql`${nodes.props} || '{"prepChecked": true}'::jsonb`, updatedAt: new Date() })
+      .where(and(eq(nodes.id, eventId), eq(nodes.userId, this.userId), sql`coalesce(${nodes.props}->>'prepChecked', 'false') <> 'true'`))
+      .returning()
+    return rows.length === 1
+  }
+
+  /** Gives a claim back after a failed prep call, so the next sync retries it. */
+  async releasePrepCheck(eventId: string) {
+    await this.db
+      .update(nodes)
+      .set({ props: sql`${nodes.props} - 'prepChecked'`, updatedAt: new Date() })
+      .where(and(eq(nodes.id, eventId), eq(nodes.userId, this.userId)))
+  }
+
   async markPrepChecked(eventId: string) {
     const [n] = await this.db.select().from(nodes).where(and(eq(nodes.id, eventId), eq(nodes.userId, this.userId))).limit(1)
     if (!n) return
