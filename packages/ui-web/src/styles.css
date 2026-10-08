@@ -283,3 +283,15 @@ body.resizing { cursor: col-resize; user-select: none; }
 .message .add-task { opacity: 0; }
 .message:hover .add-task, .message:focus-within .add-task { opacity: 1; }
 @media (hover: none) { .message .add-task { opacity: 1; } }
+
+/* ---------- messages linked to meetings ---------- */
+.picker { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 0; max-height: 420px; overflow: auto; }
+.picker input[aria-label="Search messages"] { width: 100%; }
+.pick-list { display: flex; flex-direction: column; gap: 2px; }
+.pick-row { display: flex; gap: 8px; align-items: flex-start; padding: 4px 6px; border-radius: 6px; cursor: pointer; }
+.pick-row:hover { background: var(--highlight); }
+.pick-text { display: flex; flex-direction: column; min-width: 0; }
+.meeting-links { gap: 6px; padding: 4px 0; }
+.meeting-menu { min-width: 280px; max-height: 360px; overflow: auto; left: 0; right: auto; }
+.meeting-menu button { display: flex; flex-direction: column; align-items: flex-start; }
+.meeting-menu .section-label { margin: 6px 8px 2px; }

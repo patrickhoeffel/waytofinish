@@ -100,6 +100,28 @@ export function workspaceRoutes(deps: Deps) {
         return c.json({ error: err instanceof Error ? err.message : String(err) }, 502)
       }
     })
+    /** Meetings this message is linked to, likely ones, and upcoming meetings to pick from. */
+    .get('/messages/:id/meetings', async (c) => {
+      const r = await deps.graphFor(c.get('user').id).meetingsForMessage(c.req.param('id'))
+      return r ? c.json(r) : c.json({ error: 'message not found' }, 404)
+    })
+    .put('/messages/:id/meetings/:meetingId', async (c) => {
+      const user = c.get('user')
+      const ok = await deps.graphFor(user.id).linkMessageToMeeting(c.req.param('id'), c.req.param('meetingId'))
+      if (!ok) return c.json({ error: 'message or meeting not found' }, 404)
+      await deps.audit(user.id, 'user', 'message.meeting.linked', c.req.param('id'), { meeting: c.req.param('meetingId') })
+      return c.json({ ok: true as const })
+    })
+    .delete('/messages/:id/meetings/:meetingId', async (c) => {
+      const user = c.get('user')
+      const ok = await deps.graphFor(user.id).unlinkMessageFromMeeting(c.req.param('id'), c.req.param('meetingId'))
+      return ok ? c.json({ ok: true as const }) : c.json({ error: 'not found' }, 404)
+    })
+    /** Messages linked to a meeting (event or meeting-task id), likely ones, and recent ones to pick from. */
+    .get('/meetings/:id/messages', async (c) => {
+      const r = await deps.graphFor(c.get('user').id).messagesForMeeting(c.req.param('id'))
+      return r ? c.json(r) : c.json({ error: 'meeting not found' }, 404)
+    })
     /** Tasks that came from, or follow up, this message. */
     .get('/messages/:id/tasks', async (c) => c.json(await deps.graphFor(c.get('user').id).tasksForMessage(c.req.param('id'))))
     /** Attach a follow-up task to a message and schedule it. */

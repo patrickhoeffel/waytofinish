@@ -301,6 +301,8 @@ export const TaskContext = z.object({
   meeting: MeetingView.nullable(),
   prep: z.array(CommitmentView),
   followups: z.array(CommitmentView),
+  /** Emails and chats linked to the meeting ('about' edges) */
+  relatedMessages: z.array(MessageView).optional(),
 })
 export type TaskContext = z.infer<typeof TaskContext>
 
@@ -431,3 +433,15 @@ export const AddMessageTask = z.object({
   priority: z.number().int().min(-2).max(2).optional(),
 })
 export type AddMessageTask = z.infer<typeof AddMessageTask>
+
+// ---- Linking messages and meetings ----
+export const MeetingRef = z.object({ eventId: z.uuid(), taskId: z.uuid().nullable(), title: z.string(), start: z.string() })
+export type MeetingRef = z.infer<typeof MeetingRef>
+export const MessageMeetings = z.object({
+  linked: z.array(MeetingRef),
+  suggested: z.array(MeetingRef.extend({ reason: z.string() })),
+  upcoming: z.array(MeetingRef),
+})
+export type MessageMeetings = z.infer<typeof MessageMeetings>
+export const MeetingMessages = z.object({ linked: z.array(MessageView), suggested: z.array(MessageView), recent: z.array(MessageView) })
+export type MeetingMessages = z.infer<typeof MeetingMessages>

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { CommitmentView, Conversation, SourceGrouping, TargetGroup, TaskContext } from '@weftotum/schema'
+import type { CommitmentView, Conversation, MeetingMessages, MessageMeetings, MessageView, SourceGrouping, TargetGroup, TaskContext } from '@weftotum/schema'
 import { ApiError } from '@weftotum/ui-core'
 import { api } from '../api'
 import { Icon } from './Icon'
@@ -88,7 +88,7 @@ function TaskView(p: Parameters<typeof Workspace>[0]) {
   useEffect(() => {
     setCtx(null); setError(null)
     if (!p.taskId) { setActiveMessage(p.messageId); return }
-    api.workspace.task(p.taskId).then((c) => { setCtx(c); setActiveMessage(c.messages[0]?.id ?? null) }, (e) => setError(errText(e)))
+    api.workspace.task(p.taskId).then((c) => { setCtx(c); setActiveMessage(c.messages[0]?.id ?? c.relatedMessages?.[0]?.id ?? null) }, (e) => setError(errText(e)))
   }, [p.taskId, p.messageId, p.version])
 
   if (!p.taskId && !p.messageId) {
@@ -115,8 +115,8 @@ function TaskView(p: Parameters<typeof Workspace>[0]) {
           {ctx.task.summary && <p className="small">{ctx.task.summary}</p>}
           {ctx.evidence && <blockquote className="small">“{ctx.evidence}”</blockquote>}
           {p.pomodoro?.taskId === ctx.task.id && <PomodoroTimer value={p.pomodoro} onChange={p.onPomodoro} />}
-          {ctx.meeting && <MeetingCard ctx={ctx} onSelectTask={p.onSelectTask} onChanged={p.onChanged} />}
-          {ctx.messages.length > 1 && (
+          {ctx.meeting && <MeetingCard ctx={ctx} onSelectTask={p.onSelectTask} onChanged={p.onChanged} activeMessage={activeMessage} onOpenMessage={setActiveMessage} />}
+          {ctx.messages.length > 1 && !ctx.meeting && (
             <div className="row wrap small">
               {ctx.messages.map((m) => <button key={m.id} className={activeMessage === m.id ? 'primary' : ''} onClick={() => setActiveMessage(m.id)}>{m.title}</button>)}
             </div>
@@ -128,7 +128,7 @@ function TaskView(p: Parameters<typeof Workspace>[0]) {
   )
 }
 
-function MeetingCard({ ctx, onSelectTask, onChanged }: { ctx: TaskContext; onSelectTask: (id: string) => void; onChanged: () => void }) {
+function MeetingCard({ ctx, onSelectTask, onChanged, activeMessage, onOpenMessage }: { ctx: TaskContext; onSelectTask: (id: string) => void; onChanged: () => void; activeMessage: string | null; onOpenMessage: (id: string) => void }) {
   const m = ctx.meeting!
   const [busy, setBusy] = useState(false)
   const [notesOpen, setNotesOpen] = useState(false)
@@ -169,6 +169,7 @@ function MeetingCard({ ctx, onSelectTask, onChanged }: { ctx: TaskContext; onSel
         {m.meetUrl && <a className="small" href={m.meetUrl} target="_blank" rel="noreferrer"><Icon name="video" size={13} /> Join</a>}
         {m.url && <a className="small" href={m.url} target="_blank" rel="noreferrer">Open in Google Calendar</a>}
       </div>
+      <RelatedMessages ctx={ctx} activeMessage={activeMessage} onOpenMessage={onOpenMessage} onChanged={onChanged} />
       <div className="linked">
         <div className="row between"><span className="section-label">Prep</span><button className="small" disabled={busy} onClick={() => void add('prep')}>Add prep</button></div>
         <ul className="messages flush">{ctx.prep.map(item)}{ctx.prep.length === 0 && <li className="muted small">None yet.</li>}</ul>
@@ -188,6 +189,108 @@ function MeetingCard({ ctx, onSelectTask, onChanged }: { ctx: TaskContext; onSel
         )}
         {notesState && <p className={`small${notesState.kind === 'err' ? ' alert' : ' notice'}`} role={notesState.kind === 'err' ? 'alert' : 'status'}>{notesState.text}</p>}
       </div>
+    </div>
+  )
+}
+
+/**
+ * Emails and chats linked to a meeting: read and reply to them from the meeting, unlink them, or link
+ * more with a searchable picker (likely ones first: from attendees or sharing words with the title).
+ */
+function RelatedMessages({ ctx, activeMessage, onOpenMessage, onChanged }: { ctx: TaskContext; activeMessage: string | null; onOpenMessage: (id: string) => void; onChanged: () => void }) {
+  const related = ctx.relatedMessages ?? []
+  const eventId = ctx.meeting!.eventId
+  const [picking, setPicking] = useState(false)
+  const [data, setData] = useState<MeetingMessages | null>(null)
+  const [q, setQ] = useState('')
+  const [chosen, setChosen] = useState<Set<string>>(new Set())
+  const [busy, setBusy] = useState(false)
+
+  const openPicker = () => { setPicking(true); setChosen(new Set()); setQ(''); api.workspace.meetingMessages(eventId).then(setData, () => setData({ linked: [], suggested: [], recent: [] })) }
+  const toggle = (id: string) => setChosen((c) => { const n = new Set(c); if (n.has(id)) n.delete(id); else n.add(id); return n })
+  const link = async () => {
+    setBusy(true)
+    try { for (const id of chosen) await api.workspace.linkMeeting(id, eventId); setPicking(false); onChanged() } finally { setBusy(false) }
+  }
+  const unlink = async (id: string) => { await api.workspace.unlinkMeeting(id, eventId); onChanged() }
+  const match = (m: MessageView) => !q || `${m.title} ${m.from ?? ''} ${m.snippet}`.toLowerCase().includes(q.toLowerCase())
+  const suggestedIds = new Set(data?.suggested.map((m) => m.id))
+  const row = (m: MessageView) => (
+    <li key={m.id}>
+      <label className="pick-row">
+        <input type="checkbox" checked={chosen.has(m.id)} onChange={() => toggle(m.id)} />
+        <span className="pick-text">
+          <span className="truncate strong">{m.title}</span>
+          <span className="muted small truncate">{m.from ?? m.system.label} · {fmtWhen(m.observedAt)}</span>
+        </span>
+      </label>
+    </li>
+  )
+
+  return (
+    <div className="linked">
+      <div className="row between">
+        <span className="section-label">Related messages{related.length ? ` · ${related.length}` : ''}</span>
+        <button className="small" onClick={() => (picking ? setPicking(false) : openPicker())}>{picking ? 'Close' : 'Link messages…'}</button>
+      </div>
+      <ul className="messages flush">
+        {related.map((m) => (
+          <li key={m.id} className="row">
+            <button className={`message${activeMessage === m.id ? ' selected' : ''}`} style={{ flex: 1 }} onClick={() => onOpenMessage(m.id)}>
+              <span className="truncate">{m.title}</span>
+              <span className="muted small truncate">{m.from ?? m.system.label} · {fmtWhen(m.observedAt)}</span>
+            </button>
+            <button className="icon" aria-label={`Unlink ${m.title}`} title="Unlink from this meeting" onClick={() => void unlink(m.id)}><Icon name="x" size={12} /></button>
+          </li>
+        ))}
+        {related.length === 0 && !picking && <li className="muted small">None yet. Link the emails and chats this meeting is about.</li>}
+      </ul>
+      {picking && (
+        <div className="card picker" role="group" aria-label="Link messages to this meeting">
+          <input aria-label="Search messages" placeholder="Search subject, sender or text" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
+          {!data && <p className="muted small">Loading…</p>}
+          {data && data.suggested.filter(match).length > 0 && <><div className="section-label">Likely</div><ul className="pick-list">{data.suggested.filter(match).map(row)}</ul></>}
+          {data && <><div className="section-label">Recent</div><ul className="pick-list">{data.recent.filter((m) => !suggestedIds.has(m.id)).filter((m) => q || m.importance !== 'ignore').filter(match).slice(0, 60).map(row)}</ul>{!q && <p className="muted small">Messages triaged as Ignore are hidden; search to find them.</p>}</>}
+          <div className="row"><span className="spacer" /><button onClick={() => setPicking(false)}>Cancel</button><button className="primary" disabled={chosen.size === 0 || busy} onClick={() => void link()}>{busy ? 'Linking…' : `Link ${chosen.size || ''}`.trim()}</button></div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** The meetings a message is linked to, with suggestions and a picker of upcoming meetings. */
+function MeetingLinks({ messageId, onSelectTask, onChanged }: { messageId: string; onSelectTask: (id: string) => void; onChanged: () => void }) {
+  const [data, setData] = useState<MessageMeetings | null>(null)
+  const [open, setOpen] = useState(false)
+  const load = () => api.workspace.messageMeetings(messageId).then(setData, () => setData(null))
+  useEffect(() => { setOpen(false); void load() }, [messageId])
+  if (!data) return null
+  const link = async (eventId: string) => { await api.workspace.linkMeeting(messageId, eventId); setOpen(false); await load(); onChanged() }
+  const unlink = async (eventId: string) => { await api.workspace.unlinkMeeting(messageId, eventId); await load(); onChanged() }
+  return (
+    <div className="meeting-links row wrap">
+      {data.linked.map((m) => (
+        <span key={m.eventId} className="chip">
+          <Icon name="calendar" size={12} />
+          <button className="link small" onClick={() => m.taskId && onSelectTask(m.taskId)}>{m.title} · {fmtWhen(m.start)}</button>
+          <button aria-label={`Unlink from ${m.title}`} onClick={() => void unlink(m.eventId)}><Icon name="x" size={11} /></button>
+        </span>
+      ))}
+      {data.linked.length === 0 && data.suggested[0] && (
+        <span className="small muted">Looks related to <button className="link small" onClick={() => void link(data.suggested[0]!.eventId)}>{data.suggested[0].title}</button> ({data.suggested[0].reason}).</span>
+      )}
+      <span className="menu-anchor">
+        <button className="small" aria-expanded={open} onClick={() => setOpen(!open)}><Icon name="calendar" size={12} /> Link to meeting</button>
+        {open && (
+          <span className="menu meeting-menu" role="menu">
+            {data.suggested.length > 0 && <span className="section-label">Likely</span>}
+            {data.suggested.map((m) => <button role="menuitem" key={m.eventId} onClick={() => void link(m.eventId)}><span className="truncate">{m.title}</span><span className="muted small">{fmtWhen(m.start)} · {m.reason}</span></button>)}
+            <span className="section-label">Upcoming</span>
+            {data.upcoming.map((m) => <button role="menuitem" key={m.eventId} onClick={() => void link(m.eventId)}><span className="truncate">{m.title}</span><span className="muted small">{fmtWhen(m.start)}</span></button>)}
+            {data.upcoming.length === 0 && <span className="muted small">No upcoming meetings.</span>}
+          </span>
+        )}
+      </span>
     </div>
   )
 }
@@ -336,6 +439,7 @@ function ConversationView({ messageId, taskId, intent, onSent, onSelectTask, met
         </span>
         {conv.url && <a className="small nowrap" href={conv.url} target="_blank" rel="noreferrer">Open in {conv.system.slug === 'gmail' ? 'Gmail' : 'Chat'} <Icon name="external" size={12} /></a>}
       </div>
+      <MeetingLinks messageId={messageId} onSelectTask={onSelectTask} onChanged={onSent} />
       <MessageTasks messageId={messageId} title={conv.title} openForm={intent?.kind === 'addTask' ? intent.nonce : 0} currentTaskId={taskId} onSelectTask={onSelectTask} onChanged={onSent} />
       <ol className="entries" aria-label="Conversation">
         {conv.entries.map((e) => (

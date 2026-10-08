@@ -136,6 +136,12 @@ missed, skipping titles already there). They link `mentioned_in` and `follows_up
 Reply here and Open in source work from the task, the row shows "re: <subject>", and the workspace
 lists every task from the message.
 
+**Messages linked to meetings.** An email thread or chat message can be linked to a meeting
+(`about`, message -> event), from either side: "Link messages…" on the meeting (searchable, likely
+ones first: from attendees, or sharing words with the title) or "Link to meeting" on the message
+(likely meetings first, then upcoming). Linked messages are listed on the meeting and open in its
+workspace for reading and replying.
+
 **Deleting.** Any task can be deleted after an inline confirmation. A meeting takes its prep and
 follow-ups with it and the event is marked dismissed, so sync never recreates it. Only meetings on
 calendars you own become tasks; calendars others share with you show on the strip, drawn lighter. The

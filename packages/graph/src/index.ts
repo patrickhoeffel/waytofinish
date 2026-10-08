@@ -12,6 +12,9 @@ import {
   type CommitmentStatus,
   type CommitmentView,
   type CreateCommitment,
+  type MeetingMessages,
+  type MeetingRef,
+  type MessageMeetings,
   type MessageView,
   type SourceGroup,
   type SourceGrouping,
@@ -65,6 +68,10 @@ export type MeetingForPrep = {
   recurring: boolean
   description: string | null
 }
+
+const STOP_WORDS = new Set(['the', 'a', 'an', 'and', 'or', 'for', 'of', 'to', 'on', 'in', 'at', 'with', 'from', 're', 'fw', 'fwd', 'your', 'you', 'our', 'is', 'are', 'mtg', 'meeting', 'call', 'sync', 'update', 'weekly', 'daily', 'new', 'this', 'that'])
+/** Lower-case words worth matching between a message and a meeting title. */
+export const meaningfulWords = (t: string) => new Set(t.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w.length > 2 && !STOP_WORDS.has(w)))
 
 /** "Dana Ruiz <dana@x.com>", "dana@x.com" or "Dana Ruiz" into parts. */
 export function parsePerson(s: string): { name: string | null; email: string | null } {
@@ -664,6 +671,94 @@ export class Graph {
     return (await this.listCommitments({ status: ['proposed', 'open', 'in_progress', 'waiting', 'done'], limit: 1000 })).filter((t) => ids.has(t.id))
   }
 
+  // ---- messages linked to meetings ('about' edges, message -> event) ----
+
+  /** Accepts a meeting's event id or its meeting task id. */
+  private async eventIdFor(id: string): Promise<string | null> {
+    const [n] = await this.db.select({ kind: nodes.kind }).from(nodes).where(and(eq(nodes.id, id), eq(nodes.userId, this.userId))).limit(1)
+    if (n?.kind === 'event') return id
+    const [l] = await this.db.select({ to: edges.toId }).from(edges).where(and(eq(edges.userId, this.userId), eq(edges.fromId, id), eq(edges.relation, 'scheduled_as'))).limit(1)
+    return l?.to ?? null
+  }
+
+  async linkMessageToMeeting(messageId: string, meetingId: string): Promise<boolean> {
+    const eventId = await this.eventIdFor(meetingId)
+    if (!eventId || !(await this.getMessage(messageId))) return false
+    await this.link(messageId, eventId, 'about', { by: 'user' })
+    return true
+  }
+
+  async unlinkMessageFromMeeting(messageId: string, meetingId: string): Promise<boolean> {
+    const eventId = await this.eventIdFor(meetingId)
+    if (!eventId) return false
+    await this.db.delete(edges).where(and(eq(edges.userId, this.userId), eq(edges.fromId, messageId), eq(edges.toId, eventId), eq(edges.relation, 'about')))
+    return true
+  }
+
+  /**
+   * For a message: the meetings it is linked to, likely ones (the sender is invited, the subject
+   * shares words with the meeting title, or they share a project), and upcoming meetings to pick from.
+   */
+  async meetingsForMessage(messageId: string, now = new Date()): Promise<MessageMeetings | null> {
+    const ws = await this.loadWorkspace()
+    const msg = ws.node(messageId)
+    if (!msg || msg.kind !== 'message') return null
+    const mp = msg.props as MessageProps
+    const ref = (ev: (typeof ws.events)[number]): MeetingRef => ({ eventId: ev.id, taskId: ws.into(ev.id, 'scheduled_as').find(ws.isLive) ?? null, title: ev.title, start: (ev.props as EventProps).start })
+    const usable = ws.events.filter((ev) => { const p = ev.props as EventProps; return !p.cancelled && !p.dismissed && p.owned !== false && !p.allDay })
+    const linkedIds = new Set(ws.out(messageId, 'about'))
+    const linked = usable.filter((ev) => linkedIds.has(ev.id)).map(ref)
+    const from = now.getTime() - 2 * 86_400_000, to = now.getTime() + 21 * 86_400_000
+    const window = usable.filter((ev) => { const t = new Date((ev.props as EventProps).start).getTime(); return t >= from && t <= to && !linkedIds.has(ev.id) })
+    const sender = (mp.from ?? '').match(/<([^>]+)>/)?.[1]?.toLowerCase() ?? (mp.from?.includes('@') ? mp.from.toLowerCase() : null)
+    const subjectWords = meaningfulWords(`${msg.title} ${mp.snippet ?? ''}`)
+    const msgProjects = new Set(ws.into(messageId, 'mentioned_in').map((t) => ws.taskProject(t)?.id).filter(Boolean))
+    const scored = window.map((ev) => {
+      const p = ev.props as EventProps
+      const reasons: string[] = []
+      let score = 0
+      if (sender && p.attendeeEmails?.includes(sender)) { score += 3; reasons.push('the sender is invited') }
+      const overlap = [...meaningfulWords(ev.title)].filter((w) => subjectWords.has(w))
+      if (overlap.length) { score += 1.5 * overlap.length; reasons.push(`mentions “${overlap.slice(0, 3).join(' ')}”`) }
+      const evTask = ws.into(ev.id, 'scheduled_as')[0]
+      const evProject = evTask ? ws.taskProject(evTask)?.id : undefined
+      if (evProject && msgProjects.has(evProject)) { score += 2; reasons.push('same project') }
+      return { ev, score, reason: reasons.join(', ') }
+    })
+    const suggested = scored.filter((x) => x.score >= 1.5).sort((a, b) => b.score - a.score).slice(0, 3).map((x) => ({ ...ref(x.ev), reason: x.reason }))
+    const upcoming = window.filter((ev) => new Date((ev.props as EventProps).start).getTime() >= now.getTime() - 3_600_000)
+      .sort((a, b) => (a.props as EventProps).start.localeCompare((b.props as EventProps).start)).slice(0, 60).map(ref)
+    return { linked, suggested, upcoming }
+  }
+
+  /**
+   * For a meeting: linked messages, likely ones (from attendees, or sharing words with the title),
+   * and recent messages to pick from.
+   */
+  async messagesForMeeting(meetingId: string): Promise<MeetingMessages | null> {
+    const eventId = await this.eventIdFor(meetingId)
+    if (!eventId) return null
+    const ws = await this.loadWorkspace()
+    const ev = ws.node(eventId)
+    if (!ev) return null
+    const p = ev.props as EventProps
+    const linkedIds = new Set(ws.into(eventId, 'about'))
+    const views = ws.messages.map((m) => ({ m, v: ws.messageView(m.id)! })).filter(({ v }) => !!v)
+    const linked = views.filter(({ m }) => linkedIds.has(m.id)).map(({ v }) => v)
+    const titleWords = meaningfulWords(ev.title)
+    const attendees = new Set(p.attendeeEmails ?? [])
+    const rest = views.filter(({ m }) => !linkedIds.has(m.id))
+    const suggested = rest
+      .map(({ m, v }) => {
+        const sender = (m.props.from ?? '').match(/<([^>]+)>/)?.[1]?.toLowerCase()
+        const overlap = [...meaningfulWords(`${v.title} ${v.snippet}`)].filter((w) => titleWords.has(w)).length
+        return { v, score: (sender && attendees.has(sender) ? 3 : 0) + 1.5 * overlap }
+      })
+      .filter((x) => x.score >= 1.5).sort((a, b) => b.score - a.score).slice(0, 8).map((x) => x.v)
+    const recent = rest.slice(0, 150).map(({ v }) => v)
+    return { linked, suggested, recent }
+  }
+
   /** Left column: ingested items grouped by system, sender or project. */
   async groupSources(by: SourceGrouping): Promise<SourceGroup[]> {
     const ws = await this.loadWorkspace()
@@ -833,7 +928,7 @@ export class Graph {
   private async meetingContext(ws: Awaited<ReturnType<Graph['loadWorkspace']>>, id: string) {
     const m = ws.taskMeeting(id)
     const ev = m ? ws.node(m.eventId) : undefined
-    if (!m || !ev) return { meeting: null, prep: [], followups: [] }
+    if (!m || !ev) return { meeting: null, prep: [], followups: [], relatedMessages: [] }
     const p = ev.props as EventProps
     const all = await this.listCommitments({ status: ALL, limit: 1000 })
     const byId = new Map(all.map((t) => [t.id, t]))
@@ -855,6 +950,7 @@ export class Graph {
       },
       prep: pick('prepares_for'),
       followups: pick('follows_up'),
+      relatedMessages: ws.into(m.eventId, 'about').map((id) => ws.messageView(id)).filter((v): v is MessageView => !!v),
     }
   }
 
@@ -879,7 +975,7 @@ export class Graph {
   private async loadWorkspace() {
     const [allNodes, allEdges, servers, live, me] = await Promise.all([
       this.db.select().from(nodes).where(and(eq(nodes.userId, this.userId), inArray(nodes.kind, ['message', 'person', 'project', 'commitment', 'event', 'tag']))),
-      this.db.select().from(edges).where(and(eq(edges.userId, this.userId), inArray(edges.relation, ['mentioned_in', 'sent_by', 'part_of', 'owed_to', 'assigned_to', 'scheduled_as', 'prepares_for', 'follows_up', 'tagged']))),
+      this.db.select().from(edges).where(and(eq(edges.userId, this.userId), inArray(edges.relation, ['mentioned_in', 'sent_by', 'part_of', 'owed_to', 'assigned_to', 'scheduled_as', 'prepares_for', 'follows_up', 'tagged', 'about']))),
       this.db.select().from(mcpServers).where(eq(mcpServers.userId, this.userId)),
       this.db.select({ id: commitments.nodeId }).from(commitments).where(and(eq(commitments.userId, this.userId), inArray(commitments.status, OPEN))),
       this.db.select({ displayName: users.displayName }).from(users).where(eq(users.id, this.userId)).limit(1),
