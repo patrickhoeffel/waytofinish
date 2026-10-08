@@ -2,7 +2,7 @@ import type { z } from 'zod'
 import {
   AddMcpServer, AdminUserView, AuditEventView, AuthorizeResult, CatalogEntry, CommitmentView, ConnectorHealth,
   CreateCommitment, McpServerView, SetCredential, SetToolPolicy, SyncResult, UpdateCommitment,
-  CalendarWindow, Conversation, DraftReply, FollowupsResult, MailSearchResult, MeetingMessages, MessageMeetings, SenderView, TagView, TriageRunResult, type Tier, SourceGroup, TargetGroup, TaskContext, type SourceGrouping,
+  CalendarWindow, Conversation, DocumentView, DraftReply, FollowupsResult, MailSearchResult, MeetingMessages, MessageMeetings, SenderView, TagView, TriageRunResult, type Tier, SourceGroup, TargetGroup, TaskContext, type SourceGrouping,
 } from '@weftotum/schema'
 
 /**
@@ -72,6 +72,18 @@ export class ApiClient {
     draft: (messageId: string, taskId?: string) => this.call(DraftReply, 'POST', `/api/workspace/messages/${messageId}/draft`, taskId ? { taskId } : {}),
     searchMail: (q: string) => this.call(MailSearchResult, 'GET', `/api/workspace/search/mail?q=${encodeURIComponent(q)}`),
     importMail: (serverId: string, threadId: string) => this.call(zod.object({ messageId: zod.string() }), 'POST', '/api/workspace/import/mail', { serverId, threadId }),
+    /** Records that you opened (or un-ticked) a document; ticks its checklist item */
+    markDocument: (id: string, opened: boolean) => this.call(OkSchema, 'PUT', `/api/workspace/documents/${id}/opened`, { opened }),
+    /** A file attachment's bytes (sent with your credentials), for opening in a new tab */
+    documentBlob: async (id: string): Promise<Blob> => {
+      const token = await this.token()
+      const res = await fetch(`${this.baseUrl}/api/workspace/documents/${id}/content`, { headers: token ? { authorization: `Bearer ${token}` } : {} })
+      if (!res.ok) throw new ApiError(res.status, await res.text())
+      return res.blob()
+    },
+    /** Inventory attachments and links for recent messages that predate the inventory */
+    backfillInventory: () => this.call(zod.object({ messages: zod.number(), documents: zod.number(), errors: zod.array(zod.string()) }), 'POST', '/api/workspace/inventory/backfill'),
+    documents: (messageId: string) => this.call(DocumentView.array(), 'GET', `/api/workspace/messages/${messageId}/documents`),
     relinkContext: () => this.call(zod.object({ linked: zod.number() }), 'POST', '/api/workspace/context/relink'),
     messageMeetings: (messageId: string) => this.call(MessageMeetings, 'GET', `/api/workspace/messages/${messageId}/meetings`),
     linkMeeting: (messageId: string, meetingId: string) => this.call(OkSchema, 'PUT', `/api/workspace/messages/${messageId}/meetings/${meetingId}`),

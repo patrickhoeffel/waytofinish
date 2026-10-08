@@ -4,6 +4,41 @@ import { z } from 'zod'
 export const Tier = z.enum(['important', 'sometimes', 'ignore'])
 export type Tier = z.infer<typeof Tier>
 
+// ---- Materials: attachments and links found in messages ----
+//
+// Graph storage (shared contract):
+//   document nodes: kind 'document', title = file name or link label,
+//     props { docKind: 'file' | 'link', provider, mimeType, size, url, key (dedupe), actionable,
+//             attachment?: { serverId, gmailMessageId, attachmentId }, opened?: boolean }
+//   edges: document -attached_to-> message
+//   event props: joinUrl / joinProvider / joinFrom (when the invite has no link but a message does)
+//   prep task props: { kind: 'materials', checklist: [{ documentId, done }] }
+
+export const DocProvider = z.enum([
+  'gmail-attachment', 'google-doc', 'google-sheet', 'google-slides', 'google-drive',
+  'dropbox', 'onedrive', 'sharepoint', 'box', 'docusign', 'zoom', 'meet', 'teams', 'webex', 'web',
+])
+export type DocProvider = z.infer<typeof DocProvider>
+
+export const DocumentView = z.object({
+  id: z.uuid(),
+  kind: z.enum(['file', 'link']),
+  provider: DocProvider,
+  name: z.string(),
+  mimeType: z.string().nullable(),
+  size: z.number().int().nullable(),
+  /** Where Open goes: a link's URL (opened as the right Google account), or null for files (download through the API) */
+  url: z.string().nullable(),
+  /** Links that do something when opened (sign, unsubscribe, sign in): never opened automatically */
+  actionable: z.boolean(),
+  opened: z.boolean(),
+  from: z.object({ messageId: z.uuid(), title: z.string(), sender: z.string().nullable(), at: z.string() }),
+})
+export type DocumentView = z.infer<typeof DocumentView>
+
+export const ChecklistItem = z.object({ documentId: z.uuid(), label: z.string(), done: z.boolean() })
+export type ChecklistItem = z.infer<typeof ChecklistItem>
+
 /** Node kinds the app understands natively. The column is free text so agents can add more. */
 export const NodeKind = z.enum([
   'commitment',
@@ -54,6 +89,8 @@ export const CommitmentView = z.object({
   meetingTitle: z.string().nullable().optional(),
   /** The message (email thread or chat message) the task came from or follows up */
   regarding: z.object({ messageId: z.uuid(), title: z.string() }).nullable().optional(),
+  /** A "read the materials" prep task: one item per document */
+  checklist: z.array(z.object({ documentId: z.uuid(), label: z.string(), done: z.boolean() })).nullable().optional(),
 })
 export type CommitmentView = z.infer<typeof CommitmentView>
 
@@ -287,6 +324,9 @@ export const MeetingView = z.object({
   response: z.string().nullable(),
   calendar: z.string(),
   cancelled: z.boolean(),
+  /** Where the join link came from when the invite had none, e.g. "Cyndy Sherwood's email" */
+  joinFrom: z.string().nullable().optional(),
+  joinProvider: z.enum(['zoom', 'meet', 'teams', 'webex']).nullable().optional(),
 })
 export type MeetingView = z.infer<typeof MeetingView>
 
@@ -307,6 +347,8 @@ export const TaskContext = z.object({
   followups: z.array(CommitmentView),
   /** Emails and chats linked to the meeting ('about' edges) */
   relatedMessages: z.array(MessageView).optional(),
+  /** Attachments and links: for a meeting, from all its related messages; otherwise from the task's messages */
+  materials: z.array(DocumentView).optional(),
 })
 export type TaskContext = z.infer<typeof TaskContext>
 
@@ -333,6 +375,8 @@ export const Conversation = z.object({
   replyTo: z.string().nullable(),
   /** Shown above the reply box: the sender does not take replies, or the last reply bounced */
   warning: z.string().nullable().optional(),
+  /** Attachments and links in this conversation */
+  documents: z.array(DocumentView).optional(),
 })
 export type Conversation = z.infer<typeof Conversation>
 
