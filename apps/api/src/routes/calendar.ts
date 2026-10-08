@@ -65,8 +65,15 @@ export function calendarRoutes(deps: Deps) {
           }
         }),
       )
+      const deduped = dedupeEvents(all)
+      // Same key as calendar sync, so a live event finds the meeting task sync made for it
+      const keyOf = (e: CalEvent) => `${e.iCalUID ?? e.id}|${e.start}`
+      const tasks = await deps.graphFor(user.id).meetingTasksForKeys([...new Set(deduped.map(keyOf))])
       const view: CalendarWindow = {
-        events: dedupeEvents(all).map(({ iCalUID: _u, description: _d, attendeeEmails: _a, organizer: _o, recurring: _r, ...e }) => e),
+        events: deduped.map((e) => {
+          const { iCalUID: _u, description: _d, attendeeEmails: _a, organizer: _o, recurring: _r, ...rest } = e
+          return { ...rest, taskId: tasks.get(keyOf(e)) ?? null }
+        }),
         errors,
         connected: conns.length,
       }

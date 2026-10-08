@@ -401,6 +401,8 @@ export const CalendarEvent = z.object({
   /** The user's own response, when invited */
   response: z.enum(['accepted', 'tentative', 'declined', 'needsAction']).nullable(),
   calendar: z.object({ id: z.string(), name: z.string(), account: z.string(), color: z.string().nullable(), owned: z.boolean().optional() }),
+  /** The meeting task on the task list, when there is one: clicking the event opens it there */
+  taskId: z.uuid().nullable().optional(),
 })
 export type CalendarEvent = z.infer<typeof CalendarEvent>
 

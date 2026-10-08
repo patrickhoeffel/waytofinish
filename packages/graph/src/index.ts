@@ -455,6 +455,25 @@ export class Graph {
    * A live (not dropped) meeting task for the same calendar event key under another event node, i.e.
    * the same meeting seen through a different connected account. The oldest one wins.
    */
+  /**
+   * The meeting task for each calendar event key (`iCalUID|start`), so the calendar strip can open a
+   * meeting in the task list. The same meeting reached through two accounts shares a key and one task;
+   * dropped tasks are skipped and the oldest event node wins.
+   */
+  async meetingTasksForKeys(keys: string[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>()
+    if (keys.length === 0) return out
+    const rows = await this.db
+      .select({ key: sql<string>`${nodes.props}->>'key'`, taskId: edges.fromId })
+      .from(nodes)
+      .innerJoin(edges, and(eq(edges.toId, nodes.id), eq(edges.relation, 'scheduled_as'), eq(edges.userId, this.userId)))
+      .innerJoin(commitments, eq(commitments.nodeId, edges.fromId))
+      .where(and(eq(nodes.userId, this.userId), eq(nodes.kind, 'event'), inArray(sql`${nodes.props}->>'key'`, keys), sql`${commitments.status} <> 'dropped'`))
+      .orderBy(nodes.createdAt)
+    for (const r of rows) if (!out.has(r.key)) out.set(r.key, r.taskId)
+    return out
+  }
+
   private async liveMeetingTaskForKey(key: string, notEventId: string): Promise<string | null> {
     const rows = await this.db
       .select({ taskId: edges.fromId, created: nodes.createdAt })
@@ -519,11 +538,12 @@ export class Graph {
       .select()
       .from(nodes)
       .where(and(eq(nodes.userId, this.userId), eq(nodes.kind, 'event'), sql`${nodes.props}->>'start' < ${to.toISOString()}`, sql`coalesce(${nodes.props}->>'end', ${nodes.props}->>'start') > ${from.toISOString()}`))
-    return rows
-      .map((n) => ({ n, p: n.props as EventProps }))
-      .filter(({ p }) => !p.cancelled && !p.dismissed)
+    const live = rows.map((n) => ({ n, p: n.props as EventProps })).filter(({ p }) => !p.cancelled && !p.dismissed)
+    const tasks = await this.meetingTasksForKeys([...new Set(live.map(({ p }) => p.key).filter((k): k is string => !!k))])
+    return live
       .map(({ n, p }) => ({
         id: n.id,
+        taskId: (p.key ? tasks.get(p.key) : undefined) ?? null,
         title: n.title,
         start: p.start,
         end: p.end,

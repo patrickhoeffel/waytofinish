@@ -339,3 +339,36 @@ test('the filter searches every day, not just the period on screen', async ({ pa
   await page.getByRole('button', { name: /Completed tasks matching/ }).click()
   await expect(page.locator('.tasks.done', { hasText: title })).toBeVisible()
 })
+
+test('clicking a meeting in the calendar strip opens it in the task list', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  const title = `Weekly sync ${Date.now()}`
+  const created = page.waitForResponse((r) => r.url().endsWith('/api/commitments') && r.request().method() === 'POST')
+  await page.getByLabel('New commitment').fill(title)
+  await page.getByRole('button', { name: 'Add' }).click()
+  const taskId = ((await (await created).json()) as { id: string }).id
+
+  // The strip shows a meeting whose task is that one
+  const start = new Date(Date.now() + 30 * 60_000)
+  const end = new Date(start.getTime() + 60 * 60_000)
+  await page.route(/\/api\/calendar\/events\?/, (route) => route.fulfill({
+    json: { connected: 1, errors: [], events: [{
+      id: 'evt-1', taskId, title, start: start.toISOString(), end: end.toISOString(), allDay: false, location: null, url: null,
+      meetUrl: null, attendees: 4, response: 'accepted', calendar: { id: 'primary', name: 'Work', account: 'me@example.com', color: null, owned: true },
+    }] },
+  }))
+  // Hide the task behind a filter first: opening the meeting must clear it
+  await page.getByLabel('Filter commitments').fill('nothing-matches-this')
+  await expect(page.locator(`[data-task-id="${taskId}"]`)).toHaveCount(0)
+  await page.getByRole('button', { name: 'Next' }).click()
+  await page.getByRole('button', { name: 'Today' }).click()
+
+  await page.locator('.cal-event', { hasText: title }).click()
+  const row = page.locator(`.task[data-task-id="${taskId}"]`)
+  await expect(row).toBeVisible()
+  await expect(row).toHaveClass(/selected/)
+  await expect(page.getByLabel('Filter commitments')).toHaveValue('')
+  await expect(page.locator('.cal-pop')).toHaveCount(0)
+  await expect(page.locator('.card.target')).toContainText(title)
+})

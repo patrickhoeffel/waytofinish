@@ -89,6 +89,10 @@ ul { list-style: none; padding: 0; margin: 0; }
 .task { display: grid; grid-template-columns: 1fr 90px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
 .task.proposed { background: var(--highlight); }
 .task.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+/* A task brought into view from the calendar strip */
+.task.flash { animation: task-flash 1.6s ease-out; }
+@keyframes task-flash { 0%, 30% { background: var(--highlight); } 100% { background: var(--bg); } }
+@media (prefers-reduced-motion: reduce) { .task.flash { animation: none; background: var(--highlight); } }
 .task.working { border-left: 3px solid var(--ok); }
 .task-main { min-width: 0; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; cursor: pointer; }
 .task .title { font-weight: 500; }

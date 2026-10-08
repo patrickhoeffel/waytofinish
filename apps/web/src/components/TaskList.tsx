@@ -35,6 +35,8 @@ export function TaskList(p: {
   onChanged: () => void
   /** Called with the ids removed, so the page can clear a selection that no longer exists */
   onDeleted?: (ids: string[]) => void
+  /** Bring a task into view (e.g. a meeting clicked in the calendar strip); a new nonce each time */
+  reveal?: { id: string; nonce: number } | null
 }) {
   const [title, setTitle] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -44,9 +46,29 @@ export function TaskList(p: {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
   const [query, setQuery] = useState('')
   const queryRef = useRef<HTMLInputElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
   const terms = parseTerms(query)
   const searching = terms.length > 0
   const hit = (t: CommitmentView) => matchesTerms(t, terms)
+
+  // A meeting clicked in the strip: make sure nothing hides it, open it, scroll to it and flash it
+  useEffect(() => {
+    const r = p.reveal
+    if (!r) return
+    const open = (p.tasks ?? []).find((t) => t.id === r.id)
+    if (open && !matchesTerms(open, parseTerms(query))) setQuery('')
+    if (!open && p.completed.some((t) => t.id === r.id)) setShowDone(true)
+    setCollapsed((c) => ({ ...c, [r.id]: false }))
+    let tries = 0
+    const find = () => {
+      const el = listRef.current?.querySelector<HTMLElement>(`[data-task-id="${CSS.escape(r.id)}"]`)
+      if (!el) { if (++tries < 10) requestAnimationFrame(find); return }
+      el.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+      el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash')
+      setTimeout(() => el.classList.remove('flash'), 1600)
+    }
+    requestAnimationFrame(find)
+  }, [p.reveal?.nonce])
 
   // "/" jumps to the filter from anywhere on the page that is not already a text field
   useEffect(() => {
@@ -192,7 +214,7 @@ export function TaskList(p: {
           {query && <button className="icon" aria-label="Clear commitment filter" onClick={() => { setQuery(''); queryRef.current?.focus() }}><Icon name="x" size={12} /></button>}
         </div>
       </header>
-      <div className="panel-body">
+      <div className="panel-body" ref={listRef}>
         <form onSubmit={add} className="row add">
           <input aria-label="New commitment" placeholder="What needs doing?" value={title} onChange={(e) => setTitle(e.target.value)} />
           <button className="primary" type="submit">Add</button>
@@ -217,7 +239,7 @@ export function TaskList(p: {
           {showDone && (
             <ul className="tasks done">
               {completedInPeriod.map((t) => (
-                <li key={t.id} className="task done">
+                <li key={t.id} data-task-id={t.id} className="task done">
                   <div className="task-main">
                     <span className="title">{t.title}</span>
                     <span className="muted small">Completed {fmtWhen(t.completedAt)}</span>
@@ -278,7 +300,7 @@ function TaskRow({ t, child, lastChild = false, selected, startEditing, onEditDo
   if (editing) return <TaskEditor t={t} onDone={() => setEditing(false)} update={update} />
 
   return (
-    <li className={`task${selected ? ' selected' : ''}${proposed ? ' proposed' : ''}${t.status === 'in_progress' ? ' working' : ''}${meeting ? ' meeting' : ''}${child ? ' child' : ''}${child && lastChild ? ' last' : ''}${childCount ? ' has-children' : ''}`}>
+    <li data-task-id={t.id} className={`task${selected ? ' selected' : ''}${proposed ? ' proposed' : ''}${t.status === 'in_progress' ? ' working' : ''}${meeting ? ' meeting' : ''}${child ? ' child' : ''}${child && lastChild ? ' last' : ''}${childCount ? ' has-children' : ''}`}>
       {childCount > 0 && (
         <div className="toggle-cell">
           <button className="disclose task-toggle" aria-expanded={!collapsed} aria-label={`${collapsed ? 'Show' : 'Hide'} ${childSummary ?? 'subtasks'} for ${t.title}`} onClick={onToggle}>
@@ -366,7 +388,7 @@ function TaskEditor({ t, onDone, update }: { t: CommitmentView; onDone: () => vo
   }
 
   return (
-    <li className="task editing" onKeyDown={keys}>
+    <li data-task-id={t.id} className="task editing" onKeyDown={keys}>
       <div className="task-main">
         <input ref={ref} aria-label="Title" value={title} onChange={(e) => setTitle(e.target.value)} />
         <textarea aria-label="Notes" placeholder="Notes" rows={2} value={summary} onChange={(e) => setSummary(e.target.value)} />

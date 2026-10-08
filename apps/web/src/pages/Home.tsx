@@ -64,6 +64,15 @@ export function HomePage() {
   }, [tasks])
 
   const selectTask = (id: string) => { setTaskId(id); setMessageId(null); setMode('task'); remember('weftotum.workspace', 'task'); setTab('workspace') }
+  // From the calendar strip: the meeting is selected (its card fills the Workspace) and brought into
+  // view in the task list, with its prep and follow-ups open, so more can be added from its rail
+  const [reveal, setReveal] = useState<{ id: string; nonce: number } | null>(null)
+  const openMeeting = (id: string) => {
+    if (filter && !filter.taskIds.includes(id)) setFilter(null)
+    setTaskId(id); setMessageId(null); setMode('task'); remember('weftotum.workspace', 'task')
+    setTab('tasks')
+    setReveal({ id, nonce: Date.now() })
+  }
   const selectMessage = (id: string) => { setMessageId(id); setTaskId(null); setMode('task'); setTab('workspace') }
 
   const onDisposition = async (t: CommitmentView, d: Disposition) => {
@@ -79,7 +88,7 @@ export function HomePage() {
 
   return (
     <div className="home">
-      <CalendarStrip tasks={tasks ?? []} onSelectTask={selectTask} version={version} zoom={zoom} anchor={anchor} onZoom={setZoom} onAnchor={setAnchor} />
+      <CalendarStrip tasks={tasks ?? []} onSelectTask={selectTask} onOpenMeeting={openMeeting} version={version} zoom={zoom} anchor={anchor} onZoom={setZoom} onAnchor={setAnchor} />
       <div className="tabs" role="tablist" aria-label="Columns">
         {(['sources', 'tasks', 'workspace'] as const).map((t) => (
           <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{t[0]!.toUpperCase() + t.slice(1)}</button>
@@ -114,6 +123,7 @@ export function HomePage() {
             sourceUrl={(t) => urls[t.id] ?? null}
             onChanged={reload}
             onDeleted={(ids) => { if (taskId && ids.includes(taskId)) setTaskId(null) }}
+            reveal={reveal}
           />
         </div>
         <div className="col col-workspace">

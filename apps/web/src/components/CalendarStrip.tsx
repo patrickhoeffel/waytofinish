@@ -32,9 +32,11 @@ function packLanes(events: CalendarEvent[]) {
  * The calendar strip across the top of the app: a horizontally scrolling timeline of the day or week,
  * with events from every connected Google Calendar, task due times as markers, and a now line.
  */
-export function CalendarStrip({ tasks, onSelectTask, version, zoom, anchor, onZoom, onAnchor }: {
+export function CalendarStrip({ tasks, onSelectTask, onOpenMeeting, version, zoom, anchor, onZoom, onAnchor }: {
   tasks: CommitmentView[]
   onSelectTask: (id: string) => void
+  /** A meeting with a task: shown in the task list, where prep and follow-ups are added */
+  onOpenMeeting: (taskId: string) => void
   version: number
   /** The period is owned by the page: the task list shows the same period */
   zoom: Zoom
@@ -71,6 +73,12 @@ export function CalendarStrip({ tasks, onSelectTask, version, zoom, anchor, onZo
   const due = tasks.filter((t) => t.kind !== 'meeting' && t.dueAt && instant(t.dueAt) >= from && instant(t.dueAt) < to)
   const lanes = Math.min(MAX_LANES, Math.max(1, ...timed.map((t) => t.lane + 1)))
   const now = new Date()
+
+  // Meetings on your task list open there; anything else (shared calendars, all-day) shows its details
+  const pick = (e: CalendarEvent) => {
+    const id = e.taskId ?? tasks.find((t) => t.kind === 'meeting' && t.meetingId === e.id)?.id
+    if (id) { setOpen(null); onOpenMeeting(id) } else setOpen(e)
+  }
 
   const toggle = () => { const v = !collapsed; setCollapsed(v); try { localStorage.setItem('weftotum.calhidden', v ? '1' : '0') } catch { /* convenience */ } }
   const step = (n: number) => onAnchor(addDays(anchor, n * days))
@@ -118,7 +126,7 @@ export function CalendarStrip({ tasks, onSelectTask, version, zoom, anchor, onZo
               const s = Math.max(0, x(instant(e.start)))
               const w = Math.min(width, x(instant(e.end))) - s
               return (
-                <button key={e.id} className={`cal-event allday${e.calendar.owned === false ? ' others' : ''}`} style={{ left: s, width: Math.max(w - 2, 40), top: 18, borderLeftColor: e.calendar.color ?? undefined }} onClick={() => setOpen(e)} title={e.title}>
+                <button key={e.id} className={`cal-event allday${e.calendar.owned === false ? ' others' : ''}`} style={{ left: s, width: Math.max(w - 2, 40), top: 18, borderLeftColor: e.calendar.color ?? undefined }} onClick={() => pick(e)} title={e.title}>
                   <span className="truncate">{e.title}</span>
                 </button>
               )
@@ -132,7 +140,7 @@ export function CalendarStrip({ tasks, onSelectTask, version, zoom, anchor, onZo
               return (
                 <button key={e.id} className={`cal-event${e.response === 'needsAction' ? ' pending' : ''}${e.response === 'tentative' ? ' tentative' : ''}${e.calendar.owned === false ? ' others' : ''}`}
                   style={{ left: s, width: w - 2, top, borderLeftColor: e.calendar.color ?? undefined }}
-                  onClick={() => setOpen(e)} title={`${e.title} · ${hm(instant(e.start))}–${hm(instant(e.end))}`}>
+                  onClick={() => pick(e)} title={`${e.title} · ${hm(instant(e.start))}–${hm(instant(e.end))}${e.taskId ? ' · open in Commitments' : ''}`}>
                   <span className="truncate">{w > 60 && zoom === 'day' ? `${hm(instant(e.start))} ` : ''}{e.title}</span>
                 </button>
               )
