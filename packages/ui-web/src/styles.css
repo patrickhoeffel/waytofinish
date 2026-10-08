@@ -295,3 +295,11 @@ body.resizing { cursor: col-resize; user-select: none; }
 .meeting-menu { min-width: 280px; max-height: 360px; overflow: auto; left: 0; right: auto; }
 .meeting-menu button { display: flex; flex-direction: column; align-items: flex-start; }
 .meeting-menu .section-label { margin: 6px 8px 2px; }
+
+/* ---------- workspace grouped targets ---------- */
+.targets-tools { margin: -4px 0 4px; }
+.target-group .disclose { display: inline-flex; align-items: center; justify-content: center; }
+.target-items { list-style: none; margin: 2px 0 8px 22px; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.target-item { width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; border: 1px solid transparent; background: transparent; border-radius: 6px; padding: 6px 8px; min-width: 0; }
+.target-item:hover { border-color: var(--line); background: var(--surface); }
+.target-item > span { max-width: 100%; }

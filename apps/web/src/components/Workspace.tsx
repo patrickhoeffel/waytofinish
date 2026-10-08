@@ -52,31 +52,68 @@ export function Workspace(p: {
 
 function Targets({ grouping, tasks, onSelectTask, version }: { grouping: SourceGrouping; tasks: CommitmentView[]; onSelectTask: (id: string) => void; version: number }) {
   const [groups, setGroups] = useState<TargetGroup[] | null>(null)
+  // Which groups are open, remembered per grouping; all start closed so the column scans quickly
+  const storeKey = `weftotum.targets.open.${grouping}`
+  const [open, setOpen] = useState<Record<string, boolean>>(() => { try { return JSON.parse(localStorage.getItem(storeKey) ?? '{}') as Record<string, boolean> } catch { return {} } })
+  useEffect(() => { try { setOpen(JSON.parse(localStorage.getItem(storeKey) ?? '{}') as Record<string, boolean>) } catch { setOpen({}) } }, [storeKey])
+  const toggle = (key: string) => setOpen((o) => {
+    const n = { ...o, [key]: !o[key] }
+    try { localStorage.setItem(storeKey, JSON.stringify(n)) } catch { /* convenience only */ }
+    return n
+  })
   useEffect(() => { setGroups(null); api.workspace.targets(grouping).then(setGroups, () => setGroups([])) }, [grouping, version])
   const byId = new Map(tasks.map((t) => [t.id, t]))
   if (!groups) return <p className="muted">Loading…</p>
   if (groups.length === 0) return <p className="muted">No open tasks.</p>
+  const allOpen = groups.every((g) => open[g.key])
+  const setAll = (v: boolean) => {
+    const n = Object.fromEntries(groups.map((g) => [g.key, v]))
+    setOpen(n)
+    try { localStorage.setItem(storeKey, JSON.stringify(n)) } catch { /* convenience only */ }
+  }
   return (
-    <ul className="groups">
-      {groups.map((g) => (
-        <li key={g.key} className="group">
-          <div className="group-head static">
-            <span className="group-name"><span className="truncate">{g.label}</span>{g.sublabel && <span className="muted small truncate">{g.sublabel}</span>}</span>
-            <span className="pill small">{g.taskIds.length}</span>
-          </div>
-          <ul className="messages">
-            {g.taskIds.map((id) => byId.get(id)).filter((t): t is CommitmentView => !!t).map((t) => (
-              <li key={t.id}>
-                <button className="message" onClick={() => onSelectTask(t.id)}>
-                  <span className="truncate strong">{t.title}</span>
-                  <span className="muted small">{t.dueAt ? `due ${fmtWhen(t.dueAt)}` : 'no date'} · {t.status.replace('_', ' ')}</span>
+    <>
+      <div className="row targets-tools">
+        <span className="spacer" />
+        <button className="link small" onClick={() => setAll(!allOpen)}>{allOpen ? 'Collapse all' : 'Expand all'}</button>
+      </div>
+      <ul className="groups">
+        {groups.map((g) => {
+          const isOpen = !!open[g.key]
+          const items = g.taskIds.map((id) => byId.get(id)).filter((t): t is CommitmentView => !!t)
+          const next = items.find((t) => t.startsAt ?? t.dueAt)
+          return (
+            <li key={g.key} className="group target-group">
+              <div className="group-head">
+                <button className="disclose" aria-expanded={isOpen} aria-label={`${isOpen ? 'Collapse' : 'Expand'} ${g.label}`} onClick={() => toggle(g.key)}>
+                  <span className={`chev${isOpen ? ' open' : ''}`}><Icon name="chevron" size={14} /></span>
                 </button>
-              </li>
-            ))}
-          </ul>
-        </li>
-      ))}
-    </ul>
+                <button className="group-name" onClick={() => toggle(g.key)}>
+                  <span className="truncate">{g.label}</span>
+                  <span className="muted small truncate">{[g.sublabel, !isOpen && next ? `next ${fmtWhen(next.startsAt ?? next.dueAt)}` : null].filter(Boolean).join(' · ')}</span>
+                </button>
+                <span className="pill small">{g.taskIds.length}</span>
+              </div>
+              {isOpen && (
+                <ul className="target-items">
+                  {items.map((t) => (
+                    <li key={t.id}>
+                      <button className="target-item" onClick={() => onSelectTask(t.id)}>
+                        <span className="truncate strong">{t.kind === 'meeting' && <Icon name="calendar" size={12} />} {t.title}</span>
+                        <span className="muted small truncate">
+                          {t.kind === 'meeting' && t.startsAt ? fmtRange(t.startsAt, t.endsAt) : t.dueAt ? `due ${fmtWhen(t.dueAt)}` : 'no date'}
+                          {t.status !== 'open' ? ` · ${t.status.replace('_', ' ')}` : ''}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+    </>
   )
 }
 

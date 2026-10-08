@@ -199,3 +199,20 @@ test('senders page offers review filters, Classify now and tags', async ({ page 
   await expect(page.getByRole('heading', { name: 'Tags' })).toBeVisible()
   await expect(page.getByLabel('New tag')).toBeVisible()
 })
+
+test('workspace target groups are collapsible and remember their state', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  const title = `Grouped task ${Date.now()}`
+  await page.getByLabel('New commitment').fill(title)
+  await page.getByRole('button', { name: 'Add' }).click()
+  await page.getByRole('radiogroup', { name: 'Workspace view' }).getByRole('radio', { name: 'Project' }).click()
+  const ws = page.locator('.col-workspace')
+  await expect(ws.getByRole('button', { name: 'Expand No project' })).toBeVisible()
+  await expect(ws.getByText(title)).toHaveCount(0)
+  await ws.getByRole('button', { name: 'Expand No project' }).click()
+  await expect(ws.getByText(title)).toBeVisible()
+  await page.reload()
+  await page.getByRole('radiogroup', { name: 'Workspace view' }).getByRole('radio', { name: 'Project' }).click()
+  await expect(page.locator('.col-workspace').getByText(title)).toBeVisible()
+})
