@@ -163,6 +163,15 @@ same meeting seen through two connected accounts gets one task.
 
 Narrow screens (under 1024px) show one column at a time with tabs.
 
+### Filtering the task list
+
+The Commitments header holds a filter box. Press "/" to focus it and Esc to clear it. Every term must
+match, quoted phrases stay together, and case and accents are ignored. A term can match the title,
+notes, source, project, meeting, the message the task came from, or a checklist item. A meeting stays
+when any of its prep or follow-ups match, and filtering opens collapsed meetings. The filter applies to
+the strip's period and the Completed list, and it counts matches on other days so a narrow period never
+hides them.
+
 ## Themes
 
 `THEMES` in `packages/ui-core` is the single source: `light`, `dark` and `muted`. Each defines the same

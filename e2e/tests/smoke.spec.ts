@@ -289,3 +289,29 @@ test('meeting materials, a reading checklist and a Teams join link', async ({ pa
   await expect(confirm).toHaveCount(0)
   expect(popups).toHaveLength(0)
 })
+
+test('the filter narrows the task list to matching terms', async ({ page }) => {
+  await page.goto('/')
+  const stamp = Date.now()
+  const a = `Renew Café permit ${stamp}`
+  const b = `Call plumber ${stamp}`
+  for (const t of [a, b]) {
+    await page.getByLabel('New commitment').fill(t)
+    await page.getByRole('button', { name: 'Add' }).click()
+    await expect(page.locator('.tasks').getByText(t)).toBeVisible()
+  }
+  const filter = page.getByLabel('Filter commitments')
+  // "/" focuses the filter; terms are all required, accent-insensitive and in any order
+  await page.locator('body').click({ position: { x: 5, y: 5 } })
+  await page.keyboard.press('/')
+  await expect(filter).toBeFocused()
+  await filter.fill(`permit cafe ${stamp}`)
+  await expect(page.locator('.tasks').getByText(a)).toBeVisible()
+  await expect(page.locator('.tasks').getByText(b)).toHaveCount(0)
+  await expect(page.locator('.task-filter')).toContainText('1 match')
+  await filter.fill(`nothing-like-this-${stamp}`)
+  await expect(page.getByText(/No open commitments match/)).toBeVisible()
+  await filter.press('Escape')
+  await expect(filter).toHaveValue('')
+  await expect(page.locator('.tasks').getByText(b)).toBeVisible()
+})

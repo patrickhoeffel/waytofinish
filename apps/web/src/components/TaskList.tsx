@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { matchesTerms, parseTerms } from './match'
 import type { CommitmentView, DocumentView, UpdateCommitment } from '@weftotum/schema'
 import { api } from '../api'
 import { Icon } from './Icon'
@@ -41,6 +42,24 @@ export function TaskList(p: {
 
   const [editId, setEditId] = useState<string | null>(null)
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
+  const [query, setQuery] = useState('')
+  const queryRef = useRef<HTMLInputElement>(null)
+  const terms = parseTerms(query)
+  const searching = terms.length > 0
+  const hit = (t: CommitmentView) => matchesTerms(t, terms)
+
+  // "/" jumps to the filter from anywhere on the page that is not already a text field
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return
+      const el = e.target as HTMLElement | null
+      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return
+      e.preventDefault()
+      queryRef.current?.focus()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   const { from, to } = p.period
   const now = new Date()
@@ -64,9 +83,17 @@ export function TaskList(p: {
     const parent = isChild(t) && t.meetingId ? meetingRow.get(t.meetingId) : undefined
     if (parent) childrenOf.set(parent, [...(childrenOf.get(parent) ?? []), t])
   }
+  // While filtering, a meeting stays when it or any of its prep and follow-ups match; a matching
+  // meeting keeps all of them, otherwise only the matching ones show
+  if (searching) {
+    for (const [parentId, list] of childrenOf) {
+      const parent = all.find((t) => t.id === parentId)
+      if (!parent || !hit(parent)) childrenOf.set(parentId, list.filter(hit))
+    }
+  }
   for (const list of childrenOf.values()) list.sort((a, b) => (a.kind === b.kind ? (timeOf(a) ?? '').localeCompare(timeOf(b) ?? '') : a.kind === 'prep' ? -1 : 1))
-  const nested = new Set([...childrenOf.values()].flat().map((t) => t.id))
-  const top = all.filter((t) => !nested.has(t.id) && shown(t)).sort((a, b) => (timeOf(a) ?? '\uffff').localeCompare(timeOf(b) ?? '\uffff'))
+  const nested = new Set(all.filter((t) => isChild(t) && t.meetingId && meetingRow.has(t.meetingId)).map((t) => t.id))
+  const top = all.filter((t) => !nested.has(t.id) && shown(t) && (!searching || hit(t) || (childrenOf.get(t.id)?.length ?? 0) > 0)).sort((a, b) => (timeOf(a) ?? '\uffff').localeCompare(timeOf(b) ?? '\uffff'))
 
   const sections: Section[] = []
   const od = top.filter(overdue)
@@ -79,13 +106,16 @@ export function TaskList(p: {
     else sections.push({ key, label: dayLabel(day, now), kind: 'day', tasks: [t] })
   }
   // Within the period, every day gets its header even when empty, so the feed reads as a calendar
-  if (p.period.to.getTime() - p.period.from.getTime() <= 86_400_000 * 1.5 && !sections.some((x) => x.kind === 'day')) {
+  if (!searching && p.period.to.getTime() - p.period.from.getTime() <= 86_400_000 * 1.5 && !sections.some((x) => x.kind === 'day')) {
     sections.push({ key: `day:${from.getTime()}`, label: dayLabel(from, now), kind: 'day', tasks: [] })
   }
   const nd = top.filter(undated)
   if (nd.length) sections.push({ key: 'undated', label: 'No date', kind: 'undated', tasks: nd })
 
-  const completedInPeriod = p.completed.filter((t) => t.completedAt && new Date(t.completedAt) >= from && new Date(t.completedAt) < to)
+  const completedInPeriod = p.completed.filter((t) => t.completedAt && new Date(t.completedAt) >= from && new Date(t.completedAt) < to && hit(t))
+  // Matches the period hides: worth saying, so a narrow period never hides what you are looking for
+  const elsewhere = searching ? all.filter((t) => hit(t) && !shown(t) && !nested.has(t.id)).length : 0
+  const openShown = top.length + top.reduce((n, t) => n + (childrenOf.get(t.id)?.length ?? 0), 0)
 
   async function add(e: FormEvent) {
     e.preventDefault()
@@ -128,7 +158,8 @@ export function TaskList(p: {
   const row = (t: CommitmentView) => {
     const kids = childrenOf.get(t.id) ?? []
     if (kids.length === 0) return [one(t)]
-    const isCollapsed = collapsed[t.id] ?? false
+    // Matches inside a collapsed meeting would be invisible, so filtering opens it
+    const isCollapsed = !searching && (collapsed[t.id] ?? false)
     const prepN = kids.filter((k) => k.kind === 'prep').length
     const fuN = kids.length - prepN
     const summary = [prepN ? `${prepN} prep` : null, fuN ? `${fuN} follow-up${fuN > 1 ? 's' : ''}` : null].filter(Boolean).join(' · ')
@@ -148,6 +179,14 @@ export function TaskList(p: {
             <button aria-label={`Clear filter ${p.filter.label}`} onClick={p.onClearFilter}><Icon name="x" size={12} /></button>
           </span>
         )}
+        <div className={`task-filter${searching ? ' active' : ''}`} role="search">
+          <Icon name="search" size={14} />
+          <input ref={queryRef} type="search" aria-label="Filter commitments" placeholder="Filter  /" value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Escape') { setQuery(''); e.currentTarget.blur() } }} />
+          {searching && <span className="muted small" aria-live="polite">{openShown} match{openShown === 1 ? '' : 'es'}</span>}
+          {query && <button className="icon" aria-label="Clear commitment filter" onClick={() => { setQuery(''); queryRef.current?.focus() }}><Icon name="x" size={12} /></button>}
+        </div>
       </header>
       <div className="panel-body">
         <form onSubmit={add} className="row add">
@@ -164,7 +203,9 @@ export function TaskList(p: {
           </div>
         ))}
         {p.tasks?.length === 0 && <p className="muted">Nothing to do. Connect a source on the Setup page, or add something above.</p>}
-        {p.filter && top.length === 0 && p.tasks && p.tasks.length > 0 && <p className="muted">No open tasks from {p.filter.label} in this period.</p>}
+        {!searching && p.filter && top.length === 0 && p.tasks && p.tasks.length > 0 && <p className="muted">No open tasks from {p.filter.label} in this period.</p>}
+        {searching && top.length === 0 && p.tasks && p.tasks.length > 0 && <p className="muted">No open commitments match “{query.trim()}”{p.filter ? ` in ${p.filter.label}` : ''} in this period.</p>}
+        {elsewhere > 0 && <p className="muted small">{elsewhere} more match{elsewhere === 1 ? 'es' : ''} on other days. Widen the period in the calendar strip to see {elsewhere === 1 ? 'it' : 'them'}.</p>}
 
         <div className="completed">
           <button className="section-toggle" aria-expanded={showDone} onClick={() => setShowDone(!showDone)}>
