@@ -197,12 +197,13 @@ function byAccount(groups: SourceGroup[]) {
 /** Create a tag right from the Tags view; the full tag settings live on the Senders page. */
 function NewTag({ onCreated }: { onCreated: () => void }) {
   const [name, setName] = useState('')
+  const [desc, setDesc] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const create = async () => {
     if (!name.trim()) return
     setBusy(true); setError(null)
-    try { await api.triage.createTag(name.trim()); setName(''); onCreated() }
+    try { await api.triage.createTag(name.trim(), null, desc.trim() || null); setName(''); setDesc(''); onCreated() }
     catch (e) { setError(e instanceof Error ? e.message.replace(/^API \d+: /, '') : String(e)) }
     finally { setBusy(false) }
   }
@@ -212,8 +213,11 @@ function NewTag({ onCreated }: { onCreated: () => void }) {
         <input aria-label="New tag name" placeholder="New tag" maxLength={40} value={name} onChange={(e) => setName(e.target.value)} />
         <button type="submit" disabled={!name.trim() || busy}>Add tag</button>
       </form>
+      {name.trim() && (
+        <input aria-label="What belongs in this tag" placeholder="What belongs here? The classifier reads this." maxLength={300} value={desc} onChange={(e) => setDesc(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void create() } }} />
+      )}
       <div className="row between small">
-        <span className="muted">Tag messages from their tags menu.</span>
+        <span className="muted">Describe a tag and the classifier files mail into it.</span>
         <Link to="/triage#tags" className="small">Manage tags</Link>
       </div>
       {error && <p className="small alert" role="alert">{error}</p>}

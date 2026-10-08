@@ -93,13 +93,15 @@ export class ApiClient {
     senders: () => this.call(SenderView.array(), 'GET', '/api/triage/senders'),
     setSenderTier: (personId: string, tier: Tier) => this.call(OkSchema, 'PATCH', `/api/triage/senders/${personId}`, { tier }),
     tags: () => this.call(TagView.array(), 'GET', '/api/triage/tags'),
-    createTag: (name: string, color?: string | null) => this.call(TagView, 'POST', '/api/triage/tags', { name, color: color ?? null }),
-    updateTag: (id: string, patch: { name?: string; color?: string | null }) => this.call(OkSchema, 'PATCH', `/api/triage/tags/${id}`, patch),
+    createTag: (name: string, color?: string | null, description?: string | null) => this.call(TagView, 'POST', '/api/triage/tags', { name, color: color ?? null, description: description ?? null }),
+    updateTag: (id: string, patch: { name?: string; color?: string | null; description?: string | null }) => this.call(OkSchema, 'PATCH', `/api/triage/tags/${id}`, patch),
     deleteTag: (id: string) => this.call(OkSchema, 'DELETE', `/api/triage/tags/${id}`),
     setMessageTags: (messageId: string, tagIds: string[]) => this.call(OkSchema, 'PUT', `/api/triage/messages/${messageId}/tags`, { tagIds }),
     setMessageImportance: (messageId: string, importance: Tier) => this.call(OkSchema, 'PATCH', `/api/triage/messages/${messageId}`, { importance }),
     /** Classify everything not yet classified (rules, history, then the model) */
     run: () => this.call(TriageRunResult, 'POST', '/api/triage/run'),
+    /** Re-tag the 200 most recent messages (keeps tags you set by hand) */
+    retag: () => this.call(TriageRunResult, 'POST', '/api/triage/retag'),
   }
 
   admin = {

@@ -197,7 +197,9 @@ test('senders page offers review filters, Classify now and tags', async ({ page 
   await expect(page.getByRole('button', { name: 'Classify now' })).toBeVisible()
   await expect(page.getByRole('radiogroup', { name: 'Show senders' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Tags' })).toBeVisible()
-  await expect(page.getByLabel('New tag')).toBeVisible()
+  await expect(page.getByLabel('New tag', { exact: true })).toBeVisible()
+  await expect(page.getByLabel('New tag description')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Re-tag recent mail' })).toBeVisible()
 })
 
 test('workspace target groups are collapsible and remember their state', async ({ page }) => {

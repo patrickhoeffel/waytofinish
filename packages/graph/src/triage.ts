@@ -11,6 +11,22 @@ import { commitments, edges, mcpServers, nodes, users, type SenderView, type Tag
  */
 export const DEFAULT_TAGS = ['Work', 'Personal', 'Family', 'Finance', 'Travel', 'Receipts', 'Newsletters', 'Notifications', 'Promotions', 'Social', 'Security', 'Health'] as const
 
+/** Starter descriptions for the built-in tags; editable, and read by the classifier. */
+export const DEFAULT_TAG_DESCRIPTIONS: Record<(typeof DEFAULT_TAGS)[number], string> = {
+  Work: 'Your job: colleagues, clients, partners, investors, and work tools.',
+  Personal: 'Your own life outside work: friends, appointments, home, hobbies.',
+  Family: 'Spouse, children, parents and relatives, and family logistics.',
+  Finance: 'Banking, bills, invoices to pay, payroll, taxes, investments.',
+  Travel: 'Flights, hotels, rental cars, itineraries, check-in and boarding.',
+  Receipts: 'Order confirmations, payment receipts, shipping notices.',
+  Newsletters: 'Mailing lists, digests and subscriptions you read occasionally.',
+  Notifications: 'Automated alerts and updates from apps and services.',
+  Promotions: 'Marketing, sales, offers and coupons.',
+  Social: 'Social networks: LinkedIn, Facebook, Instagram and the like.',
+  Security: 'Sign-in alerts, password and passkey changes, fraud alerts.',
+  Health: 'Doctors, prescriptions, insurance claims, fitness.',
+}
+
 export type PersonTriage = { tier?: Tier | null; tierSource?: TierSource | null; tierReason?: string | null; email?: string }
 export type MessageTriage = {
   importance?: Tier | null
@@ -59,7 +75,16 @@ export class Triage {
     const existing = await this.db.select({ title: nodes.title }).from(nodes).where(and(eq(nodes.userId, this.userId), eq(nodes.kind, 'tag')))
     const have = new Set(existing.map((t) => t.title.toLowerCase()))
     const missing = DEFAULT_TAGS.filter((t) => !have.has(t.toLowerCase()))
-    if (missing.length) await this.db.insert(nodes).values(missing.map((t) => ({ userId: this.userId, kind: 'tag', title: t, props: { color: null, builtin: true } })))
+    if (missing.length) await this.db.insert(nodes).values(missing.map((t) => ({ userId: this.userId, kind: 'tag', title: t, props: { color: null, builtin: true, description: DEFAULT_TAG_DESCRIPTIONS[t] } })))
+    // Built-in tags made before descriptions existed get the starter text (never overwrites yours)
+    const all = await this.db.select().from(nodes).where(and(eq(nodes.userId, this.userId), eq(nodes.kind, 'tag')))
+    for (const t of all) {
+      const pr = t.props as { builtin?: boolean; description?: string | null }
+      const starter = (DEFAULT_TAG_DESCRIPTIONS as Record<string, string>)[t.title]
+      if (pr.builtin && pr.description === undefined && starter) {
+        await this.db.update(nodes).set({ props: { ...(t.props as object), description: starter } }).where(eq(nodes.id, t.id))
+      }
+    }
   }
 
   async listTags(): Promise<TagView[]> {
@@ -73,8 +98,8 @@ export class Triage {
     const byId = new Map(counts.map((c) => [c.id, Number(c.n)]))
     return tags
       .map((t) => {
-        const p = t.props as { color?: string | null; builtin?: boolean }
-        return { id: t.id, name: t.title, color: p.color ?? null, builtin: !!p.builtin, messages: byId.get(t.id) ?? 0 }
+        const p = t.props as { color?: string | null; builtin?: boolean; description?: string | null }
+        return { id: t.id, name: t.title, color: p.color ?? null, description: p.description ?? null, builtin: !!p.builtin, messages: byId.get(t.id) ?? 0 }
       })
       .sort((a, b) => b.messages - a.messages || a.name.localeCompare(b.name))
   }
@@ -90,19 +115,44 @@ export class Triage {
     return n ? { id: n.id, created: true } : null
   }
 
-  async createTag(name: string, color: string | null = null): Promise<TagView> {
+  async createTag(name: string, color: string | null = null, description: string | null = null): Promise<TagView> {
     const t = await this.tagByName(name)
     if (!t) throw new Error('tag name required')
-    if (color !== null) await this.updateTag(t.id, { color })
+    if (color !== null || description !== null) await this.updateTag(t.id, { ...(color !== null ? { color } : {}), ...(description !== null ? { description } : {}) })
     return (await this.listTags()).find((x) => x.id === t.id)!
   }
 
-  async updateTag(id: string, patch: { name?: string | undefined; color?: string | null | undefined }): Promise<boolean> {
+  async updateTag(id: string, patch: { name?: string | undefined; color?: string | null | undefined; description?: string | null | undefined }): Promise<boolean> {
     const [t] = await this.db.select().from(nodes).where(and(eq(nodes.id, id), eq(nodes.userId, this.userId), eq(nodes.kind, 'tag'))).limit(1)
     if (!t) return false
-    const props = { ...(t.props as Record<string, unknown>), ...(patch.color !== undefined ? { color: patch.color } : {}) }
+    const props = {
+      ...(t.props as Record<string, unknown>),
+      ...(patch.color !== undefined ? { color: patch.color } : {}),
+      ...(patch.description !== undefined ? { description: patch.description?.trim().slice(0, 300) || null } : {}),
+    }
     await this.db.update(nodes).set({ ...(patch.name ? { title: patch.name.trim().slice(0, 40) } : {}), props, updatedAt: new Date() }).where(eq(nodes.id, id))
     return true
+  }
+
+  /**
+   * Re-opens the most recent messages for tagging (after you add or change a tag description),
+   * keeping any tags you set by hand. Returns how many were re-opened.
+   */
+  async reopenRecentForTagging(limit = 200): Promise<number> {
+    const rows = await this.db
+      .select({ id: nodes.id, props: nodes.props })
+      .from(nodes)
+      .where(and(eq(nodes.userId, this.userId), eq(nodes.kind, 'message')))
+      .orderBy(sql`${nodes.props}->>'observedAt' desc`)
+      .limit(limit)
+    let n = 0
+    for (const r of rows) {
+      const p = r.props as MessageTriage & { tagsBy?: string }
+      if (p.tagsBy === 'user') continue
+      await this.patchMessage(r.id, { tagged: false })
+      n++
+    }
+    return n
   }
 
   /** Built-in tags can be renamed or recoloured, not deleted. Returns 'builtin' when refused. */

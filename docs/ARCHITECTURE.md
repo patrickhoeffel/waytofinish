@@ -269,6 +269,14 @@ set the sender's tier themselves. Each Gmail/Chat sync also classifies up to 60 
 messages. `POST /api/triage/run` classifies a backlog of up to 200. API: `/api/triage/senders`,
 `/senders/:id` (tier), `/tags` (CRUD), `/messages/:id/tags`, `/messages/:id` (importance).
 
+
+**Tag descriptions.** Every tag has a description of what belongs in it (built-in tags start with
+editable starter text; yours are written when you create them). The classifier gets the tag list with
+descriptions in the user turn of each batch (the system prompt stays cached). When you have tags of your
+own, messages the rules or history already settled (except Ignore) also go to the model, for tags only;
+their importance is not changed. "Re-tag recent mail" re-opens the latest 200 messages, keeping tags you
+set by hand, and re-runs classification.
+
 ## Ingestion
 
 MCP is strong for actions and on-demand reads and weak for push. So: a Temporal Schedule per connected

@@ -307,3 +307,8 @@ body.resizing { cursor: col-resize; user-select: none; }
 /* ---------- new tag in the Tags view ---------- */
 .new-tag { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
 .new-tag input { flex: 1; min-width: 0; }
+
+/* ---------- tag descriptions ---------- */
+.tag-desc { flex-basis: 100%; width: 100%; font-size: 13px; }
+.new-tag-form { display: grid; grid-template-columns: minmax(120px, 200px) 1fr auto; gap: 8px; margin: 8px 0; }
+@media (max-width: 700px) { .new-tag-form { grid-template-columns: 1fr; } }

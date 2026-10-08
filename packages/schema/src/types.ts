@@ -403,14 +403,16 @@ export const TagView = z.object({
   id: z.uuid(),
   name: z.string(),
   color: z.string().nullable(),
+  /** What belongs in this tag; the classifier reads it */
+  description: z.string().nullable().optional(),
   builtin: z.boolean(),
   messages: z.number().int(),
 })
 export type TagView = z.infer<typeof TagView>
 
 export const SetTier = z.object({ tier: Tier })
-export const CreateTag = z.object({ name: z.string().trim().min(1).max(40), color: z.string().max(20).nullable().optional() })
-export const UpdateTag = z.object({ name: z.string().trim().min(1).max(40).optional(), color: z.string().max(20).nullable().optional() })
+export const CreateTag = z.object({ name: z.string().trim().min(1).max(40), color: z.string().max(20).nullable().optional(), description: z.string().trim().max(300).nullable().optional() })
+export const UpdateTag = z.object({ name: z.string().trim().min(1).max(40).optional(), color: z.string().max(20).nullable().optional(), description: z.string().trim().max(300).nullable().optional() })
 export const SetMessageTags = z.object({ tagIds: z.array(z.uuid()).max(20) })
 export const SetImportance = z.object({ importance: Tier })
 

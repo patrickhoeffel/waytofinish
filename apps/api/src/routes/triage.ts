@@ -27,7 +27,7 @@ export function triageRoutes(deps: Deps) {
     })
     .post('/tags', zValidator('json', CreateTag), async (c) => {
       const body = c.req.valid('json')
-      const tag = await t(c.get('user').id).createTag(body.name, body.color ?? null)
+      const tag = await t(c.get('user').id).createTag(body.name, body.color ?? null, body.description ?? null)
       await deps.audit(c.get('user').id, 'user', 'triage.tag.created', tag.id, { name: tag.name })
       return c.json(tag, 201)
     })
@@ -63,6 +63,18 @@ export function triageRoutes(deps: Deps) {
       const classifier = deps.triage ?? new TriageClassifier({ model: defaultTriageModel() })
       const result: TriageRunResult = await classifier.run(deps.db, user.id, { limit: 200 })
       await deps.audit(user.id, 'user', 'triage.run', undefined, { ...result, errors: result.errors.length })
+      return c.json(result)
+    })
+    /**
+     * Re-tags your most recent mail, e.g. after adding or changing a tag description. Tags you set by
+     * hand are kept. Costs about one low-effort model call per 20 messages.
+     */
+    .post('/retag', async (c) => {
+      const user = c.get('user')
+      const reopened = await t(user.id).reopenRecentForTagging(200)
+      const classifier = deps.triage ?? new TriageClassifier({ model: defaultTriageModel() })
+      const result: TriageRunResult = await classifier.run(deps.db, user.id, { limit: 200 })
+      await deps.audit(user.id, 'user', 'triage.retag', undefined, { reopened, ...result, errors: result.errors.length })
       return c.json(result)
     })
 }

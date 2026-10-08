@@ -26,7 +26,7 @@ export const TRIAGE_SYSTEM = `You sort a person's incoming messages so they can 
 
 For each item decide:
 - importance: "important" (a real person or matter they should see soon: requests, decisions, colleagues, clients, family, money or security that needs action), "sometimes" (worth a glance when there is time: FYIs, routine updates, receipts, community threads), or "ignore" (marketing, promotions, social notifications, digests, automated noise).
-- tags: one to three short folder names for the item. Use the known tags whenever one fits. Only when nothing fits, you may propose a new tag in new_tags (at most two per request, Title Case, one or two words).
+- tags: one to three short folder names for the item. Use the known tags whenever one fits; each known tag comes with a description of what belongs in it, written by the person, so follow it closely. Only when nothing fits, you may propose a new tag in new_tags (at most two per request, Title Case, one or two words).
 - sender_tier: your view of the sender overall ("important", "sometimes", "ignore"), or null if one item is not enough to tell.
 - reason: at most 15 words, plain, for the person to read.
 
@@ -59,7 +59,7 @@ export class TriageModel {
     this.client = o.client ?? createAnthropicClient()
   }
 
-  async classify(items: ModelItem[], ctx: { knownTags: string[]; timezone: string }): Promise<{ ok: true; result: Classification } | { ok: false; reason: string }> {
+  async classify(items: ModelItem[], ctx: { knownTags: { name: string; description: string | null }[]; timezone: string }): Promise<{ ok: true; result: Classification } | { ok: false; reason: string }> {
     if (items.length > MAX_BATCH) throw new Error(`at most ${MAX_BATCH} items per call`)
     const body = items
       .map((i) => [`#${i.index} · ${i.source}${i.channel ? ` · ${i.channel}` : ''} · ${i.when}`, `From: ${i.from ?? 'unknown'}`, `Subject: ${i.subject}`, `Excerpt: ${i.excerpt}`].join('\n'))
@@ -71,7 +71,7 @@ export class TriageModel {
       fallbacks: 'default',
       output_config: { effort: 'low', format: betaZodOutputFormat(Classification) },
       system: [{ type: 'text', text: TRIAGE_SYSTEM, cache_control: { type: 'ephemeral' } }],
-      messages: [{ role: 'user', content: `Time zone: ${ctx.timezone}\nKnown tags: ${ctx.knownTags.join(', ')}\n\n<items>\n${escapeItems(body)}\n</items>` }],
+      messages: [{ role: 'user', content: `Time zone: ${ctx.timezone}\nKnown tags (name: what belongs there):\n${ctx.knownTags.map((t) => `- ${t.name}${t.description ? `: ${t.description.replace(/\s+/g, ' ')}` : ''}`).join('\n')}\n\n<items>\n${escapeItems(body)}\n</items>` }],
     })
     if (res.stop_reason === 'refusal') return { ok: false, reason: 'refused' }
     if (res.stop_reason === 'max_tokens') return { ok: false, reason: 'truncated' }
@@ -95,6 +95,8 @@ type Plan = {
   senderTier: { tier: Tier; reason: string } | null
   reason: string | null
   settledBy: 'rule' | 'history' | null
+  /** Settled already; the model is only asked for tags (your own tags need content to apply) */
+  lock?: { by: 'rule' | 'history'; tier: Tier | null }
 }
 
 export class TriageClassifier {
@@ -150,6 +152,10 @@ export class TriageClassifier {
 
     // Apply rule-level sender tiers, then decide what the model still needs to see
     const toModel: Plan[] = []
+    // Tags you made yourself can only be learned from content, so when you have any, settled
+    // messages (except ignored ones) also go to the model, for tags only: their importance stays.
+    const tagList = await triage.listTags()
+    const ownTags = tagList.some((t) => !t.builtin)
     for (const p of plans) {
       const sid = p.msg.senderId
       if (sid && p.senderTier && !(p.msg.fromEmail && mine.includes(p.msg.fromEmail))) {
@@ -160,14 +166,17 @@ export class TriageClassifier {
         p.settledBy = s.tierSource === 'history' ? 'history' : 'rule'
         p.reason = s.tierSource === 'user' ? `You marked this sender ${s.tier}` : s.tierReason ?? `Sender is ${s.tier}`
       }
-      if (p.settledBy) await this.apply(triage, p, s?.tier ?? null, p.settledBy, result)
+      if (p.settledBy && ownTags && this.o.model && s?.tier !== 'ignore' && p.content !== 'ignore') {
+        p.lock = { by: p.settledBy, tier: s?.tier ?? null }
+        toModel.push(p)
+      } else if (p.settledBy) await this.apply(triage, p, s?.tier ?? null, p.settledBy, result)
       else toModel.push(p)
     }
 
     // Without a model (no credentials), rules are all there is: settle the rest on rule tags and the
     // sender's tier, defaulting to "sometimes"
     if (toModel.length && !this.o.model) {
-      for (const p of toModel) {
+      for (const p of toModel.filter((x) => !x.lock)) {
         const s = p.msg.senderId ? await triage.sender(p.msg.senderId) : null
         p.reason = p.reason ?? 'No model configured; filed by rules'
         await this.apply(triage, p, s?.tier ?? null, 'rule', result)
@@ -175,7 +184,7 @@ export class TriageClassifier {
     }
 
     if (toModel.length && this.o.model) {
-      const knownTags = (await triage.listTags()).map((t) => t.name)
+      const knownTags = tagList.map((t) => ({ name: t.name, description: t.description ?? null }))
       for (let i = 0; i < toModel.length; i += MAX_BATCH) {
         const batch = toModel.slice(i, i + MAX_BATCH)
         try {
@@ -183,9 +192,13 @@ export class TriageClassifier {
             batch.map((p, j) => ({ index: j, source: p.msg.source, from: p.msg.from, subject: p.msg.title, excerpt: p.msg.snippet.slice(0, 600), when: p.msg.observedAt, channel: p.msg.conversation })),
             { knownTags, timezone: tz },
           )
-          if (!r.ok) { result.errors.push(`model ${r.reason} on ${batch.length} items`); continue }
+          if (!r.ok) {
+            result.errors.push(`model ${r.reason} on ${batch.length} items`)
+            for (const p of batch.filter((x) => x.lock)) await this.apply(triage, p, p.lock!.tier, p.lock!.by, result)
+            continue
+          }
           const allowedNew = new Set(r.result.new_tags.map((t) => t.trim().toLowerCase()).filter(Boolean).slice(0, MAX_NEW_TAGS))
-          const known = new Set(knownTags.map((t) => t.toLowerCase()))
+          const known = new Set(knownTags.map((t) => t.name.toLowerCase()))
           for (const c of r.result.items) {
             const p = batch[c.index]
             if (!p) continue
@@ -193,6 +206,7 @@ export class TriageClassifier {
               const k = t.trim().toLowerCase()
               if (known.has(k) || allowedNew.has(k)) p.tags.add(t.trim())
             }
+            if (p.lock) { await this.apply(triage, p, p.lock.tier, p.lock.by, result); continue }
             p.content = c.importance
             p.reason = c.reason.slice(0, 120)
             const sid = p.msg.senderId
@@ -202,6 +216,8 @@ export class TriageClassifier {
           }
         } catch (err) {
           result.errors.push(err instanceof Error ? err.message : String(err))
+          // A failed tag-only pass still records what the rules settled
+          for (const p of batch.filter((x) => x.lock)) await this.apply(triage, p, p.lock!.tier, p.lock!.by, result)
         }
       }
     }

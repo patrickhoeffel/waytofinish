@@ -124,6 +124,35 @@ describe('triage', () => {
     expect((await triage.listSenders()).some((s) => s.email === 'pat@delectable.test')).toBe(false)
   })
 
+  it('built-in tags come with starter descriptions you can change', async () => {
+    await triage.ensureDefaultTags()
+    const work = (await triage.listTags()).find((t) => t.name === 'Work')!
+    expect(work.description).toMatch(/colleagues/)
+    await triage.updateTag(work.id, { description: 'Delectable only' })
+    await triage.ensureDefaultTags()
+    expect((await triage.listTags()).find((t) => t.name === 'Work')!.description).toBe('Delectable only')
+  })
+
+  it('your tags, described, reach the model, and settled mail gets them without changing importance', async () => {
+    await triage.createTag('Board', null, 'Anything about the HHLM board: agendas, reports, minutes')
+    const vip = await msg({ key: 'vip', from: 'Cyndy <cyndy@hhlm.test>', subject: 'Sep monthly reports' })
+    await triage.setSenderTier((await triage.senderOf(vip))!, 'important', 'user', 'Set by you')
+    const handTagged = await msg({ key: 'hand', from: 'Cyndy <cyndy@hhlm.test>', subject: 'Lunch?' })
+    await triage.setMessageTags(handTagged, [(await triage.tagByName('Personal', { create: true }))!.id], 'user')
+
+    expect(await triage.reopenRecentForTagging(50)).toBeGreaterThan(0)
+    expect((await props(handTagged)).tagged).toBe(true) // hand-tagged mail is left alone
+
+    const { model, calls } = stubModel((n) => ({ items: Array.from({ length: n }, (_, index) => ({ index, importance: 'ignore' as const, tags: ['Board'], sender_tier: null, reason: 'board reports' })), new_tags: [] }))
+    await new TriageClassifier({ model }).run(db, userId)
+    const content: string = calls[0].messages[0].content
+    expect(content).toContain('- Board: Anything about the HHLM board: agendas, reports, minutes')
+    expect(content).toContain('Sep monthly reports')
+    expect(await tagsOf(vip)).toContain('Board')
+    expect((await props(vip)).importance).toBe('important') // the model's "ignore" did not apply
+    expect(await tagsOf(handTagged)).toEqual(['Personal'])
+  })
+
   it('keeps your own importance choice when the thread re-syncs', async () => {
     const id = await msg({ key: 'keep', from: 'Ana <ana@co.test>' })
     await triage.setMessageImportance(id, 'ignore', 'user')

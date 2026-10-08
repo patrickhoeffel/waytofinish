@@ -35,6 +35,9 @@ const SWATCHES = [
 export function TriagePage() {
   const [senders, setSenders] = useState<SenderView[] | null>(null)
   const [tags, setTags] = useState<TagView[] | null>(null)
+  const [newDesc, setNewDesc] = useState('')
+  const [retagging, setRetagging] = useState(false)
+  const [retagNote, setRetagNote] = useState<string | null>(null)
   const [filter, setFilter] = useState<Filter>('unreviewed')
   const [error, setError] = useState<string | null>(null)
   const [run, setRun] = useState<{ busy: boolean; result: TriageRunResult | null; error: string | null }>({ busy: false, result: null, error: null })
@@ -119,11 +122,22 @@ export function TriagePage() {
       </ul>
 
       <h3 id="tags" style={{ marginTop: 32, scrollMarginTop: 72 }}>Tags</h3>
-      <p className="muted">Folders the classifier fills from each message's source, sender, time and content. Rename, recolour or add your own.</p>
-      <form className="row" onSubmit={(e) => { e.preventDefault(); if (!newTag.trim()) return; void api.triage.createTag(newTag.trim()).then(() => { setNewTag(''); load() }, (err) => setError(errText(err))) }}>
-        <input aria-label="New tag" placeholder="New tag" value={newTag} onChange={(e) => setNewTag(e.target.value)} />
+      <p className="muted">
+        Folders the classifier fills from each message's source, sender, time and content. Describe what belongs in a tag and the
+        classifier follows it. New mail uses descriptions right away; <strong>Re-tag recent mail</strong> applies them to your last 200 messages
+        (tags you set by hand are kept; about one model call per 20 messages).
+      </p>
+      <form className="new-tag-form" onSubmit={(e) => { e.preventDefault(); if (!newTag.trim()) return; void api.triage.createTag(newTag.trim(), null, newDesc.trim() || null).then(() => { setNewTag(''); setNewDesc(''); load() }, (err) => setError(errText(err))) }}>
+        <input aria-label="New tag" placeholder="New tag" maxLength={40} value={newTag} onChange={(e) => setNewTag(e.target.value)} />
+        <input aria-label="New tag description" placeholder="What belongs here? e.g. anything about the HHLM board: agendas, reports, minutes" maxLength={300} value={newDesc} onChange={(e) => setNewDesc(e.target.value)} />
         <button type="submit">Add tag</button>
       </form>
+      <div className="row">
+        <button type="button" disabled={retagging} onClick={() => { setRetagging(true); setRetagNote(null); void api.triage.retag().then((r) => setRetagNote(`Re-tagged ${r.classified} messages${r.tagsCreated ? `, ${r.tagsCreated} new tags` : ''}${r.errors.length ? `. ${r.errors.length} problems: ${r.errors[0]}` : '.'}`), (err) => setRetagNote(errText(err))).finally(() => { setRetagging(false); load() }) }}>
+          {retagging ? 'Re-tagging…' : 'Re-tag recent mail'}
+        </button>
+        {retagNote && <span className="small" role="status">{retagNote}</span>}
+      </div>
       <ul className="tag-list">
         {tags?.map((t) => <TagRow key={t.id} t={t} onChanged={load} onError={(e) => setError(errText(e))} />)}
         {tags?.length === 0 && <li className="muted small">No tags yet. Classify now creates the default set.</li>}
@@ -134,8 +148,9 @@ export function TriagePage() {
 
 function TagRow({ t, onChanged, onError }: { t: TagView; onChanged: () => void; onError: (e: unknown) => void }) {
   const [name, setName] = useState(t.name)
+  const [desc, setDesc] = useState(t.description ?? '')
   const [confirm, setConfirm] = useState(false)
-  const save = (patch: { name?: string; color?: string | null }) => api.triage.updateTag(t.id, patch).then(onChanged, onError)
+  const save = (patch: { name?: string; color?: string | null; description?: string | null }) => api.triage.updateTag(t.id, patch).then(onChanged, onError)
   return (
     <li className="tag-row row wrap">
       <span className="tag-chip" style={t.color ? { borderColor: t.color } : undefined}>{t.name}</span>
@@ -146,6 +161,16 @@ function TagRow({ t, onChanged, onError }: { t: TagView; onChanged: () => void; 
         ))}
       </span>
       <span className="small muted">{t.messages} message{t.messages === 1 ? '' : 's'}{t.builtin ? ' · built in' : ''}</span>
+      <textarea
+        className="tag-desc"
+        aria-label={`What belongs in ${t.name}`}
+        placeholder="What belongs here? The classifier reads this."
+        rows={2}
+        maxLength={300}
+        value={desc}
+        onChange={(e) => setDesc(e.target.value)}
+        onBlur={() => { if (desc.trim() !== (t.description ?? '')) void save({ description: desc.trim() || null }) }}
+      />
       {!t.builtin && (confirm
         ? <span className="row"><button type="button" onClick={() => setConfirm(false)}>Cancel</button><button type="button" className="danger-outline" onClick={() => void api.triage.deleteTag(t.id).then(onChanged, onError)}>Delete tag</button></span>
         : <button type="button" className="danger-outline" onClick={() => setConfirm(true)}>Delete</button>)}
