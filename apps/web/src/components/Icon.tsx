@@ -26,6 +26,13 @@ const paths: Record<string, string> = {
   feed: 'M5 19h.01M5 12a7 7 0 0 1 7 7M5 5a14 14 0 0 1 14 14',
   globe: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.5 2.5 3.5 5.5 3.5 9s-1 6.5-3.5 9M12 3c-2.5 2.5-3.5 5.5-3.5 9s1 6.5 3.5 9',
   plug: 'M9 3v5M15 3v5M7 8h10v4a5 5 0 0 1-10 0zM12 17v4',
+  file: 'M6 3h9l4 4v14H6zM14 3v5h5',
+  pdf: 'M6 3h9l4 4v14H6zM14 3v5h5M8.5 17v-4h1.5a1.25 1.25 0 0 1 0 2.5H8.5M13 13v4h1a2 2 0 0 0 0-4z',
+  sheet: 'M5 4h14v16H5zM5 9h14M5 14h14M10 4v16',
+  slides: 'M4 5h16v11H4zM12 16v4M8 20h8',
+  folder: 'M3 6h6l2 2h10v11H3z',
+  link: 'M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1',
+  signature: 'M3 17c3-6 5-6 6-3s2 3 4-2 3-3 4 0M3 21h18',
 }
 
 export function Icon({ name, size = 16 }: { name: keyof typeof paths | string; size?: number }) {

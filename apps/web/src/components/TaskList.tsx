@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
-import type { CommitmentView, UpdateCommitment } from '@weftotum/schema'
+import type { CommitmentView, DocumentView, UpdateCommitment } from '@weftotum/schema'
 import { api } from '../api'
 import { Icon } from './Icon'
+import { Checklist, ChecklistItemBadge } from './Materials'
 import type { SourceFilter } from './SourcesPanel'
 import { dayLabel, startOfDay } from './period'
 import { fmtRange, fmtWhen, fromLocalInput, isOverdue, laterOptions, toLocalInput } from './time'
@@ -117,12 +118,12 @@ export function TaskList(p: {
   const one = (t: CommitmentView, child = false, lastChild = false) => (
     <TaskRow key={t.id} t={t} child={child} lastChild={lastChild} selected={p.selectedId === t.id} startEditing={editId === t.id} onEditDone={() => setEditId(null)}
       onSelect={() => p.onSelect(t.id)} update={(patch) => update(t.id, patch)}
-      onDisposition={(d) => (d === 'prep' || d === 'followup' ? void addLinked(t, d) : p.onDisposition(t, d))} sourceUrl={p.sourceUrl(t)} onDelete={() => remove(t)} />
+      onDisposition={(d) => (d === 'prep' || d === 'followup' ? void addLinked(t, d) : p.onDisposition(t, d))} sourceUrl={p.sourceUrl(t)} onChanged={p.onChanged} onDelete={() => remove(t)} />
   )
   const one2 = (t: CommitmentView, extra: Partial<RowProps> = {}) => (
     <TaskRow key={t.id} t={t} child={false} selected={p.selectedId === t.id} startEditing={editId === t.id} onEditDone={() => setEditId(null)}
       onSelect={() => p.onSelect(t.id)} update={(patch) => update(t.id, patch)}
-      onDisposition={(d) => (d === 'prep' || d === 'followup' ? void addLinked(t, d) : p.onDisposition(t, d))} sourceUrl={p.sourceUrl(t)} onDelete={() => remove(t)} {...extra} />
+      onDisposition={(d) => (d === 'prep' || d === 'followup' ? void addLinked(t, d) : p.onDisposition(t, d))} sourceUrl={p.sourceUrl(t)} onChanged={p.onChanged} onDelete={() => remove(t)} {...extra} />
   )
   const row = (t: CommitmentView) => {
     const kids = childrenOf.get(t.id) ?? []
@@ -210,13 +211,21 @@ type RowProps = {
   childSummary?: string
   onToggle?: () => void
   onDelete: () => Promise<void>
+  onChanged: () => void
 }
 
-function TaskRow({ t, child, lastChild = false, selected, startEditing, onEditDone, onSelect, update, onDisposition, sourceUrl, childCount = 0, collapsed = false, childSummary, onToggle, onDelete }: RowProps) {
+function TaskRow({ t, child, lastChild = false, selected, startEditing, onEditDone, onSelect, update, onDisposition, sourceUrl, childCount = 0, collapsed = false, childSummary, onToggle, onDelete, onChanged }: RowProps) {
   const [editing, setEditingState] = useState(startEditing)
   useEffect(() => { if (startEditing) setEditingState(true) }, [startEditing])
   const setEditing = (v: boolean) => { setEditingState(v); if (!v) onEditDone() }
   const [later, setLater] = useState(false)
+  const [checklistOpen, setChecklistOpen] = useState(false)
+  // The checklist's documents, fetched when it is first opened, so each item can be opened from here
+  const [docs, setDocs] = useState<DocumentView[] | undefined>(undefined)
+  const toggleChecklist = () => {
+    setChecklistOpen(!checklistOpen)
+    if (!docs) api.workspace.task(t.id).then((c) => setDocs(c.materials ?? []), () => setDocs([]))
+  }
   const proposed = t.status === 'proposed'
   const meeting = t.kind === 'meeting'
   const linkedToMeeting = meeting || t.kind === 'prep' || t.kind === 'followup'
@@ -250,8 +259,16 @@ function TaskRow({ t, child, lastChild = false, selected, startEditing, onEditDo
           {t.project && <span className="badge project">{t.project}</span>}
           {t.status === 'in_progress' && <span className="badge ok">in progress</span>}
           {t.priority > 0 && <span className="badge">{t.priority > 1 ? 'urgent' : 'high'}</span>}
+          {t.checklist && t.checklist.length > 0 && (
+            <button className="as-text badge-button" aria-expanded={checklistOpen} aria-label={`Checklist for ${t.title}`} onClick={(e) => { e.stopPropagation(); toggleChecklist() }}>
+              <ChecklistItemBadge task={t} />
+            </button>
+          )}
         </span>
         {t.summary && <span className="small muted clamp2">{t.summary}</span>}
+        {checklistOpen && t.checklist && (
+          <div onClick={(e) => e.stopPropagation()}><Checklist task={t} docs={docs} onChanged={onChanged} /></div>
+        )}
       </div>
       <div className="rail" aria-label={`Actions for ${t.title}`}>
         {proposed ? (

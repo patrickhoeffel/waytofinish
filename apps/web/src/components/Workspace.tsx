@@ -7,6 +7,7 @@ import { GROUPINGS, Segmented } from './Segmented'
 import { fmtRange, fmtWhen, fromLocalInput, laterOptions } from './time'
 import { parts as zparts, zonedTime } from './zone'
 import { MessageTriageMenu, TagChips } from './TriageControls'
+import { Checklist, ChecklistItemBadge, MaterialsList, joinLabel } from './Materials'
 
 export type WorkspaceMode = 'task' | SourceGrouping
 export type Pomodoro = { taskId: string; phase: 'focus' | 'break'; endsAt: number; paused: number | null }
@@ -151,6 +152,13 @@ function TaskView(p: Parameters<typeof Workspace>[0]) {
           </dl>
           {ctx.task.summary && <p className="small">{ctx.task.summary}</p>}
           {ctx.evidence && <blockquote className="small">“{ctx.evidence}”</blockquote>}
+          {ctx.task.checklist && ctx.task.checklist.length > 0 && (
+            <div className="materials">
+              <div className="row between"><span className="section-label">Checklist</span><ChecklistItemBadge task={ctx.task} /></div>
+              <Checklist task={ctx.task} docs={ctx.materials} onChanged={p.onChanged} />
+            </div>
+          )}
+          {!ctx.meeting && <MaterialsList docs={ctx.materials ?? []} onChanged={p.onChanged} />}
           {p.pomodoro?.taskId === ctx.task.id && <PomodoroTimer value={p.pomodoro} onChange={p.onPomodoro} />}
           {ctx.meeting && <MeetingCard ctx={ctx} onSelectTask={p.onSelectTask} onChanged={p.onChanged} activeMessage={activeMessage} onOpenMessage={setActiveMessage} />}
           {ctx.messages.length > 1 && !ctx.meeting && (
@@ -186,12 +194,21 @@ function MeetingCard({ ctx, onSelectTask, onChanged, activeMessage, onOpenMessag
     setBusy(true)
     try { const t = await api.workspace.addLinked(ctx.task.id, kind); onChanged(); onSelectTask(t.id) } finally { setBusy(false) }
   }
+  const [openChecklist, setOpenChecklist] = useState<string | null>(null)
   const item = (t: CommitmentView) => (
     <li key={t.id}>
-      <button className={`message${t.id === ctx.task.id ? ' selected' : ''}`} onClick={() => onSelectTask(t.id)}>
-        <span className={`truncate${t.status === 'done' ? ' done-text' : ''}`}>{t.title}</span>
-        <span className="muted small">{t.status === 'done' ? `done ${fmtWhen(t.completedAt)}` : t.dueAt ? `due ${fmtWhen(t.dueAt)}` : t.status}</span>
-      </button>
+      <div className="row prep-row">
+        <button className={`message${t.id === ctx.task.id ? ' selected' : ''}`} onClick={() => onSelectTask(t.id)}>
+          <span className={`truncate${t.status === 'done' ? ' done-text' : ''}`}>{t.title}</span>
+          <span className="muted small">{t.status === 'done' ? `done ${fmtWhen(t.completedAt)}` : t.dueAt ? `due ${fmtWhen(t.dueAt)}` : t.status}</span>
+        </button>
+        {t.checklist && t.checklist.length > 0 && (
+          <button className="small badge-button" aria-expanded={openChecklist === t.id} aria-label={`Checklist for ${t.title}`} onClick={() => setOpenChecklist(openChecklist === t.id ? null : t.id)}>
+            <ChecklistItemBadge task={t} />
+          </button>
+        )}
+      </div>
+      {openChecklist === t.id && <Checklist task={t} docs={ctx.materials} onChanged={onChanged} />}
     </li>
   )
   return (
@@ -203,10 +220,12 @@ function MeetingCard({ ctx, onSelectTask, onChanged, activeMessage, onOpenMessag
       {m.taskId && m.taskId !== ctx.task.id && <button className="link small" onClick={() => onSelectTask(m.taskId!)}>{m.title}</button>}
       <div className="small muted">{m.calendar}{m.attendees > 1 ? ` · ${m.attendees} people` : ''}{m.location ? ` · ${m.location}` : ''}{m.response === 'needsAction' ? ' · not yet answered' : ''}</div>
       <div className="row wrap">
-        {m.meetUrl && <a className="small" href={m.meetUrl} target="_blank" rel="noreferrer"><Icon name="video" size={13} /> Join</a>}
+        {m.meetUrl && <a className="small" href={m.meetUrl} target="_blank" rel="noopener noreferrer"><Icon name="video" size={13} /> {joinLabel(m)}</a>}
+        {m.meetUrl && m.joinFrom && <span className="small muted">link from {m.joinFrom}</span>}
         {m.url && <a className="small" href={m.url} target="_blank" rel="noreferrer">Open in Google Calendar</a>}
       </div>
       <RelatedMessages ctx={ctx} activeMessage={activeMessage} onOpenMessage={onOpenMessage} onChanged={onChanged} />
+      <MaterialsList docs={ctx.materials ?? []} onChanged={onChanged} />
       <div className="linked">
         <div className="row between"><span className="section-label">Prep</span><button className="small" disabled={busy} onClick={() => void add('prep')}>Add prep</button></div>
         <ul className="messages flush">{ctx.prep.map(item)}{ctx.prep.length === 0 && <li className="muted small">None yet.</li>}</ul>
@@ -543,6 +562,7 @@ function ConversationView({ messageId, taskId, intent, onSent, onSelectTask, met
         </span>
         {conv.url && <a className="small nowrap" href={conv.url} target="_blank" rel="noreferrer">Open in {conv.system.slug === 'gmail' ? 'Gmail' : 'Chat'} <Icon name="external" size={12} /></a>}
       </div>
+      <MaterialsList docs={conv.documents ?? []} label="Attachments & links" onChanged={() => { void load(); onSent() }} />
       <MeetingLinks messageId={messageId} onSelectTask={onSelectTask} onChanged={onSent} />
       <MessageTasks messageId={messageId} title={conv.title} openForm={intent?.kind === 'addTask' ? intent.nonce : 0} currentTaskId={taskId} onSelectTask={onSelectTask} onChanged={onSent} />
       <ol className="entries" aria-label="Conversation">

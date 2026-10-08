@@ -33,6 +33,7 @@ export function SetupPage() {
   // Per connection: syncing one account must not lock the others. 'google' / 'add' guard the forms.
   const [busy, setBusy] = useState<Set<string>>(new Set())
   const [results, setResults] = useState<Record<string, Notice>>({})
+  const [scan, setScan] = useState<Notice>(null)
   const isBusy = (key: string) => busy.has(key)
   const mark = (key: string, on: boolean) => setBusy((b) => { const n = new Set(b); if (on) n.add(key); else n.delete(key); return n })
 
@@ -138,6 +139,26 @@ export function SetupPage() {
           ))}
         </ul>
       </div>
+
+      {servers.some((s) => s.catalogSlug === 'gmail') && (
+        <div className="card">
+          <h3 style={{ marginTop: 0 }}>Attachments and links</h3>
+          <p className="muted">New mail is checked for attachments and links as it syncs. Mail from before that can be checked once here.</p>
+          <div className="row wrap">
+            <button disabled={isBusy('inventory')} onClick={() => {
+              setScan(null)
+              void run('inventory', async () => {
+                try {
+                  const r = await api.workspace.backfillInventory()
+                  const found = `Checked ${r.messages} message${r.messages === 1 ? '' : 's'} and found ${r.documents} attachment${r.documents === 1 ? '' : 's'} or link${r.documents === 1 ? '' : 's'}.`
+                  setScan(r.errors.length ? { kind: 'err', text: `${found} ${r.errors.length} could not be read: ${r.errors.slice(0, 3).join('; ')}` } : { kind: 'ok', text: found })
+                } catch (e) { setScan({ kind: 'err', text: message(e) }) }
+              })
+            }}>{isBusy('inventory') ? 'Scanning…' : 'Scan recent mail for attachments and links'}</button>
+          </div>
+          {scan && <p role={scan.kind === 'err' ? 'alert' : 'status'} className={scan.kind === 'err' ? 'muted alert' : 'muted notice'}>{scan.text}</p>}
+        </div>
+      )}
 
       <div className="card">
         <h3 style={{ marginTop: 0 }}>Other connectors</h3>

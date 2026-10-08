@@ -229,3 +229,63 @@ test('add a tag from the Tags view', async ({ page }) => {
   await expect(page.locator('.col-sources').getByText(name, { exact: true })).toBeVisible()
   await expect(page.getByRole('link', { name: 'Manage tags' })).toHaveAttribute('href', '/triage#tags')
 })
+
+test('meeting materials, a reading checklist and a Teams join link', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  // Empty state: a plain task shows no materials section
+  const title = `Board review ${Date.now()}`
+  await page.getByLabel('New commitment').fill(title)
+  await page.getByRole('button', { name: 'Add' }).click()
+  const row = page.locator('.task', { hasText: title })
+  await row.locator('.task-main').click()
+  await expect(page.locator('.card.target')).toContainText(title)
+  await expect(page.locator('.card.target .materials')).toHaveCount(0)
+
+  // The same task, faked as a meeting with material from the inbox
+  const now = new Date()
+  const iso = (min: number) => new Date(now.getTime() + min * 60_000).toISOString()
+  const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`
+  const from = { messageId: id(9), title: 'Board pack', sender: 'Cyndy Sherwood <cyndy@example.com>', at: iso(-120) }
+  const doc = (n: number, o: Record<string, unknown>) => ({ id: id(n), mimeType: null, size: null, url: null, actionable: false, opened: false, from, ...o })
+  const materials = [
+    doc(1, { kind: 'file', provider: 'gmail-attachment', name: 'Q3 financials.pdf', mimeType: 'application/pdf', size: 245_760, opened: true }),
+    doc(2, { kind: 'link', provider: 'google-sheet', name: 'Budget 2027', url: 'https://docs.google.com/spreadsheets/d/x' }),
+    doc(3, { kind: 'link', provider: 'docusign', name: 'Sign the resolution', url: 'https://example.com/sign', actionable: true }),
+  ]
+  const base = { summary: null, dueAt: null, startsAt: null, endsAt: null, isAllDay: false, priority: 0, updatedAt: iso(0) }
+  await page.route(/\/api\/workspace\/tasks\/[0-9a-f-]+$/, async (route) => {
+    const taskId = route.request().url().split('/').pop()!
+    await route.fulfill({
+      json: {
+        task: { ...base, id: taskId, title, status: 'open', kind: 'meeting', startsAt: iso(60), endsAt: iso(120) },
+        direction: null, evidence: null, owedTo: null, waitingOn: null, project: null, messages: [],
+        meeting: { eventId: id(8), taskId, title, start: iso(60), end: iso(120), location: null, url: null, meetUrl: 'https://teams.microsoft.com/l/meetup-join/x', attendees: 4, response: 'accepted', calendar: 'Work', cancelled: false, joinProvider: 'teams', joinFrom: "Cyndy Sherwood's email" },
+        prep: [{ ...base, id: id(7), title: 'Read the board pack', status: 'open', kind: 'prep', checklist: materials.map((d, i) => ({ documentId: d.id, label: d.name, done: i < 2 })) }],
+        followups: [], relatedMessages: [], materials,
+      },
+    })
+  })
+  await page.reload()
+  await page.locator('.task', { hasText: title }).locator('.task-main').click()
+
+  const card = page.locator('.meeting-card')
+  await expect(card.getByRole('link', { name: 'Join on Microsoft Teams' })).toBeVisible()
+  await expect(card).toContainText("link from Cyndy Sherwood's email")
+  await expect(card.locator('.materials').first()).toContainText('Materials · 3')
+  await expect(card).toContainText('240 KB')
+  await expect(card).toContainText('from Cyndy Sherwood')
+  await expect(card.getByText('2 of 3 read')).toBeVisible()
+
+  // The checklist expands; an actionable link asks before opening and Cancel opens nothing
+  await card.getByRole('button', { name: 'Checklist for Read the board pack' }).click()
+  await expect(card.getByRole('list', { name: 'Checklist for Read the board pack' }).getByRole('checkbox')).toHaveCount(3)
+  const popups: unknown[] = []
+  page.on('popup', (p) => popups.push(p))
+  await card.locator('.doc-list').getByRole('button', { name: 'Open Sign the resolution' }).click()
+  const confirm = card.getByRole('group', { name: 'Confirm opening Sign the resolution' })
+  await expect(confirm).toContainText('This link does something when opened. Open anyway?')
+  await confirm.getByRole('button', { name: 'Cancel' }).click()
+  await expect(confirm).toHaveCount(0)
+  expect(popups).toHaveLength(0)
+})
