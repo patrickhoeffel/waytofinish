@@ -74,7 +74,8 @@ export function TaskList(p: {
     return includesNow && !!at && new Date(at) < from
   }
   const undated = (t: CommitmentView) => includesNow && !timeOf(t)
-  const shown = (t: CommitmentView) => inPeriod(t) || overdue(t) || undated(t)
+  // The filter searches every day, not just the period on screen
+  const shown = (t: CommitmentView) => searching || inPeriod(t) || overdue(t) || undated(t)
 
   // Prep and follow-ups ride with their meeting when the meeting is shown, whatever their own date
   const meetingRow = new Map(all.filter((t) => t.kind === 'meeting' && t.meetingId && shown(t)).map((t) => [t.meetingId!, t.id]))
@@ -96,9 +97,14 @@ export function TaskList(p: {
   const top = all.filter((t) => !nested.has(t.id) && shown(t) && (!searching || hit(t) || (childrenOf.get(t.id)?.length ?? 0) > 0)).sort((a, b) => (timeOf(a) ?? '\uffff').localeCompare(timeOf(b) ?? '\uffff'))
 
   const sections: Section[] = []
-  const od = top.filter(overdue)
+  // While filtering: anything dated before today is overdue, then every day with a match, then no date
+  const today = startOfDay(now)
+  const isOverdue = (t: CommitmentView) => (searching ? !!timeOf(t) && new Date(timeOf(t)!) < today : overdue(t))
+  const isDated = (t: CommitmentView) => (searching ? !!timeOf(t) && new Date(timeOf(t)!) >= today : inPeriod(t))
+  const isUndated = (t: CommitmentView) => (searching ? !timeOf(t) : undated(t))
+  const od = top.filter(isOverdue)
   if (od.length) sections.push({ key: 'overdue', label: 'Overdue', kind: 'overdue', tasks: od })
-  for (const t of top.filter(inPeriod)) {
+  for (const t of top.filter(isDated)) {
     const day = startOfDay(new Date(timeOf(t)!))
     const key = `day:${day.getTime()}`
     const last = sections.at(-1)
@@ -109,12 +115,10 @@ export function TaskList(p: {
   if (!searching && p.period.to.getTime() - p.period.from.getTime() <= 86_400_000 * 1.5 && !sections.some((x) => x.kind === 'day')) {
     sections.push({ key: `day:${from.getTime()}`, label: dayLabel(from, now), kind: 'day', tasks: [] })
   }
-  const nd = top.filter(undated)
+  const nd = top.filter(isUndated)
   if (nd.length) sections.push({ key: 'undated', label: 'No date', kind: 'undated', tasks: nd })
 
-  const completedInPeriod = p.completed.filter((t) => t.completedAt && new Date(t.completedAt) >= from && new Date(t.completedAt) < to && hit(t))
-  // Matches the period hides: worth saying, so a narrow period never hides what you are looking for
-  const elsewhere = searching ? all.filter((t) => hit(t) && !shown(t) && !nested.has(t.id)).length : 0
+  const completedInPeriod = p.completed.filter((t) => searching ? hit(t) : !!t.completedAt && new Date(t.completedAt) >= from && new Date(t.completedAt) < to)
   const openShown = top.length + top.reduce((n, t) => n + (childrenOf.get(t.id)?.length ?? 0), 0)
 
   async function add(e: FormEvent) {
@@ -184,7 +188,7 @@ export function TaskList(p: {
           <input ref={queryRef} type="search" aria-label="Filter commitments" placeholder="Filter  /" value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Escape') { setQuery(''); e.currentTarget.blur() } }} />
-          {searching && <span className="muted small" aria-live="polite">{openShown} match{openShown === 1 ? '' : 'es'}</span>}
+          {searching && <span className="muted small" aria-live="polite" title="Across all days">{openShown} match{openShown === 1 ? '' : 'es'}</span>}
           {query && <button className="icon" aria-label="Clear commitment filter" onClick={() => { setQuery(''); queryRef.current?.focus() }}><Icon name="x" size={12} /></button>}
         </div>
       </header>
@@ -204,12 +208,11 @@ export function TaskList(p: {
         ))}
         {p.tasks?.length === 0 && <p className="muted">Nothing to do. Connect a source on the Setup page, or add something above.</p>}
         {!searching && p.filter && top.length === 0 && p.tasks && p.tasks.length > 0 && <p className="muted">No open tasks from {p.filter.label} in this period.</p>}
-        {searching && top.length === 0 && p.tasks && p.tasks.length > 0 && <p className="muted">No open commitments match “{query.trim()}”{p.filter ? ` in ${p.filter.label}` : ''} in this period.</p>}
-        {elsewhere > 0 && <p className="muted small">{elsewhere} more match{elsewhere === 1 ? 'es' : ''} on other days. Widen the period in the calendar strip to see {elsewhere === 1 ? 'it' : 'them'}.</p>}
+        {searching && top.length === 0 && p.tasks && p.tasks.length > 0 && <p className="muted">No open commitments match “{query.trim()}”{p.filter ? ` in ${p.filter.label}` : ''}.</p>}
 
         <div className="completed">
           <button className="section-toggle" aria-expanded={showDone} onClick={() => setShowDone(!showDone)}>
-            {showDone ? '▾' : '▸'} Completed tasks <span className="pill small">{completedInPeriod.length}</span>
+            {showDone ? '▾' : '▸'} Completed tasks{searching ? ' matching' : ''} <span className="pill small">{completedInPeriod.length}</span>
           </button>
           {showDone && (
             <ul className="tasks done">
@@ -225,7 +228,7 @@ export function TaskList(p: {
                   </div>
                 </li>
               ))}
-              {completedInPeriod.length === 0 && <li className="muted small">Nothing completed in this period.</li>}
+              {completedInPeriod.length === 0 && <li className="muted small">{searching ? 'No completed tasks match.' : 'Nothing completed in this period.'}</li>}
             </ul>
           )}
         </div>

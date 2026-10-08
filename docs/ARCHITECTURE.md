@@ -168,9 +168,10 @@ Narrow screens (under 1024px) show one column at a time with tabs.
 The Commitments header holds a filter box. Press "/" to focus it and Esc to clear it. Every term must
 match, quoted phrases stay together, and case and accents are ignored. A term can match the title,
 notes, source, project, meeting, the message the task came from, or a checklist item. A meeting stays
-when any of its prep or follow-ups match, and filtering opens collapsed meetings. The filter applies to
-the strip's period and the Completed list, and it counts matches on other days so a narrow period never
-hides them.
+when any of its prep or follow-ups match, and filtering opens collapsed meetings. While a filter is set, the
+list searches every day, not just the strip's period. Matches are grouped as Overdue, each day from
+today on, and No date, and completed tasks from any day match too. Clearing the filter returns to the
+period. The API returns up to 1000 open and 1000 completed tasks, so the search runs in the browser.
 
 ## Themes
 

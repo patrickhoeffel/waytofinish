@@ -315,3 +315,27 @@ test('the filter narrows the task list to matching terms', async ({ page }) => {
   await expect(filter).toHaveValue('')
   await expect(page.locator('.tasks').getByText(b)).toBeVisible()
 })
+
+test('the filter searches every day, not just the period on screen', async ({ page }) => {
+  await page.goto('/')
+  const title = `Board retreat booking ${Date.now()}`
+  await page.getByLabel('New commitment').fill(title)
+  await page.getByRole('button', { name: 'Add' }).click()
+  await page.getByRole('button', { name: `Move ${title} to later` }).click()
+  await page.getByRole('menuitem', { name: 'Next week' }).click()
+  await expect(page.locator('.task', { hasText: title })).toHaveCount(0)
+
+  const filter = page.getByLabel('Filter commitments')
+  await filter.fill(title)
+  await expect(page.locator('.task', { hasText: title })).toBeVisible()
+  await expect(page.locator('.task-filter')).toContainText('1 match')
+  // Clearing the filter returns to the period on screen
+  await filter.press('Escape')
+  await expect(page.locator('.task', { hasText: title })).toHaveCount(0)
+
+  // Completed tasks from any day match too
+  await filter.fill(title)
+  await page.getByRole('button', { name: `Mark ${title} complete` }).click()
+  await page.getByRole('button', { name: /Completed tasks matching/ }).click()
+  await expect(page.locator('.tasks.done', { hasText: title })).toBeVisible()
+})

@@ -7,10 +7,13 @@ import type { AppEnv } from '../auth/middleware'
 
 export function commitmentRoutes(deps: Deps) {
   return new Hono<AppEnv>()
-    /** Open work by default; ?status=done for the Completed list. */
+    /**
+     * Open work by default; ?status=done for the Completed list. Up to 1000, newest completions first,
+     * so the task list's filter can search every day rather than only the period on screen.
+     */
     .get('/', zValidator('query', z.object({ status: CommitmentStatus.optional() })), async (c) => {
       const status = c.req.valid('query').status
-      return c.json(await deps.graphFor(c.get('user').id).listCommitments(status ? { status: [status] } : {}))
+      return c.json(await deps.graphFor(c.get('user').id).listCommitments({ ...(status ? { status: [status] } : {}), limit: 1000 }))
     })
     .post('/', zValidator('json', CreateCommitment), async (c) => {
       const created = await deps.graphFor(c.get('user').id).createCommitment(c.req.valid('json'), { by: 'user' })
