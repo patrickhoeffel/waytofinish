@@ -272,3 +272,14 @@ body.resizing { cursor: col-resize; user-select: none; }
 
 /* ---------- header stays put on scrolling pages (Setup, Senders) ---------- */
 .app > nav.topbar { position: sticky; top: 0; z-index: 30; background: var(--bg); }
+
+/* ---------- follow-ups on messages ---------- */
+.message-tasks { display: flex; flex-direction: column; gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.message-tasks .section-label { margin: 0; }
+.add-task-form { display: flex; flex-direction: column; gap: 8px; margin: 0; }
+.add-task-form input:not([type]) { width: 100%; }
+.add-task-form .segmented { flex-wrap: wrap; }
+.badge.regarding { max-width: 260px; background: transparent; border: 1px dashed var(--line); }
+.message .add-task { opacity: 0; }
+.message:hover .add-task, .message:focus-within .add-task { opacity: 1; }
+@media (hover: none) { .message .add-task { opacity: 1; } }

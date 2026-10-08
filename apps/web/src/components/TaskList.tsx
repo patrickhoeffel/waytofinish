@@ -245,6 +245,7 @@ function TaskRow({ t, child, lastChild = false, selected, startEditing, onEditDo
           {meeting && t.startsAt && <span className={t.endsAt && isOverdue(t.endsAt) ? 'muted' : ''}>{fmtRange(t.startsAt, t.endsAt)}</span>}
           {!meeting && t.dueAt && <span className={isOverdue(t.dueAt) ? 'alert' : ''}>{isOverdue(t.dueAt) ? 'overdue · ' : 'due '}{fmtWhen(t.dueAt)}</span>}
           {!child && (t.kind === 'prep' || t.kind === 'followup') && t.meetingTitle && <span className="badge">for {t.meetingTitle}</span>}
+          {t.kind !== 'meeting' && !t.meetingTitle && t.regarding && <span className="badge regarding truncate" title={t.regarding.title}>re: {t.regarding.title}</span>}
           {t.source && <span className="badge">{t.source.label}</span>}
           {t.project && <span className="badge project">{t.project}</span>}
           {t.status === 'in_progress' && <span className="badge ok">in progress</span>}

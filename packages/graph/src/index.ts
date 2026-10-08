@@ -128,7 +128,11 @@ export class Graph {
     const ws = await this.loadWorkspace()
     return views.map((v) => {
       const m = ws.taskMeeting(v.id)
-      return { ...v, source: ws.taskSystem(v.id), project: ws.taskProject(v.id)?.name ?? null, kind: m?.kind ?? 'task', meetingId: m?.eventId ?? null, meetingTitle: m?.title ?? null }
+      const msg = ws.out(v.id, 'mentioned_in').map((id) => ws.messageView(id)).find((x) => !!x)
+      return {
+        ...v, source: ws.taskSystem(v.id), project: ws.taskProject(v.id)?.name ?? null, kind: m?.kind ?? 'task', meetingId: m?.eventId ?? null, meetingTitle: m?.title ?? null,
+        regarding: msg ? { messageId: msg.id, title: msg.title } : null,
+      }
     })
   }
 
@@ -608,6 +612,36 @@ export class Graph {
     await this.db.update(nodes).set({ props: { ...(n.props as EventProps), prepChecked: true }, updatedAt: new Date() }).where(eq(nodes.id, eventId))
   }
 
+  /**
+   * A follow-up task attached to a message (email thread or chat message): linked `mentioned_in`
+   * so Reply here / Open in source work from the task, and `follows_up` to record that it was
+   * made for this message. User-made tasks are open; agent proposals are proposed.
+   */
+  async addMessageTask(messageId: string, o: { title?: string; dueAt?: string | null; summary?: string | null; proposed?: boolean; props?: Record<string, unknown>; priority?: number } = {}): Promise<CommitmentView | null> {
+    const message = await this.getMessage(messageId)
+    if (!message) return null
+    const title = o.title?.trim() || `Follow up: ${message.title}`
+    const input = { title, priority: o.priority ?? 0, ...(o.summary ? { summary: o.summary } : {}), ...(o.dueAt ? { dueAt: o.dueAt } : {}) }
+    const created = o.proposed
+      ? await this.createCommitment(input, { by: 'agent', serverId: message.props.serverId, externalId: `${message.props.externalId}#followup-${Date.now()}`, ...(message.props.url ? { externalUrl: message.props.url } : {}), props: o.props ?? {} })
+      : await this.createCommitment(input, { by: 'user' })
+    await this.link(created.id, messageId, 'mentioned_in')
+    await this.link(created.id, messageId, 'follows_up')
+    // Same project as the message's other tasks, when they agree on one
+    const ws = await this.loadWorkspace()
+    const projects = new Set(ws.into(messageId, 'mentioned_in').map((t) => ws.taskProject(t)?.id).filter((x): x is string => !!x))
+    if (projects.size === 1) await this.link(created.id, [...projects][0]!, 'part_of')
+    return (await this.listCommitments({ status: ALL, limit: 1000 })).find((t) => t.id === created.id) ?? created
+  }
+
+  /** Every task that came from, or follows up, a message — any status except dropped. */
+  async tasksForMessage(messageId: string): Promise<CommitmentView[]> {
+    const ws = await this.loadWorkspace()
+    const ids = new Set(ws.into(messageId, 'mentioned_in'))
+    if (ids.size === 0) return []
+    return (await this.listCommitments({ status: ['proposed', 'open', 'in_progress', 'waiting', 'done'], limit: 1000 })).filter((t) => ids.has(t.id))
+  }
+
   /** Left column: ingested items grouped by system, sender or project. */
   async groupSources(by: SourceGrouping): Promise<SourceGroup[]> {
     const ws = await this.loadWorkspace()
@@ -907,7 +941,7 @@ export class Graph {
     }
     const taskMeeting = (taskId: string): { kind: 'meeting' | 'prep' | 'followup'; eventId: string; taskId: string | null; title: string } | null => {
       for (const [rel, kind] of [['scheduled_as', 'meeting'], ['prepares_for', 'prep'], ['follows_up', 'followup']] as const) {
-        const ev = out(taskId, rel)[0]
+        const ev = out(taskId, rel).find((id) => byId.get(id)?.kind === 'event')
         const n = ev ? byId.get(ev) : undefined
         if (ev && n) return { kind, eventId: ev, taskId: kind === 'meeting' ? taskId : (into(ev, 'scheduled_as')[0] ?? null), title: n.title }
       }

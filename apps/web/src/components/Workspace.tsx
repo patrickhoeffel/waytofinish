@@ -4,7 +4,8 @@ import { ApiError } from '@weftotum/ui-core'
 import { api } from '../api'
 import { Icon } from './Icon'
 import { GROUPINGS, Segmented } from './Segmented'
-import { fmtRange, fmtWhen } from './time'
+import { fmtRange, fmtWhen, fromLocalInput, laterOptions } from './time'
+import { parts as zparts, zonedTime } from './zone'
 import { MessageTriageMenu, TagChips } from './TriageControls'
 
 export type WorkspaceMode = 'task' | SourceGrouping
@@ -30,7 +31,7 @@ export function Workspace(p: {
   messageId: string | null
   onSelectTask: (id: string) => void
   tasks: CommitmentView[]
-  intent: { kind: 'reply' | 'generate'; nonce: number } | null
+  intent: { kind: 'reply' | 'generate' | 'addTask'; nonce: number } | null
   pomodoro: Pomodoro | null
   onPomodoro: (p: Pomodoro | null) => void
   version: number
@@ -122,7 +123,7 @@ function TaskView(p: Parameters<typeof Workspace>[0]) {
           )}
         </div>
       )}
-      {activeMessage && <ConversationView messageId={activeMessage} taskId={p.taskId} intent={p.intent} onSent={p.onChanged} meta={ctx?.messages.find((m) => m.id === activeMessage)} />}
+      {activeMessage && <ConversationView messageId={activeMessage} taskId={p.taskId} intent={p.intent} onSent={p.onChanged} onSelectTask={p.onSelectTask} meta={ctx?.messages.find((m) => m.id === activeMessage)} />}
     </div>
   )
 }
@@ -191,7 +192,99 @@ function MeetingCard({ ctx, onSelectTask, onChanged }: { ctx: TaskContext; onSel
   )
 }
 
-function ConversationView({ messageId, taskId, intent, onSent, meta }: { messageId: string; taskId: string | null; intent: { kind: 'reply' | 'generate'; nonce: number } | null; onSent: () => void; meta?: TaskContext['messages'][number] | undefined }) {
+/**
+ * Tasks attached to a message, plus "Add follow-up task" (title and when) and "Find tasks in this
+ * thread" (the extractor re-reads the whole thread and proposes what it missed).
+ */
+function MessageTasks({ messageId, title, openForm, currentTaskId, onSelectTask, onChanged }: { messageId: string; title: string; openForm: number; currentTaskId: string | null; onSelectTask: (id: string) => void; onChanged: () => void }) {
+  const [tasks, setTasks] = useState<CommitmentView[]>([])
+  const [form, setForm] = useState(false)
+  const [name, setName] = useState('')
+  const [when, setWhen] = useState<string>('')
+  const [custom, setCustom] = useState('')
+  const [busy, setBusy] = useState<'add' | 'find' | null>(null)
+  const [note, setNote] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
+  const titleRef = useRef<HTMLInputElement>(null)
+  const formRef = useRef<HTMLDivElement>(null)
+
+  const load = () => api.workspace.messageTasks(messageId).then(setTasks, () => setTasks([]))
+  useEffect(() => { setForm(false); setNote(null); void load() }, [messageId])
+  useEffect(() => { if (openForm) open() }, [openForm])
+
+  const choices = [
+    { key: 'today', label: 'Later today', iso: () => { const p = zparts(new Date()); return zonedTime(p.y, p.m, p.d, Math.max(p.h + 2, 17)).toISOString() } },
+    ...laterOptions().filter((o) => o.label !== 'In 3 hours').map((o) => ({ key: o.label, label: o.label, iso: () => o.iso })),
+    { key: 'none', label: 'No date', iso: () => null as string | null },
+  ]
+  function open() {
+    setName(`Follow up: ${title}`); setWhen('Tomorrow morning'); setCustom(''); setNote(null); setForm(true)
+    // The conversation opens scrolled to its newest message; bring the form into view instead
+    setTimeout(() => {
+      formRef.current?.scrollIntoView({ block: 'nearest' })
+      titleRef.current?.focus({ preventScroll: true })
+      titleRef.current?.select()
+    }, 50)
+  }
+  async function add() {
+    setBusy('add'); setNote(null)
+    try {
+      const dueAt = custom ? fromLocalInput(custom) : (choices.find((c) => c.key === when)?.iso() ?? null)
+      const t = await api.workspace.addMessageTask(messageId, { title: name.trim(), dueAt })
+      setForm(false); await load(); onChanged()
+      setNote({ kind: 'ok', text: `Added “${t.title}”${t.dueAt ? `, due ${fmtWhen(t.dueAt)}` : ''}.` })
+    } catch (e) { setNote({ kind: 'err', text: errText(e) }) } finally { setBusy(null) }
+  }
+  async function find() {
+    setBusy('find'); setNote(null)
+    try {
+      const r = await api.workspace.findTasks(messageId)
+      await load(); onChanged()
+      setNote({ kind: 'ok', text: r.created.length ? `Proposed ${r.created.length} task${r.created.length > 1 ? 's' : ''}. Accept or dismiss them in the task list.` : 'No new tasks found in this thread.' })
+    } catch (e) { setNote({ kind: 'err', text: errText(e) }) } finally { setBusy(null) }
+  }
+
+  return (
+    <div className="message-tasks">
+      <div className="row wrap">
+        <span className="section-label">Tasks from this message{tasks.length ? ` · ${tasks.length}` : ''}</span>
+        <span className="spacer" />
+        <button onClick={open} disabled={busy !== null}><Icon name="tasks" size={13} /> Add follow-up task</button>
+        <button onClick={() => void find()} disabled={busy !== null}><Icon name="sparkle" size={13} /> {busy === 'find' ? 'Reading…' : 'Find tasks in this thread'}</button>
+      </div>
+      {tasks.length > 0 && (
+        <ul className="messages flush">
+          {tasks.map((t) => (
+            <li key={t.id}>
+              <button className={`message${t.id === currentTaskId ? ' selected' : ''}`} onClick={() => onSelectTask(t.id)}>
+                <span className={`truncate${t.status === 'done' ? ' done-text' : ''}`}>{t.status === 'proposed' ? 'Proposed: ' : ''}{t.title}</span>
+                <span className="muted small">{t.status === 'done' ? `done ${fmtWhen(t.completedAt)}` : t.dueAt ? `due ${fmtWhen(t.dueAt)}` : 'no date'}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {form && (
+        <div ref={formRef} className="card add-task-form" role="group" aria-label="Add follow-up task" onKeyDown={(e) => { if (e.key === 'Escape') setForm(false); if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT' && name.trim()) void add() }}>
+          <input ref={titleRef} aria-label="Follow-up title" value={name} onChange={(e) => setName(e.target.value)} />
+          <div className="segmented" role="radiogroup" aria-label="When">
+            {choices.map((c) => (
+              <button key={c.key} role="radio" aria-checked={!custom && when === c.key} className={!custom && when === c.key ? 'on' : ''} onClick={() => { setWhen(c.key); setCustom('') }}>{c.label}</button>
+            ))}
+          </div>
+          <label className="small muted">Or pick a time <input type="datetime-local" value={custom} onChange={(e) => setCustom(e.target.value)} /></label>
+          <div className="row">
+            <span className="spacer" />
+            <button onClick={() => setForm(false)}>Cancel</button>
+            <button className="primary" disabled={!name.trim() || busy !== null} onClick={() => void add()}>{busy === 'add' ? 'Adding…' : 'Add task'}</button>
+          </div>
+        </div>
+      )}
+      {note && <p className={`small ${note.kind === 'err' ? 'alert' : 'notice'}`} role={note.kind === 'err' ? 'alert' : 'status'}>{note.text}</p>}
+    </div>
+  )
+}
+
+function ConversationView({ messageId, taskId, intent, onSent, onSelectTask, meta }: { messageId: string; taskId: string | null; intent: { kind: 'reply' | 'generate' | 'addTask'; nonce: number } | null; onSent: () => void; onSelectTask: (id: string) => void; meta?: TaskContext['messages'][number] | undefined }) {
   const [conv, setConv] = useState<Conversation | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [body, setBody] = useState('')
@@ -204,6 +297,8 @@ function ConversationView({ messageId, taskId, intent, onSent, meta }: { message
   useEffect(() => { setConv(null); setBody(''); setState('idle'); setNotice(null); void load() }, [messageId])
   // Scroll only the workspace column to the newest message, never the page
   useEffect(() => {
+    // Opened to add a task: the form near the top is what matters, so stay there
+    if (intent?.kind === 'addTask') return
     const body = end.current?.closest('.panel-body')
     if (body) body.scrollTop = body.scrollHeight
   }, [conv])
@@ -216,6 +311,7 @@ function ConversationView({ messageId, taskId, intent, onSent, meta }: { message
   useEffect(() => {
     if (!intent) return
     box.current?.focus()
+    if (intent.kind === 'addTask') return
     if (intent.kind === 'generate') void generate()
   }, [intent?.nonce])
 
@@ -240,6 +336,7 @@ function ConversationView({ messageId, taskId, intent, onSent, meta }: { message
         </span>
         {conv.url && <a className="small nowrap" href={conv.url} target="_blank" rel="noreferrer">Open in {conv.system.slug === 'gmail' ? 'Gmail' : 'Chat'} <Icon name="external" size={12} /></a>}
       </div>
+      <MessageTasks messageId={messageId} title={conv.title} openForm={intent?.kind === 'addTask' ? intent.nonce : 0} currentTaskId={taskId} onSelectTask={onSelectTask} onChanged={onSent} />
       <ol className="entries" aria-label="Conversation">
         {conv.entries.map((e) => (
           <li key={e.id} className={`entry${e.mine ? ' mine' : ''}${e.system ? ' system' : ''}`}>

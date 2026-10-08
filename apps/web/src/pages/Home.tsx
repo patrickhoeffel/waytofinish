@@ -29,7 +29,7 @@ export function HomePage() {
   const [filter, setFilter] = useState<SourceFilter>(null)
   const [taskId, setTaskId] = useState<string | null>(null)
   const [messageId, setMessageId] = useState<string | null>(null)
-  const [intent, setIntent] = useState<{ kind: 'reply' | 'generate'; nonce: number } | null>(null)
+  const [intent, setIntent] = useState<{ kind: 'reply' | 'generate' | 'addTask'; nonce: number } | null>(null)
   const [pomodoro, setPomodoro] = useState<Pomodoro | null>(null)
   const [tab, setTab] = useState<'sources' | 'tasks' | 'workspace'>('tasks')
   const [urls, setUrls] = useState<Record<string, string | null>>({})
@@ -97,6 +97,7 @@ export function HomePage() {
             selectedMessageId={messageId}
             onSelectMessage={selectMessage}
             onSelectTask={selectTask}
+            onAddTask={(id) => { selectMessage(id); setIntent({ kind: 'addTask', nonce: Date.now() }) }}
             version={version}
           />
         </div>

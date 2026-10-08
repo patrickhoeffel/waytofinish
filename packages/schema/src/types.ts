@@ -52,6 +52,8 @@ export const CommitmentView = z.object({
   /** The event node this task is, or prepares for, or follows up */
   meetingId: z.uuid().nullable().optional(),
   meetingTitle: z.string().nullable().optional(),
+  /** The message (email thread or chat message) the task came from or follows up */
+  regarding: z.object({ messageId: z.uuid(), title: z.string() }).nullable().optional(),
 })
 export type CommitmentView = z.infer<typeof CommitmentView>
 
@@ -420,3 +422,12 @@ export const TriageRunResult = z.object({
   errors: z.array(z.string()),
 })
 export type TriageRunResult = z.infer<typeof TriageRunResult>
+
+// ---- Follow-ups on messages ----
+export const AddMessageTask = z.object({
+  title: z.string().trim().min(1).max(500).optional(),
+  dueAt: z.iso.datetime().nullable().optional(),
+  summary: z.string().max(5000).nullable().optional(),
+  priority: z.number().int().min(-2).max(2).optional(),
+})
+export type AddMessageTask = z.infer<typeof AddMessageTask>

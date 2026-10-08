@@ -2,9 +2,9 @@ import { eq } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { zValidator } from '@hono/zod-validator'
 import { z } from 'zod'
-import { AddLinkedTask, FollowupsFromNotes, SendReply, SourceGrouping, mcpServers, users, type Conversation, type FollowupsResult } from '@weftotum/schema'
+import { AddLinkedTask, AddMessageTask, FollowupsFromNotes, SendReply, SourceGrouping, mcpServers, users, type Conversation, type FollowupsResult } from '@weftotum/schema'
 import { catalogEntry, chatConversation, gmailConversation, googleAccessToken, loadGoogleTokens, sendChatReply, sendGmailReply } from '@weftotum/mcp'
-import { CommitmentExtractor, ReplyDrafter, proposeFollowups } from '@weftotum/agents'
+import { CommitmentExtractor, MIN_CONFIDENCE, PRIORITY_VALUE, ReplyDrafter, proposeFollowups } from '@weftotum/agents'
 import type { Deps } from '../deps'
 import type { AppEnv } from '../auth/middleware'
 
@@ -96,6 +96,71 @@ export function workspaceRoutes(deps: Deps) {
         const view = await conversation(r)
         if (!view) return c.json({ error: `conversations are not available for ${catalogEntry(r.server.catalogSlug ?? '')?.name ?? 'this connector'} yet` }, 501)
         return c.json(view)
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 502)
+      }
+    })
+    /** Tasks that came from, or follow up, this message. */
+    .get('/messages/:id/tasks', async (c) => c.json(await deps.graphFor(c.get('user').id).tasksForMessage(c.req.param('id'))))
+    /** Attach a follow-up task to a message and schedule it. */
+    .post('/messages/:id/tasks', zValidator('json', AddMessageTask), async (c) => {
+      const user = c.get('user')
+      const body = c.req.valid('json')
+      const created = await deps.graphFor(user.id).addMessageTask(c.req.param('id'), {
+        ...(body.title ? { title: body.title } : {}),
+        ...(body.dueAt !== undefined ? { dueAt: body.dueAt } : {}),
+        ...(body.summary !== undefined ? { summary: body.summary } : {}),
+        ...(body.priority !== undefined ? { priority: body.priority } : {}),
+      })
+      if (!created) return c.json({ error: 'message not found' }, 404)
+      await deps.audit(user.id, 'user', 'message.task.added', c.req.param('id'), { taskId: created.id })
+      return c.json(created, 201)
+    })
+    /**
+     * Read the whole thread again and propose any tasks the first pass missed. Proposals only;
+     * the user accepts or dismisses them. Skips titles the message already has a task for.
+     */
+    .post('/messages/:id/find-tasks', async (c) => {
+      const user = c.get('user')
+      const r = await resolve(user.id, c.req.param('id'))
+      if ('error' in r) return c.json({ error: r.error }, r.status)
+      let extractor: Pick<CommitmentExtractor, 'extract'>
+      try {
+        extractor = deps.extractor ?? new CommitmentExtractor(process.env.WEFTOTUM_EXTRACTION_MODEL ? { model: process.env.WEFTOTUM_EXTRACTION_MODEL } : {})
+      } catch (err) {
+        return c.json({ error: `The extractor needs Anthropic credentials: ${err instanceof Error ? err.message : String(err)}` }, 503)
+      }
+      try {
+        const conv = await conversation(r)
+        if (!conv) return c.json({ error: 'not available for this connector yet' }, 501)
+        const graph = deps.graphFor(user.id)
+        const [u] = await deps.db.select().from(users).where(eq(users.id, user.id)).limit(1)
+        const text = conv.entries.filter((e) => !e.system).map((e) => `${e.mine ? `Me (${r.account})` : e.from} — ${e.at}\n${e.body}`).join('\n\n---\n\n')
+        const result = await extractor.extract({
+          user: { name: u?.displayName ?? null, email: r.account, timezone: u?.timezone ?? 'UTC' },
+          source: conv.system.slug,
+          observedAt: conv.entries.at(-1)?.at ?? new Date().toISOString(),
+          text: `Subject: ${conv.title}\n\n${text}`,
+          knownProjects: await graph.projectNames(),
+        })
+        if (!result.ok) return c.json({ error: result.reason === 'refused' ? 'The model declined to read this thread.' : `Could not read the thread (${result.reason}).` }, 422)
+        const have = new Set((await graph.tasksForMessage(r.message.id)).map((t) => t.title.trim().toLowerCase()))
+        const created = []
+        for (const x of result.commitments.filter((x) => x.confidence >= MIN_CONFIDENCE && !have.has(x.title.trim().toLowerCase()))) {
+          const t = await graph.addMessageTask(r.message.id, {
+            title: x.title, dueAt: x.due_at, summary: x.summary, priority: PRIORITY_VALUE[x.priority], proposed: true,
+            props: { direction: x.direction, confidence: x.confidence, evidence: x.evidence, extractedBy: 'find-tasks' },
+          })
+          if (!t) continue
+          if (x.counterpart_name || x.counterpart_email) {
+            const person = await graph.findOrCreatePerson({ name: x.counterpart_name, email: x.counterpart_email })
+            await graph.link(t.id, person, x.direction === 'i_owe' ? 'owed_to' : 'assigned_to')
+          }
+          if (x.project) await graph.link(t.id, await graph.findOrCreateProject(x.project), 'part_of')
+          created.push(t)
+        }
+        await deps.audit(user.id, 'agent:find-tasks', 'message.tasks.proposed', r.message.id, { count: created.length })
+        return c.json({ created }, 201)
       } catch (err) {
         return c.json({ error: err instanceof Error ? err.message : String(err) }, 502)
       }

@@ -129,6 +129,13 @@ in while travelling; a fixed zone can be pinned. Days, the period filter, the st
 "Move to later" all use it. The zone is also saved on the user, so extraction resolves "Friday EOD"
 there.
 
+**Follow-ups on messages.** Any email thread or chat message can carry follow-up tasks: "Add
+follow-up task" (title prefilled, Later today / Tomorrow morning / Next week / No date or a picked
+time) and "Find tasks in this thread" (the extractor re-reads the whole thread and proposes what was
+missed, skipping titles already there). They link `mentioned_in` and `follows_up` to the message, so
+Reply here and Open in source work from the task, the row shows "re: <subject>", and the workspace
+lists every task from the message.
+
 **Deleting.** Any task can be deleted after an inline confirmation. A meeting takes its prep and
 follow-ups with it and the event is marked dismissed, so sync never recreates it. Only meetings on
 calendars you own become tasks; calendars others share with you show on the strip, drawn lighter. The

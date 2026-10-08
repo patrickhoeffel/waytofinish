@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { SourceGroup, SourceGrouping, Tier } from '@weftotum/schema'
 import { api } from '../api'
 import { ConnectorIcon } from './ConnectorIcon'
+import { Icon } from './Icon'
 import { SOURCE_GROUPINGS, Segmented } from './Segmented'
 import { fmtWhen } from './time'
 import { ImportanceMarker, MessageTriageMenu, TagChips, TierSwitch, tierLabel } from './TriageControls'
@@ -15,6 +16,8 @@ type PanelProps = {
   onFilter: (f: SourceFilter) => void
   selectedMessageId: string | null
   onSelectMessage: (id: string) => void
+  /** Attach a follow-up task to a message (opens it in the workspace with the form open) */
+  onAddTask?: (id: string) => void
   /** Calendar entries open their meeting task rather than a conversation */
   onSelectTask: (id: string) => void
   version: number
@@ -164,6 +167,9 @@ function Group({ g, ctx, chipLabel, person = false }: { g: SourceGroup; ctx: Ctx
                   {m.snippet && <span className="small clamp2">{m.snippet}</span>}
                   <TagChips tags={m.tags} />
                 </button>
+                {m.kind !== 'event' && p.onAddTask && (
+                  <button className="icon add-task" aria-label={`Add follow-up task for ${m.title}`} title="Add follow-up task" onClick={() => p.onAddTask!(m.id)}><Icon name="tasks" size={13} /></button>
+                )}
                 {m.kind !== 'event' && <MessageTriageMenu messageId={m.id} importance={m.importance} tags={m.tags} onChanged={ctx.reload} />}
               </div>
             </li>

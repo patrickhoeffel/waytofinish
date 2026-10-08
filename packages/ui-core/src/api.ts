@@ -70,6 +70,9 @@ export class ApiClient {
     addLinked: (id: string, kind: 'prep' | 'followup', title?: string) => this.call(CommitmentView, 'POST', `/api/workspace/tasks/${id}/linked`, title ? { kind, title } : { kind }),
     conversation: (messageId: string) => this.call(Conversation, 'GET', `/api/workspace/messages/${messageId}/conversation`),
     draft: (messageId: string, taskId?: string) => this.call(DraftReply, 'POST', `/api/workspace/messages/${messageId}/draft`, taskId ? { taskId } : {}),
+    messageTasks: (messageId: string) => this.call(CommitmentView.array(), 'GET', `/api/workspace/messages/${messageId}/tasks`),
+    addMessageTask: (messageId: string, input: { title?: string; dueAt?: string | null; summary?: string | null }) => this.call(CommitmentView, 'POST', `/api/workspace/messages/${messageId}/tasks`, input),
+    findTasks: (messageId: string) => this.call(FollowupsResult, 'POST', `/api/workspace/messages/${messageId}/find-tasks`),
     reply: (messageId: string, body: string) => this.call(zod.object({ ok: zod.literal(true), to: zod.string() }), 'POST', `/api/workspace/messages/${messageId}/reply`, { body }),
   }
 
