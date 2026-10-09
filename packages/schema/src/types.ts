@@ -531,9 +531,11 @@ export const UserPreferences = z.object({
   confirmDelete: z.boolean(),
   /** Agents may start new projects when nothing you defined fits. Off: they only file into existing ones. */
   agentProjects: z.boolean(),
+  /** The chat assistant may save things to remember across chats (Settings › Chat lists them). */
+  chatMemory: z.boolean(),
 })
 export type UserPreferences = z.infer<typeof UserPreferences>
-export const DEFAULT_PREFERENCES: UserPreferences = { confirmDelete: true, agentProjects: true }
+export const DEFAULT_PREFERENCES: UserPreferences = { confirmDelete: true, agentProjects: true, chatMemory: true }
 /** A change to one or more preferences; unknown keys are rejected */
 export const UpdatePreferences = UserPreferences.partial().strict()
 export type UpdatePreferences = z.infer<typeof UpdatePreferences>
@@ -621,3 +623,44 @@ export const InviteView = z.object({
 export type InviteView = z.infer<typeof InviteView>
 export const CreateInvite = z.object({ identifier: z.string().trim().min(3).max(254), label: z.string().trim().min(1).max(60) })
 export type CreateInvite = z.infer<typeof CreateInvite>
+
+// ---- Chat ----
+
+/** Longest message you can send to the assistant */
+export const CHAT_MAX_CHARS = 4000
+
+export const ChatThreadView = z.object({ id: z.uuid(), title: z.string(), updatedAt: z.string() })
+export type ChatThreadView = z.infer<typeof ChatThreadView>
+export const ChatMessageView = z.object({
+  id: z.uuid(),
+  role: z.enum(['user', 'assistant']),
+  content: z.string(),
+  blocked: z.boolean(),
+  createdAt: z.string(),
+})
+export type ChatMessageView = z.infer<typeof ChatMessageView>
+export const ChatMemoryView = z.object({ id: z.uuid(), content: z.string(), createdAt: z.string() })
+export type ChatMemoryView = z.infer<typeof ChatMemoryView>
+export const SendChatMessage = z.object({ content: z.string().trim().min(1).max(CHAT_MAX_CHARS) })
+export const CreateChatThread = z.object({ title: z.string().trim().min(1).max(80).optional() })
+
+/**
+ * What the chat stream sends, one Server-Sent Event per item:
+ *  start   the user's message was saved (and whether moderation stopped it)
+ *  text    a piece of the reply
+ *  status  what the assistant is doing ("Looking at your tasks…")
+ *  memory  it saved something to remember (shown with Undo)
+ *  task    it proposed a task for you to accept
+ *  replace the reply as shown so far is replaced (moderation, refusal or masking)
+ *  done    the reply is complete and saved
+ *  error   something went wrong; the reply may be partial
+ */
+export type ChatEvent =
+  | { type: 'start'; userMessageId: string; blocked: boolean }
+  | { type: 'text'; text: string }
+  | { type: 'status'; text: string }
+  | { type: 'memory'; memory: { id: string; content: string } }
+  | { type: 'task'; task: { id: string; title: string } }
+  | { type: 'replace'; text: string; reason: 'moderation' | 'refusal' | 'mask' }
+  | { type: 'done'; messageId: string; title: string }
+  | { type: 'error'; error: string }

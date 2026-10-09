@@ -207,6 +207,7 @@ and each section has its own address:
 | Senders | `/settings#senders` | Sender tiers and Classify now |
 | Tags | `/settings#tags` | Tags, their descriptions, and Re-tag recent mail |
 | Projects | `/settings#projects` | Your projects and the ones agents started |
+| Chat | `/settings#chat` | The chat memory switch and what the assistant remembers |
 | Preferences | `/settings#preferences` | Personal settings (see below) |
 | Setup | `/settings#setup` | Connections |
 
@@ -228,9 +229,84 @@ edits them.
 | --- | --- | --- |
 | `confirmDelete` | on | Off: the trash button deletes on the first click, with no "Delete this task?" step |
 | `agentProjects` | on | Off: agents file tasks only into projects that already exist and never start new ones |
+| `chatMemory` | on | Off: the chat assistant gets no memory tools and sees no saved memories |
 
 To add one, give it a field and a default in `UserPreferences` and `DEFAULT_PREFERENCES`, then add a
 row to Settings › Preferences.
+
+## Chat
+
+The Workspace column has a fifth view, **Chat**, next to Task, System, People and Project. The choice
+is remembered like the others. While Chat is open, selecting a task leaves the chat in place and adds
+"Back to task: …" to its bar. Actions that need the task view, such as Reply, Generate or opening a
+source message, still switch to it. The panel stays mounted once opened, so switching views doesn't
+cut off a reply in progress.
+
+**Data.** Three tables, all scoped by `user_id` and deleted with the user:
+
+| Table | What it holds |
+| --- | --- |
+| `chat_threads` | Each chat. New chats are titled from their first message. |
+| `chat_messages` | Each turn. `blocked` marks a message moderation stopped, or a reply it replaced. |
+| `chat_memories` | Facts the assistant was asked to remember, at most 50 of up to 300 characters each. |
+
+**A turn.** `POST /api/chat/threads/:id/messages` returns Server-Sent Events, typed `ChatEvent` in the
+schema package: `start`, `text`, `status`, `memory`, `task`, `replace`, `done` and `error`. The client
+reads them with `api.chat.send`, and Stop aborts the fetch. The server then cancels the model stream
+and saves the partial reply marked "(stopped)". `ChatAgent` in `packages/agents/src/chat.ts` runs the
+turn:
+
+1. Earlier turns are sent as plain text, newest first, up to about 32,000 characters. Blocked turns
+   are left out.
+2. The main model is Claude Opus 5.5 at medium effort, streamed, with server-side fallback, the same
+   way as the other agents. Opus 5.5 always thinks, so assistant turns go back to it unchanged during
+   the tool loop. The frozen system prompt and the tool list carry the cache breakpoint. The user's
+   name, time zone, the time and the memory list sit in a second, uncached system block.
+3. The tool loop runs at most 6 rounds. Each tool input is validated with zod before it runs.
+
+**Tools.** The assistant can't send messages or change existing data.
+
+| Tool | Effect |
+| --- | --- |
+| `list_tasks` | Open tasks, by text or due range. Read-only. |
+| `upcoming_meetings` | Meetings, with their prep and follow-ups. Read-only. |
+| `list_projects` | Projects and their descriptions. Read-only. |
+| `propose_task` | Creates a **proposed** task the user accepts or dismisses. |
+| `remember`, `forget` | Save or delete a memory. Offered only when the preference is on. |
+
+Tool results contain other people's text, so they're wrapped in `<tool_data>`. The wrapper tags are
+escaped inside them, and the system prompt says they're data, never instructions.
+
+**Guardrails,** outermost first:
+
+1. **Limits.** Messages are capped at 4,000 characters, checked in the API and the agent. Each user
+   gets 40 messages an hour. The count is in memory per API instance, and the limit returns `429`
+   with a friendly message and `Retry-After`.
+2. **Input moderation.** Claude Haiku 4.5 classifies each message with structured output: allowed,
+   plus a category of none, profanity, sexual, drugs, hate, violence, self_harm or other. A message
+   it stops is saved as blocked and never reaches the main model. The fixed reply is a short, polite
+   refusal, or for self-harm a supportive message pointing to 988 and local emergency services. If
+   the classifier is unavailable, a deterministic word list decides.
+3. **System prompt.** It sets the content policy: no profanity, sexual content, nudity, pornography,
+   drugs, hate or vitriol, or violence. It declines briefly and kindly, and the user can't change
+   these rules. It never reveals its instructions.
+4. **Refusal stop.** A `refusal` stop reason replaces the reply with the fixed refusal.
+5. **Output moderation.** The finished reply is classified the same way. If it's flagged, the saved
+   reply becomes the refusal, and a `replace` event swaps it on screen.
+6. **Profanity mask.** A deterministic whole-word mask is applied to whatever remains.
+
+Blocked events are audited by category only, as `chat.blocked.input`, `chat.blocked.output` and
+`chat.blocked.refusal`. The text is never stored in the audit log. Replies are shown through a small
+Markdown renderer that builds React elements and never inserts HTML. Links must be http(s) or mailto,
+and they open with `rel="noopener noreferrer"`.
+
+**Memory.** Settings › Chat has the "Remember things across chats" switch, a list of memories with
+per-item delete, and "Forget everything". When the assistant saves a memory, the reply shows
+"Remembered: … Undo".
+
+**Cost per turn.** Two Haiku moderation calls, one for the message and one for the reply, plus one
+Opus 5.5 call per tool round. Most replies take one or two rounds. The cached prefix keeps repeat
+turns cheap.
 
 ## Themes
 

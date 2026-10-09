@@ -1,7 +1,7 @@
 import type { z } from 'zod'
 import {
   AddMcpServer, AdminUserView, AuditEventView, AuthorizeResult, CatalogEntry, CommitmentView, ConnectorHealth,
-  CreateCommitment, McpServerView, SetCredential, SetToolPolicy, SyncResult, UpdateCommitment, UserPreferences, type UpdatePreferences, MeView, InviteView, AccessCode, ProjectView, type CreateProject, type UpdateProject,
+  CreateCommitment, McpServerView, SetCredential, SetToolPolicy, SyncResult, UpdateCommitment, UserPreferences, type UpdatePreferences, MeView, InviteView, AccessCode, ChatThreadView, ChatMessageView, ChatMemoryView, type ChatEvent, ProjectView, type CreateProject, type UpdateProject,
   CalendarWindow, Conversation, DocumentView, DraftReply, FollowupsResult, MailSearchResult, MeetingMessages, MessageMeetings, SenderView, TagView, TriageRunResult, type Tier, SourceGroup, TargetGroup, TaskContext, type SourceGrouping,
 } from '@weftotum/schema'
 
@@ -41,6 +41,45 @@ export class ApiClient {
     preferences: () => this.call(UserPreferences, 'GET', '/api/me/preferences'),
     /** Changes some preferences; returns all of them */
     setPreferences: (patch: UpdatePreferences) => this.call(UserPreferences, 'PATCH', '/api/me/preferences', patch),
+  }
+
+  chat = {
+    threads: () => this.call(ChatThreadView.array(), 'GET', '/api/chat/threads'),
+    createThread: (title?: string) => this.call(ChatThreadView, 'POST', '/api/chat/threads', title ? { title } : {}),
+    deleteThread: (id: string) => this.call(OkSchema, 'DELETE', `/api/chat/threads/${id}`),
+    messages: (threadId: string) => this.call(ChatMessageView.array(), 'GET', `/api/chat/threads/${threadId}/messages`),
+    memories: () => this.call(ChatMemoryView.array(), 'GET', '/api/chat/memories'),
+    forget: (id: string) => this.call(OkSchema, 'DELETE', `/api/chat/memories/${id}`),
+    forgetAll: () => this.call(zod.object({ ok: zod.literal(true), deleted: zod.number() }), 'DELETE', '/api/chat/memories'),
+    /**
+     * Sends a message and calls onEvent for each event of the streamed reply. Resolves when the
+     * stream ends; abort the signal to stop. A refusal before streaming (limits) throws ApiError.
+     */
+    send: async (threadId: string, content: string, o: { signal?: AbortSignal; onEvent: (e: ChatEvent) => void }) => {
+      const token = await this.token()
+      const res = await fetch(`${this.baseUrl}/api/chat/threads/${threadId}/messages`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'text/event-stream', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify({ content }),
+        ...(o.signal ? { signal: o.signal } : {}),
+      })
+      if (!res.ok || !res.body) throw new ApiError(res.status, await res.text())
+      const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
+      let buffer = ''
+      for (;;) {
+        const { value, done } = await reader.read()
+        if (done) break
+        buffer += value
+        // Events are separated by a blank line; each has one data: line here
+        let cut: number
+        while ((cut = buffer.indexOf('\n\n')) >= 0) {
+          const block = buffer.slice(0, cut)
+          buffer = buffer.slice(cut + 2)
+          const data = block.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trimStart()).join('\n')
+          if (data) { try { o.onEvent(JSON.parse(data) as ChatEvent) } catch { /* ignore a malformed event */ } }
+        }
+      }
+    },
   }
 
   projects = {

@@ -8,8 +8,9 @@ import { fmtRange, fmtWhen, fromLocalInput, laterOptions } from './time'
 import { parts as zparts, zonedTime } from './zone'
 import { MessageTriageMenu, TagChips } from './TriageControls'
 import { Checklist, ChecklistItemBadge, MaterialsList, joinLabel } from './Materials'
+import { ChatPanel } from './Chat'
 
-export type WorkspaceMode = 'task' | SourceGrouping
+export type WorkspaceMode = 'task' | SourceGrouping | 'chat'
 export type Pomodoro = { taskId: string; phase: 'focus' | 'break'; endsAt: number; paused: number | null }
 
 const errText = (e: unknown) => {
@@ -38,14 +39,25 @@ export function Workspace(p: {
   version: number
   onChanged: () => void
 }) {
+  // Chat stays mounted once opened, so switching views does not cut off a reply in progress
+  const [chatOpened, setChatOpened] = useState(p.mode === 'chat')
+  useEffect(() => { if (p.mode === 'chat') setChatOpened(true) }, [p.mode])
+  const chatting = p.mode === 'chat'
+  const selected = p.taskId ? p.tasks.find((t) => t.id === p.taskId) : undefined
   return (
     <section className="panel" aria-labelledby="workspace-heading">
       <header className="panel-head">
         <h2 id="workspace-heading">Workspace</h2>
-        <Segmented label="Workspace view" value={p.mode} options={[{ value: 'task' as const, label: 'Task' }, ...GROUPINGS]} onChange={p.onMode} />
+        <Segmented label="Workspace view" value={p.mode} options={[{ value: 'task' as const, label: 'Task' }, ...GROUPINGS, { value: 'chat' as const, label: 'Chat' }]} onChange={p.onMode} />
       </header>
-      <div className="panel-body">
-        {p.mode === 'task' ? <TaskView {...p} /> : <Targets grouping={p.mode} tasks={p.tasks} onSelectTask={p.onSelectTask} version={p.version} />}
+      <div className={`panel-body${chatting ? ' chat-mode' : ''}`}>
+        {chatOpened && (
+          <div className="chat-host" hidden={!chatting}>
+            <ChatPanel selectedTask={selected ? { id: selected.id, title: selected.title } : null} onShowTask={() => p.onMode('task')} onTasksChanged={p.onChanged} />
+          </div>
+        )}
+        {p.mode === 'task' && <TaskView {...p} />}
+        {p.mode !== 'task' && p.mode !== 'chat' && <Targets grouping={p.mode} tasks={p.tasks} onSelectTask={p.onSelectTask} version={p.version} />}
       </div>
     </section>
   )

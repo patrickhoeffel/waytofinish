@@ -20,14 +20,21 @@ describe('/api/me/preferences', () => {
   afterAll(() => close())
 
   it('starts with defaults, saves changes, and keeps only what changed', async () => {
-    expect(await (await call('GET', '/api/me/preferences')).json()).toEqual({ confirmDelete: true, agentProjects: true })
+    expect(await (await call('GET', '/api/me/preferences')).json()).toEqual({ confirmDelete: true, agentProjects: true, chatMemory: true })
     const r = await call('PATCH', '/api/me/preferences', { confirmDelete: false })
     expect(r.status).toBe(200)
-    expect(await r.json()).toEqual({ confirmDelete: false, agentProjects: true })
-    expect(await (await call('GET', '/api/me/preferences')).json()).toEqual({ confirmDelete: false, agentProjects: true })
+    expect(await r.json()).toEqual({ confirmDelete: false, agentProjects: true, chatMemory: true })
+    expect(await (await call('GET', '/api/me/preferences')).json()).toEqual({ confirmDelete: false, agentProjects: true, chatMemory: true })
     const me = (await (await call('GET', '/api/me')).json()) as { id: string }
     const [row] = await db.select({ p: users.preferences }).from(users).where(eq(users.id, me.id))
     expect(row?.p).toEqual({ confirmDelete: false })
+  })
+
+  it('turns chat memory off and back on', async () => {
+    expect(await (await call('PATCH', '/api/me/preferences', { chatMemory: false })).json()).toMatchObject({ chatMemory: false })
+    expect(await (await call('GET', '/api/me/preferences')).json()).toMatchObject({ chatMemory: false })
+    expect((await call('PATCH', '/api/me/preferences', { chatMemory: 'off' })).status).toBe(400)
+    expect(await (await call('PATCH', '/api/me/preferences', { chatMemory: true })).json()).toMatchObject({ chatMemory: true })
   })
 
   it('rejects unknown keys and wrong types', async () => {
@@ -39,6 +46,6 @@ describe('/api/me/preferences', () => {
   it('falls back to the default for a stored value that no longer validates', async () => {
     const me = (await (await call('GET', '/api/me')).json()) as { id: string }
     await db.update(users).set({ preferences: { confirmDelete: 'yes', retired: 1 } }).where(eq(users.id, me.id))
-    expect(await (await call('GET', '/api/me/preferences')).json()).toEqual({ confirmDelete: true, agentProjects: true })
+    expect(await (await call('GET', '/api/me/preferences')).json()).toEqual({ confirmDelete: true, agentProjects: true, chatMemory: true })
   })
 })
