@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { drizzle as drizzlePg, type NodePgDatabase } from 'drizzle-orm/node-postgres'
@@ -21,7 +22,8 @@ export type DbConfig =
 
 export type Db = NodePgDatabase<typeof schema> | PgliteDatabase<typeof schema>
 
-const migrationsFolder = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'drizzle')
+// Bundled builds (the container) set MIGRATIONS_DIR, since the bundle no longer sits next to drizzle/
+const migrationsFolder = process.env.MIGRATIONS_DIR ?? path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'drizzle')
 
 /**
  * Opens the database. In local mode the embedded database belongs to this process, so pending
@@ -46,7 +48,11 @@ export async function createDb(config: DbConfig): Promise<{ db: Db; close: () =>
 
 /** Applies pending migrations. Used by the `db:migrate` CLI for cloud deploys. */
 export async function runMigrations(db: Db, mode: 'postgres' | 'pglite') {
-  if (mode === 'postgres') await migratePg(db as NodePgDatabase<typeof schema>, { migrationsFolder })
+  if (mode === 'postgres') {
+    // The embedding columns need pgvector; local mode creates it on open, a fresh server has not
+    await (db as NodePgDatabase<typeof schema>).execute(sql`CREATE EXTENSION IF NOT EXISTS vector`)
+    await migratePg(db as NodePgDatabase<typeof schema>, { migrationsFolder })
+  }
   else await migratePglite(db as PgliteDatabase<typeof schema>, { migrationsFolder })
 }
 

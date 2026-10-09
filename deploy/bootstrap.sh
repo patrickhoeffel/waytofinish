@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# One-time (and safe to re-run) setup of the Google Cloud project for the hosted app:
+# APIs, image registry, service accounts, Cloud SQL (Postgres 16 + pgvector), Secret Manager,
+# Firebase (web app and sign-in providers). Billable resources: Cloud SQL (db-f1-micro, roughly
+# USD 10/month), Cloud Run (scales to zero), Cloud Scheduler (a few cents), SMS for phone sign-in.
+#
+#   SUPERUSER_IDENTIFIER=you@example.com ./deploy/bootstrap.sh
+#
+# Needs: gcloud auth login, firebase login. Reads ANTHROPIC_* and GOOGLE_CLIENT_* from the repo's
+# .env once to seed Secret Manager; generates fresh keys for the cloud (never the local ones).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source deploy/config.sh
+say() { printf '\n== %s\n' "$*"; }
+envval() { grep -E "^$1=" .env 2>/dev/null | head -1 | cut -d= -f2- | sed -e 's/^"//' -e 's/"$//'; }
+
+say "APIs"
+gcloud services enable run.googleapis.com sqladmin.googleapis.com secretmanager.googleapis.com \
+  artifactregistry.googleapis.com cloudbuild.googleapis.com cloudscheduler.googleapis.com \
+  identitytoolkit.googleapis.com firebase.googleapis.com iam.googleapis.com --project "$PROJECT"
+
+say "Image registry"
+gcloud artifacts repositories describe "$REPO" --location "$REGION" --project "$PROJECT" >/dev/null 2>&1 ||
+  gcloud artifacts repositories create "$REPO" --repository-format docker --location "$REGION" --project "$PROJECT"
+
+say "Service accounts"
+for sa in "$RUN_SA" "$SCHED_SA"; do
+  gcloud iam service-accounts describe "$sa@$PROJECT.iam.gserviceaccount.com" --project "$PROJECT" >/dev/null 2>&1 ||
+    gcloud iam service-accounts create "$sa" --project "$PROJECT" --display-name "$sa"
+done
+for role in roles/cloudsql.client roles/firebaseauth.viewer roles/logging.logWriter; do
+  gcloud projects add-iam-policy-binding "$PROJECT" --member "serviceAccount:$RUN_SA_EMAIL" --role "$role" --condition None --quiet >/dev/null
+done
+
+say "Cloud SQL ($SQL_INSTANCE, $SQL_TIER)"
+if ! gcloud sql instances describe "$SQL_INSTANCE" --project "$PROJECT" >/dev/null 2>&1; then
+  gcloud sql instances create "$SQL_INSTANCE" --project "$PROJECT" --region "$REGION" \
+    --database-version POSTGRES_16 --edition enterprise --tier "$SQL_TIER" --storage-size 10 --storage-auto-increase \
+    --availability-type zonal --backup-start-time 08:00 --enable-point-in-time-recovery
+fi
+gcloud sql databases describe "$DB_NAME" --instance "$SQL_INSTANCE" --project "$PROJECT" >/dev/null 2>&1 ||
+  gcloud sql databases create "$DB_NAME" --instance "$SQL_INSTANCE" --project "$PROJECT"
+
+secret_exists() { gcloud secrets describe "weftotum-$1" --project "$PROJECT" >/dev/null 2>&1; }
+# Value on stdin, so it never appears in the process list
+put_secret() {
+  if secret_exists "$1"; then gcloud secrets versions add "weftotum-$1" --data-file=- --project "$PROJECT" >/dev/null
+  else gcloud secrets create "weftotum-$1" --data-file=- --replication-policy automatic --project "$PROJECT" >/dev/null; fi
+}
+
+say "Database user"
+if ! secret_exists database-url; then
+  pw=$(openssl rand -hex 24)
+  gcloud sql users create "$DB_USER" --instance "$SQL_INSTANCE" --project "$PROJECT" --password "$pw" >/dev/null 2>&1 ||
+    gcloud sql users set-password "$DB_USER" --instance "$SQL_INSTANCE" --project "$PROJECT" --password "$pw" >/dev/null
+  printf 'postgresql://%s:%s@localhost/%s?host=/cloudsql/%s' "$DB_USER" "$pw" "$DB_NAME" "$SQL_CONN" | put_secret database-url
+  unset pw
+fi
+
+say "Secrets"
+secret_exists credential-master-key || openssl rand -base64 32 | tr -d '\n' | put_secret credential-master-key
+# The keyed hash behind every user id. Never rotate it: ids are fixed at registration.
+secret_exists user-id-pepper || openssl rand -base64 48 | tr -d '\n' | put_secret user-id-pepper
+for pair in anthropic-api-key:ANTHROPIC_API_KEY anthropic-workspace-id:ANTHROPIC_WORKSPACE_ID google-client-secret:GOOGLE_CLIENT_SECRET; do
+  name=${pair%%:*}; var=${pair#*:}
+  if ! secret_exists "$name"; then
+    v=$(envval "$var"); [ -n "$v" ] || { echo "Set $var in .env first"; exit 1; }
+    printf '%s' "$v" | put_secret "$name"; unset v
+  fi
+done
+if ! secret_exists superuser-identifier; then
+  [ -n "${SUPERUSER_IDENTIFIER:-}" ] || { echo "Run with SUPERUSER_IDENTIFIER=<your email or +1… phone> the first time"; exit 1; }
+  printf '%s' "$SUPERUSER_IDENTIFIER" | put_secret superuser-identifier
+fi
+for s in "${SECRETS[@]}"; do
+  gcloud secrets add-iam-policy-binding "weftotum-$s" --project "$PROJECT" --member "serviceAccount:$RUN_SA_EMAIL" --role roles/secretmanager.secretAccessor --quiet >/dev/null
+done
+
+say "Firebase"
+firebase projects:addfirebase "$PROJECT" >/dev/null 2>&1 || true
+APP_ID=$(firebase apps:list WEB --project "$PROJECT" --json 2>/dev/null | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const r=JSON.parse(s).result||[];const a=r.find(x=>x.displayName==='weftotum-web')||r[0];console.log(a?a.appId:'')})")
+if [ -z "$APP_ID" ]; then
+  firebase apps:create WEB weftotum-web --project "$PROJECT" >/dev/null
+  APP_ID=$(firebase apps:list WEB --project "$PROJECT" --json | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.parse(s).result[0].appId))")
+fi
+firebase apps:sdkconfig WEB "$APP_ID" --project "$PROJECT" --json | node -e "
+let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const c=JSON.parse(s).result.sdkConfig;
+console.log('FIREBASE_API_KEY='+c.apiKey);console.log('FIREBASE_AUTH_DOMAIN='+c.authDomain);console.log('FIREBASE_APP_ID='+c.appId)})" > deploy/.env.deploy
+echo "GOOGLE_CLIENT_ID=$(envval GOOGLE_CLIENT_ID)" >> deploy/.env.deploy
+echo "wrote deploy/.env.deploy (public web config; gitignored)"
+
+say "Sign-in providers (email + password, phone) and authorized domains"
+TOKEN=$(gcloud auth print-access-token)
+body=$(cat <<JSON
+{"signIn":{"email":{"enabled":true,"passwordRequired":true},"phoneNumber":{"enabled":true}},
+ "authorizedDomains":["localhost","$PROJECT.firebaseapp.com","$PROJECT.web.app","${RUN_URL#https://}"]}
+JSON
+)
+if ! curl -sf -X PATCH -H "Authorization: Bearer $TOKEN" -H "x-goog-user-project: $PROJECT" -H "Content-Type: application/json" \
+  "https://identitytoolkit.googleapis.com/admin/v2/projects/$PROJECT/config?updateMask=signIn.email,signIn.phoneNumber,authorizedDomains" -d "$body" >/dev/null; then
+  echo "Could not configure sign-in automatically. In the Firebase console: Authentication > Get started, enable"
+  echo "Email/Password and Phone, and add ${RUN_URL#https://} under Settings > Authorized domains. Then re-run."
+fi
+
+cat <<NEXT
+
+Bootstrap done. Two things only you can do in the Google Cloud console:
+  1. APIs & Services > Credentials > your OAuth client: add the redirect URI
+       $RUN_URL/api/setup/google/callback
+  2. OAuth consent screen > Test users: add each tester's Google account (Gmail scopes are restricted;
+     while the app is in Testing, Google expires their connection after 7 days and they reconnect).
+Phone sign-in needs the Blaze (pay-as-you-go) plan; SMS is billed per message.
+Next: ./deploy/deploy.sh
+NEXT

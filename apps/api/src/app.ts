@@ -23,7 +23,8 @@ export function createApp(base: BaseDeps, opts: { corsOrigins?: string[] } = {})
   const deps = makeDeps(base)
   const app = new Hono<AppEnv>()
   app.use(logger())
-  app.use(secureHeaders())
+  // Firebase and Google sign-in popups must be able to report back to the page that opened them
+  app.use(secureHeaders({ crossOriginOpenerPolicy: 'same-origin-allow-popups' }))
   if (opts.corsOrigins) app.use(cors({ origin: opts.corsOrigins, allowHeaders: ['Authorization', 'Content-Type'] }))
 
   app.get('/health', (c) => c.json({ ok: true, service: 'weftotum-api' }))

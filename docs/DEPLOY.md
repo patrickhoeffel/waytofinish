@@ -1,0 +1,92 @@
+# Deploying for testers
+
+The hosted app is a single Cloud Run service on Google Cloud project `weftotum-dev`. It serves the web
+app, the admin console (under `/admin`) and the API from one origin, so there is no CORS, and streamed
+chat replies are not buffered by a proxy. Postgres 16 with pgvector runs on Cloud SQL. Secrets live in
+Secret Manager. Sign-in is Firebase Authentication, by email and password or by phone number with an
+SMS code.
+
+```
+Browser ──► Cloud Run "weftotum"  (web + /admin + /api)
+                 │  Cloud SQL connector (unix socket)
+                 ▼
+            Cloud SQL Postgres 16 + pgvector
+Cloud Scheduler (every 10 min) ──► Cloud Run Job "weftotum-sync"   (mail, chat, calendar for every account)
+deploy.sh ──► Cloud Run Job "weftotum-migrate"                     (schema migrations, before each release)
+```
+
+## First time
+
+1. Sign in. Both sessions expire, so these may need repeating:
+
+   ```
+   gcloud auth login
+   firebase login --reauth
+   ```
+
+2. Run the bootstrap. It creates the APIs, image registry, service accounts, the Cloud SQL instance,
+   the database, the secrets, the Firebase web app and the sign-in providers. Your identifier becomes
+   the superuser. It is stored as a secret and compared at sign-in.
+
+   ```
+   SUPERUSER_IDENTIFIER=you@example.com ./deploy/bootstrap.sh
+   ```
+
+3. In the Google Cloud console:
+   - **OAuth client:** add `https://weftotum-701858299290.us-central1.run.app/api/setup/google/callback`
+     as a redirect URI.
+   - **OAuth consent screen › Test users:** add each tester's Google account. Gmail scopes are
+     restricted. While the app is in Testing, Google ends a tester's connection after 7 days, and they
+     reconnect in Settings › Setup.
+   - **Firebase:** phone sign-in needs the Blaze plan. Set the SMS region policy to the countries your
+     testers are in.
+
+4. Deploy: `./deploy/deploy.sh`
+
+## Every release
+
+`./deploy/deploy.sh` does the following:
+1. Builds the image in Cloud Build. No local Docker is needed.
+2. Runs migrations as a job.
+3. Rolls out the service and the sync job, and keeps the ten-minute schedule.
+4. Smoke-tests `/health` and checks that `/api/me` refuses unauthenticated requests.
+
+The image is tagged with the git commit, plus `-dirty` when there are uncommitted changes.
+
+## Enrolling testers
+
+Registration is invite-only (`REGISTRATION=invite`).
+1. In the admin console at `/admin`, invite a tester by email or phone number and give them a label,
+   such as "Sam". Only a keyed hash of the identifier is stored.
+2. The tester opens the app, creates an account with that email or phone number, and verifies it.
+3. Anyone else who signs up sees a "not on the tester list" screen.
+
+## Costs
+
+| Item | Roughly |
+| --- | --- |
+| Cloud SQL db-f1-micro, 10 GB | USD 10 a month |
+| Cloud Run | Pennies at tester scale (scales to zero) |
+| Cloud Scheduler | A few cents |
+| SMS codes | Per message |
+| Anthropic | Your key pays for every tester's extraction, triage, prep and chat |
+
+Invite only people you are happy to pay for.
+
+## Secrets
+
+| Secret | What it is |
+| --- | --- |
+| `weftotum-database-url` | Cloud SQL connection string (generated password) |
+| `weftotum-credential-master-key` | AES-256-GCM key for connection tokens and encrypted contacts (generated) |
+| `weftotum-user-id-pepper` | HMAC key behind every user id (generated). **Never rotate it** |
+| `weftotum-anthropic-api-key`, `weftotum-anthropic-workspace-id` | Copied once from your `.env` |
+| `weftotum-google-client-secret` | Copied once from your `.env` |
+| `weftotum-superuser-identifier` | Your email or phone number |
+
+The cloud keys are generated fresh and are never your local ones. Local data stays on your computer.
+
+## Local development is unchanged
+
+`WEFTOTUM_MODE=local` runs on PGlite with the single local identity. The API listens only on
+127.0.0.1, and it refuses to start in that mode on any other address.

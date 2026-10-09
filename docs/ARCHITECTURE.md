@@ -245,6 +245,17 @@ Users pick System, Light, Dark or Muted; System follows the OS between light and
   Gold is never text on white because it fails contrast.
 - `tokens.test.ts` checks every text pairing in every theme against WCAG AA (4.5:1).
 
+## Hosting
+
+The hosted app runs on Google Cloud and is described in [DEPLOY.md](DEPLOY.md). `deploy/bundle.sh` uses
+esbuild to bundle three entry points: the API server, the migration runner and the scheduled sync job.
+Workspace packages export TypeScript source, so the container doesn't need `tsx`. In the container the
+API also serves the built web app and the admin console (`apps/api/src/static.ts`). That keeps one
+origin, with SPA fallback and a path-traversal guard, and `/api` never falls through to the app.
+HTML pages send `Cross-Origin-Opener-Policy: same-origin-allow-popups` so Firebase sign-in popups
+work. `apps/api/src/jobs/sync-all.ts` replaces the Temporal schedule for hosted testers. Cloud
+Scheduler runs it every ten minutes.
+
 ## Cloud mode vs local mode
 
 | | cloud (ships first) | local (designed in) |

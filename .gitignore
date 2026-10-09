@@ -15,3 +15,6 @@ ios/
 android/
 .pglite*/
 *.tsbuildinfo
+deploy/dist/
+deploy/.env.deploy
+.claude/

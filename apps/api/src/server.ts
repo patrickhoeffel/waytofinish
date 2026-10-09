@@ -2,6 +2,7 @@ import { serve } from '@hono/node-server'
 import { createDb, dbConfigFromEnv } from '@weftotum/db'
 import { MemoryVault, PostgresVault, googleConfigFromEnv, loadRootEnv } from '@weftotum/mcp'
 import { createApp } from './app'
+import { mountWebApps } from './static'
 import { FirebaseVerifier, LocalVerifier } from './auth/verifier'
 
 loadRootEnv()
@@ -32,6 +33,9 @@ const app = createApp(
   },
   { corsOrigins },
 )
+// In the container the built web app and admin console are served from here too (one origin)
+mountWebApps(app, { webDir: process.env.WEB_DIST, adminDir: process.env.ADMIN_DIST })
+
 const port = Number(process.env.API_PORT ?? 4017)
 serve({ fetch: app.fetch, port }, () =>
   console.log(`weftotum api (${config.mode}) listening on :${port}; google ${googleConfigFromEnv() ? 'configured' : 'not configured'}; anthropic ${process.env.ANTHROPIC_API_KEY ? 'key set' : 'no key'}`),

@@ -1,0 +1,9 @@
+{
+  "name": "weftotum-runtime",
+  "private": true,
+  "type": "module",
+  "description": "Runtime dependencies the bundle leaves external (everything else is bundled).",
+  "dependencies": {
+    "firebase-admin": "14.5.0"
+  }
+}
