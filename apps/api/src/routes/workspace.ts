@@ -291,7 +291,7 @@ export function workspaceRoutes(deps: Deps) {
           source: conv.system.slug,
           observedAt: conv.entries.at(-1)?.at ?? new Date().toISOString(),
           text: `Subject: ${conv.title}\n\n${text}`,
-          knownProjects: await graph.projectNames(),
+          knownProjects: await graph.projects.forAgents(),
         })
         if (!result.ok) return c.json({ error: result.reason === 'refused' ? 'The model declined to read this thread.' : `Could not read the thread (${result.reason}).` }, 422)
         const have = new Set((await graph.tasksForMessage(r.message.id)).map((t) => t.title.trim().toLowerCase()))
@@ -306,7 +306,7 @@ export function workspaceRoutes(deps: Deps) {
             const person = await graph.findOrCreatePerson({ name: x.counterpart_name, email: x.counterpart_email })
             await graph.link(t.id, person, x.direction === 'i_owe' ? 'owed_to' : 'assigned_to')
           }
-          if (x.project) await graph.link(t.id, await graph.findOrCreateProject(x.project), 'part_of')
+          await graph.projects.fileTask(t.id, x.project)
           created.push(t)
         }
         await deps.audit(user.id, 'agent:find-tasks', 'message.tasks.proposed', r.message.id, { count: created.length })

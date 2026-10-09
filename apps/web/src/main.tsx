@@ -10,6 +10,7 @@ import { setZonePreference, zone } from './components/zone'
 import { api } from './api'
 import { SetupPage } from './pages/Setup'
 import { SettingsPage } from './pages/Settings'
+import { ProjectsPage } from './pages/Projects'
 import { PreferencesProvider } from './components/preferences'
 import './api'
 
@@ -32,6 +33,7 @@ function App() {
             <h1>Weftotum</h1>
             <NavLink to="/">Tasks</NavLink>
             <NavLink to="/triage">Senders</NavLink>
+            <NavLink to="/projects">Projects</NavLink>
             <NavLink to="/setup">Setup</NavLink>
             <NavLink to="/settings">Settings</NavLink>
             <ZonePicker onChange={(pref) => { setZonePreference(pref); setZ(zone()) }} />
@@ -44,6 +46,7 @@ function App() {
             <Route path="/" element={<HomePage />} />
             <Route path="/triage" element={<div className="shell"><TriagePage /></div>} />
             <Route path="/setup" element={<div className="shell"><SetupPage /></div>} />
+            <Route path="/projects" element={<div className="shell"><ProjectsPage /></div>} />
             <Route path="/settings" element={<div className="shell"><SettingsPage /></div>} />
           </Routes>
         </div>

@@ -173,6 +173,29 @@ list searches every day, not just the strip's period. Matches are grouped as Ove
 today on, and No date, and completed tasks from any day match too. Clearing the filter returns to the
 period. The API returns up to 1000 open and 1000 completed tasks, so the search runs in the browser.
 
+## Projects
+
+A project is a `project` node, and tasks join it with `part_of`. A task belongs to at most one project.
+Project props record who defined it (`definedBy: user | agent`), plus a description and a color.
+
+- **Yours.** You create them on the Projects page or under Sources › Project. You give each a name, a
+  description of what belongs in it, and a color. Names are unique regardless of case.
+- **Agents'.** When the extractor names a project that doesn't exist, `Projects.fileTask` starts one
+  marked `agent`. The Projects page lists these under "Started by agents". There you can keep one,
+  which makes it yours. Editing or describing it does the same. You can also merge it into one of
+  yours, which moves its tasks, or delete it. Its tasks stay without a project.
+- **Creating a project with an agent project's name** adopts that project along with its tasks.
+- **The extractor's context** lists known projects, yours first and marked "defined by the user",
+  with your descriptions. Descriptions are capped and stripped of angle brackets, so they can't close
+  the `<item>` block. The prompt tells the model to follow them and reuse exact names.
+- **Settings › Let agents start projects.** Turned off, agents only file tasks into projects that
+  already exist.
+- **By hand.** The task editor's Project picker sets or clears a task's project through
+  `PATCH /api/commitments/:id { projectId }`.
+
+Routes: `GET/POST /api/projects`, `PATCH/DELETE /api/projects/:id` and `POST /api/projects/:id/merge`.
+All of them are audited.
+
 ## Settings
 
 Personal preferences live on the user record (`users.preferences`, jsonb) so they follow the user
@@ -185,6 +208,7 @@ edits them.
 | Preference | Default | Effect |
 | --- | --- | --- |
 | `confirmDelete` | on | Off: the trash button deletes on the first click, with no "Delete this task?" step |
+| `agentProjects` | on | Off: agents file tasks only into projects that already exist and never start new ones |
 
 To add one, give it a field and a default in `UserPreferences` and `DEFAULT_PREFERENCES`, then add a
 row to the Settings page.

@@ -82,6 +82,7 @@ export const CommitmentView = z.object({
   /** Where it came from, for the badge on the task list; null for tasks the user typed in */
   source: z.object({ slug: z.string(), label: z.string() }).nullable().optional(),
   project: z.string().nullable().optional(),
+  projectId: z.uuid().nullable().optional(),
   /** meeting: the calendar event itself; prep / followup: linked to a meeting; task: anything else */
   kind: z.enum(['task', 'meeting', 'prep', 'followup']).optional(),
   /** The event node this task is, or prepares for, or follows up */
@@ -108,6 +109,8 @@ export const UpdateCommitment = z.object({
   status: CommitmentStatus.optional(),
   dueAt: z.iso.datetime().nullable().optional(),
   priority: z.number().int().min(-2).max(2).optional(),
+  /** Put the task in one of your projects, or null to take it out */
+  projectId: z.uuid().nullable().optional(),
 })
 export type UpdateCommitment = z.infer<typeof UpdateCommitment>
 
@@ -524,9 +527,11 @@ export const ImportThread = z.object({ serverId: z.uuid(), threadId: z.string().
 export const UserPreferences = z.object({
   /** Ask "Delete this task?" before deleting. Off: the trash button deletes straight away. */
   confirmDelete: z.boolean(),
+  /** Agents may start new projects when nothing you defined fits. Off: they only file into existing ones. */
+  agentProjects: z.boolean(),
 })
 export type UserPreferences = z.infer<typeof UserPreferences>
-export const DEFAULT_PREFERENCES: UserPreferences = { confirmDelete: true }
+export const DEFAULT_PREFERENCES: UserPreferences = { confirmDelete: true, agentProjects: true }
 /** A change to one or more preferences; unknown keys are rejected */
 export const UpdatePreferences = UserPreferences.partial().strict()
 export type UpdatePreferences = z.infer<typeof UpdatePreferences>
@@ -542,3 +547,36 @@ export function resolvePreferences(stored: unknown): UserPreferences {
   }
   return out as UserPreferences
 }
+
+// ---- Projects ----
+
+/**
+ * A project, deal, client or team that tasks belong to (task -part_of-> project). Projects you define
+ * have a description the agents follow when filing tasks; agents may also start projects of their own,
+ * which you can keep, merge into one of yours, or delete.
+ */
+export const ProjectView = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  /** What belongs in this project; the agents read it */
+  description: z.string().nullable(),
+  color: z.string().nullable(),
+  /** user: you defined it (or kept an agent's); agent: started by an agent, awaiting your review */
+  definedBy: z.enum(['user', 'agent']),
+  openTasks: z.number().int(),
+  doneTasks: z.number().int(),
+  updatedAt: z.string(),
+})
+export type ProjectView = z.infer<typeof ProjectView>
+export const CreateProject = z.object({
+  name: z.string().trim().min(1).max(80),
+  description: z.string().trim().max(500).nullable().optional(),
+  color: z.string().max(20).nullable().optional(),
+})
+export type CreateProject = z.infer<typeof CreateProject>
+export const UpdateProject = CreateProject.partial().extend({
+  /** Adopt an agent's project as one of yours */
+  keep: z.literal(true).optional(),
+})
+export type UpdateProject = z.infer<typeof UpdateProject>
+export const MergeProject = z.object({ into: z.uuid() })

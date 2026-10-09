@@ -363,3 +363,21 @@ body.resizing { cursor: col-resize; user-select: none; }
 .pref { display: flex; gap: 10px; align-items: flex-start; padding: 6px 0; cursor: pointer; }
 .pref input { margin-top: 3px; accent-color: var(--accent); }
 .pref-text { display: flex; flex-direction: column; gap: 2px; }
+
+/* Projects page */
+.projects-page { max-width: 900px; }
+.projects-page h3 { font-size: 14px; margin: 24px 0 8px; }
+.project-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+/* Two lines per project: name, colour, counts and actions; then what belongs in it */
+.project-row { display: grid; grid-template-columns: minmax(160px, 1fr) auto auto auto; grid-template-areas: "name swatches counts actions" "desc desc desc desc"; align-items: center; gap: 4px 10px; padding: 6px 8px 6px 10px; border: 1px solid var(--line); border-left: 3px solid var(--line); border-radius: 6px; background: var(--surface); }
+.project-row.suggested { border-style: dashed; border-left-style: solid; }
+.project-row .project-name { grid-area: name; font-weight: 600; min-width: 0; }
+.project-row .swatches { grid-area: swatches; }
+.project-row > .small.muted { grid-area: counts; white-space: nowrap; }
+.project-row .project-actions { grid-area: actions; justify-content: flex-end; gap: 6px; }
+.project-row .project-desc { grid-area: desc; min-width: 0; font-size: 13px; }
+@media (max-width: 760px) {
+  .project-row { grid-template-columns: 1fr auto; grid-template-areas: "name counts" "swatches actions" "desc desc"; }
+}
+.new-project-compact { display: flex; flex-direction: column; gap: 6px; }
+.new-project-compact input { flex: 1; min-width: 0; }

@@ -19,7 +19,7 @@ export async function proposeFollowups(o: {
   const meeting = ctx?.meeting
   if (!meeting) return { ok: false, reason: 'not_a_meeting' }
 
-  const knownProjects = await o.graph.projectNames()
+  const knownProjects = await o.graph.projects.forAgents()
   const text = `Meeting: ${meeting.title}\nWhen: ${meeting.start} to ${meeting.end}\n\n${o.notes}`
   const result = await o.extractor.extract({ user: o.user, source: 'meeting notes', observedAt: meeting.end, text, knownProjects })
   if (!result.ok) return { ok: false, reason: result.reason, detail: result.detail }
@@ -38,7 +38,7 @@ export async function proposeFollowups(o: {
       const person = await o.graph.findOrCreatePerson({ name: c.counterpart_name, email: c.counterpart_email })
       await o.graph.link(t.id, person, c.direction === 'i_owe' ? 'owed_to' : 'assigned_to')
     }
-    if (c.project) await o.graph.link(t.id, await o.graph.findOrCreateProject(c.project), 'part_of')
+    await o.graph.projects.fileTask(t.id, c.project)
   }
   return { ok: true, created }
 }

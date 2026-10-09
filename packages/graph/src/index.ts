@@ -2,6 +2,7 @@ import { and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm'
 import type { Db } from '@weftotum/db'
 import { asGoogleAccount, catalogEntry, classify, isJoinProvider } from '@weftotum/mcp'
 import { Materials, type JoinProvider } from './materials'
+import { Projects } from './projects'
 import { AUTO_LINK, SUGGEST, isCalendarNotice, scoreLink, words as contextWords, type ScoreEvent, type ScoreMessage, type ScoreOptions } from './context'
 import {
   commitments,
@@ -121,6 +122,8 @@ export class Graph {
   /** Attachments and links found in messages, and the meeting checklists built from them */
   private _materials: Materials | null = null
   get materials(): Materials { return (this._materials ??= new Materials(this.db, this.userId, this)) }
+  private _projects?: Projects
+  get projects(): Projects { return (this._projects ??= new Projects(this.db, this.userId)) }
 
   // ---- commitments (the task list) ----
 
@@ -145,7 +148,7 @@ export class Graph {
       const m = ws.taskMeeting(v.id)
       const msg = ws.out(v.id, 'mentioned_in').map((id) => ws.messageView(id)).find((x) => !!x)
       return {
-        ...v, source: ws.taskSystem(v.id), project: ws.taskProject(v.id)?.name ?? null, kind: m?.kind ?? 'task', meetingId: m?.eventId ?? null, meetingTitle: m?.title ?? null,
+        ...v, source: ws.taskSystem(v.id), project: ws.taskProject(v.id)?.name ?? null, projectId: ws.taskProject(v.id)?.id ?? null, kind: m?.kind ?? 'task', meetingId: m?.eventId ?? null, meetingTitle: m?.title ?? null,
         regarding: msg ? { messageId: msg.id, title: msg.title } : null,
         ...(checklists.has(v.id) ? { checklist: checklists.get(v.id)! } : {}),
       }
@@ -229,6 +232,7 @@ export class Graph {
         })
         .where(and(eq(commitments.nodeId, id), eq(commitments.userId, this.userId)))
     })
+    if (patch.projectId !== undefined && !(await this.projects.setTaskProject(id, patch.projectId))) return null
     return this.getCommitment(id)
   }
 
@@ -366,7 +370,7 @@ export class Graph {
       .where(and(eq(nodes.userId, this.userId), eq(nodes.kind, 'project'), sql`lower(${nodes.title}) = lower(${name})`))
       .limit(1)
     if (hit) return hit.id
-    const [created] = await this.db.insert(nodes).values({ userId: this.userId, kind: 'project', title: name }).returning()
+    const [created] = await this.db.insert(nodes).values({ userId: this.userId, kind: 'project', title: name, props: { definedBy: 'agent' } }).returning()
     if (!created) throw new Error('insert returned no project')
     return created.id
   }
@@ -1318,4 +1322,5 @@ function joinProviderOf(url: string): JoinProvider | null {
 }
 export * from './triage'
 export * from './materials'
+export * from './projects'
 export * from './context'

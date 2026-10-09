@@ -445,3 +445,37 @@ test('drag the calendar strip to pan it; a plain click still opens an event', as
   await event.click()
   await expect(page.locator('.cal-pop')).toContainText('Lunch and learn')
 })
+
+test('define a project, describe it, and put a task in it', async ({ page }) => {
+  const name = `Board ${Date.now()}`
+  await page.goto('/projects')
+  await page.getByLabel('New project name').fill(name)
+  await page.getByLabel('What belongs in this project').fill('Agendas, monthly reports and minutes')
+  await page.getByRole('button', { name: 'Add project' }).click()
+  await expect(page.getByLabel(`Rename ${name}`)).toHaveValue(name)
+  await expect(page.getByLabel(`What belongs in ${name}`)).toHaveValue('Agendas, monthly reports and minutes')
+  // The same name again is refused
+  await page.getByLabel('New project name').fill(name.toLowerCase())
+  await page.getByRole('button', { name: 'Add project' }).click()
+  await expect(page.getByRole('alert')).toContainText('already have a project')
+
+  await page.getByRole('link', { name: 'Tasks' }).click()
+  const title = `Read the reports ${Date.now()}`
+  await page.getByLabel('New commitment').fill(title)
+  await page.getByRole('button', { name: 'Add' }).click()
+  await page.getByRole('button', { name: `Edit ${title}` }).click()
+  await page.getByLabel('Project').selectOption({ label: name })
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.locator('.task', { hasText: title }).locator('.badge.project')).toHaveText(name)
+
+  // It counts on the Projects page, and deleting the project keeps the task
+  await page.getByRole('link', { name: 'Projects' }).click()
+  const row = page.locator('.project-row', { has: page.getByLabel(`Rename ${name}`) })
+  await expect(row).toContainText('1 open')
+  await row.getByRole('button', { name: `Delete ${name}` }).click()
+  await row.getByRole('button', { name: 'Delete project' }).click()
+  await expect(page.getByLabel(`Rename ${name}`)).toHaveCount(0)
+  await page.getByRole('link', { name: 'Tasks' }).click()
+  await expect(page.locator('.task', { hasText: title })).toBeVisible()
+  await expect(page.locator('.task', { hasText: title }).locator('.badge.project')).toHaveCount(0)
+})

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { SourceGroup, SourceGrouping, Tier } from '@weftotum/schema'
 import { Link } from 'react-router'
 import { api } from '../api'
+import { NewProjectForm, projectErr } from '../pages/Projects'
 import { ConnectorIcon } from './ConnectorIcon'
 import { Icon } from './Icon'
 import { SOURCE_GROUPINGS, Segmented } from './Segmented'
@@ -84,6 +85,7 @@ export function SourcesPanel(p: PanelProps) {
           <ul className="groups">{top.map((g) => <Group key={g.key} g={g} ctx={ctx} chipLabel={g.label} />)}</ul>
         )}
         {p.grouping === 'tag' && groups && <NewTag onCreated={ctx.reload} />}
+        {p.grouping === 'project' && groups && <NewProject onCreated={ctx.reload} />}
       </div>
     </section>
   )
@@ -219,6 +221,21 @@ function NewTag({ onCreated }: { onCreated: () => void }) {
       <div className="row between small">
         <span className="muted">Describe a tag and the classifier files mail into it.</span>
         <Link to="/triage#tags" className="small">Manage tags</Link>
+      </div>
+      {error && <p className="small alert" role="alert">{error}</p>}
+    </div>
+  )
+}
+
+/** Quick add under Sources › Project; the Projects page has the full editor */
+function NewProject({ onCreated }: { onCreated: () => void }) {
+  const [error, setError] = useState<string | null>(null)
+  return (
+    <div className="new-tag">
+      <NewProjectForm compact onCreated={() => { setError(null); onCreated() }} onError={(e) => setError(projectErr(e))} />
+      <div className="row between small">
+        <span className="muted">Describe a project and the agents file tasks into it.</span>
+        <Link to="/projects" className="small">Manage projects</Link>
       </div>
       {error && <p className="small alert" role="alert">{error}</p>}
     </div>

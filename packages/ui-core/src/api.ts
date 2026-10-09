@@ -1,7 +1,7 @@
 import type { z } from 'zod'
 import {
   AddMcpServer, AdminUserView, AuditEventView, AuthorizeResult, CatalogEntry, CommitmentView, ConnectorHealth,
-  CreateCommitment, McpServerView, SetCredential, SetToolPolicy, SyncResult, UpdateCommitment, UserPreferences, type UpdatePreferences,
+  CreateCommitment, McpServerView, SetCredential, SetToolPolicy, SyncResult, UpdateCommitment, UserPreferences, type UpdatePreferences, ProjectView, type CreateProject, type UpdateProject,
   CalendarWindow, Conversation, DocumentView, DraftReply, FollowupsResult, MailSearchResult, MeetingMessages, MessageMeetings, SenderView, TagView, TriageRunResult, type Tier, SourceGroup, TargetGroup, TaskContext, type SourceGrouping,
 } from '@weftotum/schema'
 
@@ -36,6 +36,17 @@ export class ApiClient {
     preferences: () => this.call(UserPreferences, 'GET', '/api/me/preferences'),
     /** Changes some preferences; returns all of them */
     setPreferences: (patch: UpdatePreferences) => this.call(UserPreferences, 'PATCH', '/api/me/preferences', patch),
+  }
+
+  projects = {
+    list: () => this.call(ProjectView.array(), 'GET', '/api/projects'),
+    create: (input: CreateProject) => this.call(ProjectView, 'POST', '/api/projects', input),
+    /** Rename, describe, recolour, or keep an agent's project as yours */
+    update: (id: string, patch: UpdateProject) => this.call(ProjectView, 'PATCH', `/api/projects/${id}`, patch),
+    /** Deletes the project; its tasks stay, without a project */
+    remove: (id: string) => this.call(OkSchema, 'DELETE', `/api/projects/${id}`),
+    /** Moves this project's tasks into another and deletes this one */
+    merge: (id: string, into: string) => this.call(ProjectView, 'POST', `/api/projects/${id}/merge`, { into }),
   }
 
   commitments = {

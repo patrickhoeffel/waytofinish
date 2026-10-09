@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { matchesTerms, parseTerms } from './match'
 import { usePreferences } from './preferences'
-import type { CommitmentView, DocumentView, UpdateCommitment } from '@weftotum/schema'
+import type { CommitmentView, DocumentView, ProjectView, UpdateCommitment } from '@weftotum/schema'
 import { api } from '../api'
 import { Icon } from './Icon'
 import { Checklist, ChecklistItemBadge } from './Materials'
@@ -374,12 +374,16 @@ function TaskEditor({ t, onDone, update }: { t: CommitmentView; onDone: () => vo
   const [summary, setSummary] = useState(t.summary ?? '')
   const [due, setDue] = useState(toLocalInput(t.dueAt))
   const [priority, setPriority] = useState(t.priority)
+  const [projectId, setProjectId] = useState(t.projectId ?? '')
+  const [projects, setProjects] = useState<ProjectView[] | null>(null)
   const ref = useRef<HTMLInputElement>(null)
   useEffect(() => { ref.current?.focus(); ref.current?.select() }, [])
+  useEffect(() => { api.projects.list().then(setProjects, () => setProjects([])) }, [])
 
   async function save() {
     if (!title.trim()) return
-    await update({ title: title.trim(), summary: summary.trim() || null, dueAt: fromLocalInput(due), priority })
+    const projectPatch = (projectId || null) !== (t.projectId ?? null) ? { projectId: projectId || null } : {}
+    await update({ title: title.trim(), summary: summary.trim() || null, dueAt: fromLocalInput(due), priority, ...projectPatch })
     onDone()
   }
   const keys = (e: KeyboardEvent) => {
@@ -402,6 +406,21 @@ function TaskEditor({ t, onDone, update }: { t: CommitmentView; onDone: () => vo
               <option value={0}>Normal</option>
               <option value={1}>High</option>
               <option value={2}>Urgent</option>
+            </select>
+          </label>
+          <label className="small muted">Project{' '}
+            <select aria-label="Project" value={projectId} onChange={(e) => setProjectId(e.target.value)} disabled={!projects}>
+              <option value="">None</option>
+              {(projects ?? []).filter((p) => p.definedBy === 'user').length > 0 && (
+                <optgroup label="Your projects">
+                  {(projects ?? []).filter((p) => p.definedBy === 'user').map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                </optgroup>
+              )}
+              {(projects ?? []).filter((p) => p.definedBy === 'agent').length > 0 && (
+                <optgroup label="Started by agents">
+                  {(projects ?? []).filter((p) => p.definedBy === 'agent').map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                </optgroup>
+              )}
             </select>
           </label>
           <span className="spacer" />

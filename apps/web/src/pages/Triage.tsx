@@ -4,6 +4,7 @@ import { ApiError } from '@weftotum/ui-core'
 import { api } from '../api'
 import { fmtWhen } from '../components/time'
 import { Segmented } from '../components/Segmented'
+import { SWATCHES } from '../components/swatches'
 import { TierSwitch, tierLabel } from '../components/TriageControls'
 
 type Filter = 'unreviewed' | 'all' | Tier
@@ -19,14 +20,6 @@ const errText = (e: unknown) => {
 
 const SOURCE_WORDS: Record<string, string> = { rule: 'by rule', history: 'from your history', model: 'suggested by the classifier', user: 'set by you' }
 
-/** Theme-safe swatches: each maps to a role colour so tags stay legible in every theme. */
-const SWATCHES = [
-  { name: 'Accent', value: 'var(--accent)' },
-  { name: 'Rule', value: 'var(--rule)' },
-  { name: 'Ink', value: 'var(--ink)' },
-  { name: 'Muted', value: 'var(--muted)' },
-  { name: 'Success', value: 'var(--ok)' },
-]
 
 /**
  * Senders review: who matters (Important), who sometimes does (Sometimes, judged per message), and

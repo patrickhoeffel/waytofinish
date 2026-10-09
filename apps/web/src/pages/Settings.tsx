@@ -22,6 +22,17 @@ export function SettingsPage() {
           </span>
         </label>
       </section>
+
+      <section className="card" aria-labelledby="settings-projects">
+        <h3 id="settings-projects">Projects</h3>
+        <label className="pref">
+          <input type="checkbox" role="switch" checked={prefs.agentProjects} disabled={!loaded} onChange={(e) => change({ agentProjects: e.target.checked })} />
+          <span className="pref-text">
+            <span className="strong">Let agents start projects</span>
+            <span className="muted small">When a new task fits none of your projects, an agent may start one for it, listed under Started by agents on the Projects page. When off, agents only file tasks into projects that already exist.</span>
+          </span>
+        </label>
+      </section>
     </div>
   )
 }
