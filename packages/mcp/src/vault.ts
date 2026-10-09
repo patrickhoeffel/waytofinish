@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
+import { decryptParts, encryptParts, keyFromBase64 } from './crypto'
 import { and, eq } from 'drizzle-orm'
 import type { Db } from '@weftotum/db'
 import { credentials } from '@weftotum/schema'
@@ -20,15 +20,11 @@ export interface CredentialVault {
 export class PostgresVault implements CredentialVault {
   private readonly key: Buffer
   constructor(private readonly db: Db, masterKeyBase64: string) {
-    this.key = Buffer.from(masterKeyBase64, 'base64')
-    if (this.key.length !== 32) throw new Error('CREDENTIAL_MASTER_KEY must decode to 32 bytes')
+    this.key = keyFromBase64(masterKeyBase64, 'CREDENTIAL_MASTER_KEY')
   }
 
   async put(userId: string, serverId: string, secret: Secret) {
-    const nonce = randomBytes(12)
-    const cipher = createCipheriv('aes-256-gcm', this.key, nonce)
-    const body = Buffer.concat([cipher.update(secret.value, 'utf8'), cipher.final()])
-    const ciphertext = Buffer.concat([body, cipher.getAuthTag()]).toString('base64')
+    const { ciphertext, nonce } = encryptParts(this.key, secret.value)
     await this.db
       .insert(credentials)
       .values({
@@ -36,12 +32,12 @@ export class PostgresVault implements CredentialVault {
         serverId,
         kind: secret.kind,
         ciphertext,
-        nonce: nonce.toString('base64'),
+        nonce,
         expiresAt: secret.expiresAt ?? null,
       })
       .onConflictDoUpdate({
         target: [credentials.serverId, credentials.kind],
-        set: { ciphertext, nonce: nonce.toString('base64'), expiresAt: secret.expiresAt ?? null, updatedAt: new Date() },
+        set: { ciphertext, nonce, expiresAt: secret.expiresAt ?? null, updatedAt: new Date() },
       })
   }
 
@@ -52,12 +48,7 @@ export class PostgresVault implements CredentialVault {
       .where(and(eq(credentials.userId, userId), eq(credentials.serverId, serverId), eq(credentials.kind, kind)))
       .limit(1)
     if (!row) return null
-    const data = Buffer.from(row.ciphertext, 'base64')
-    const tag = data.subarray(data.length - 16)
-    const body = data.subarray(0, data.length - 16)
-    const decipher = createDecipheriv('aes-256-gcm', this.key, Buffer.from(row.nonce, 'base64'))
-    decipher.setAuthTag(tag)
-    const value = Buffer.concat([decipher.update(body), decipher.final()]).toString('utf8')
+    const value = decryptParts(this.key, row.ciphertext, row.nonce)
     return { kind: row.kind, value, expiresAt: row.expiresAt }
   }
 

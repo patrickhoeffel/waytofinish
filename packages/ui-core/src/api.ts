@@ -1,7 +1,7 @@
 import type { z } from 'zod'
 import {
   AddMcpServer, AdminUserView, AuditEventView, AuthorizeResult, CatalogEntry, CommitmentView, ConnectorHealth,
-  CreateCommitment, McpServerView, SetCredential, SetToolPolicy, SyncResult, UpdateCommitment, UserPreferences, type UpdatePreferences, ProjectView, type CreateProject, type UpdateProject,
+  CreateCommitment, McpServerView, SetCredential, SetToolPolicy, SyncResult, UpdateCommitment, UserPreferences, type UpdatePreferences, MeView, InviteView, AccessCode, ProjectView, type CreateProject, type UpdateProject,
   CalendarWindow, Conversation, DocumentView, DraftReply, FollowupsResult, MailSearchResult, MeetingMessages, MessageMeetings, SenderView, TagView, TriageRunResult, type Tier, SourceGroup, TargetGroup, TaskContext, type SourceGrouping,
 } from '@weftotum/schema'
 
@@ -31,6 +31,11 @@ export class ApiClient {
   }
 
   me = {
+    /** Who you are: id (a keyed hash of your identifier), your own contact, role, mode, sign-in method */
+    get: () => this.call(MeView, 'GET', '/api/me'),
+    setDisplayName: (displayName: string | null) => this.call(OkSchema, 'PATCH', '/api/me', { displayName }),
+    /** Deletes the account and all its data on the server. The sign-in account is deleted separately. */
+    remove: () => this.call(OkSchema, 'DELETE', '/api/me'),
     /** The user's time zone, which agents use to resolve relative dates */
     setTimezone: (timezone: string) => this.call(OkSchema, 'PATCH', '/api/me', { timezone }),
     preferences: () => this.call(UserPreferences, 'GET', '/api/me/preferences'),
@@ -136,12 +141,29 @@ export class ApiClient {
     updateUser: (id: string, patch: { role?: 'user' | 'superuser'; disabled?: boolean }) => this.call(OkSchema, 'PATCH', `/api/admin/users/${id}`, patch),
     activity: () => this.call(AuditEventView.array(), 'GET', '/api/admin/activity'),
     connectors: () => this.call(ConnectorHealth.array(), 'GET', '/api/admin/connectors'),
+    invites: () => this.call(InviteView.array(), 'GET', '/api/admin/invites'),
+    /** Invite a tester by email or mobile number (with country code); only a keyed hash is stored */
+    invite: (identifier: string, label: string) => this.call(InviteView, 'POST', '/api/admin/invites', { identifier, label }),
+    revokeInvite: (id: string) => this.call(OkSchema, 'DELETE', `/api/admin/invites/${id}`),
   }
 }
 
 export class ApiError extends Error {
+  /** The machine code from a 401/403 body ({ error: "not_invited" }), when there is one */
+  readonly code: AccessCode | null
+  /** The server's human message, or the raw body */
+  readonly detail: string
   constructor(public readonly status: number, body: string) {
     super(`API ${status}: ${body}`)
+    let code: AccessCode | null = null, detail = body
+    try {
+      const j = JSON.parse(body) as { error?: unknown; message?: unknown }
+      const parsed = AccessCode.safeParse(j.error)
+      if (parsed.success) code = parsed.data
+      detail = typeof j.message === 'string' ? j.message : typeof j.error === 'string' ? j.error : body
+    } catch { /* not JSON */ }
+    this.code = code
+    this.detail = detail
   }
 }
 

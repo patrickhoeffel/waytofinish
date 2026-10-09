@@ -3,20 +3,26 @@ import { createDb, dbConfigFromEnv } from '@weftotum/db'
 import { MemoryVault, PostgresVault, googleConfigFromEnv, loadRootEnv } from '@weftotum/mcp'
 import { createApp } from './app'
 import { FirebaseVerifier, LocalVerifier } from './auth/verifier'
+import { planStartup } from './startup'
 
 loadRootEnv()
 const config = dbConfigFromEnv()
+
+// Decide before opening anything: an unsafe combination never gets as far as listening
+const plan = planStartup(process.env, config.mode)
+if (!plan.ok) {
+  console.error(plan.error)
+  process.exit(1)
+}
+for (const w of plan.warnings) console.warn(w)
+
 const { db } = await createDb(config)
 
 const masterKey = process.env.CREDENTIAL_MASTER_KEY
 const vault = masterKey ? new PostgresVault(db, masterKey) : new MemoryVault()
 if (!masterKey) console.warn('CREDENTIAL_MASTER_KEY unset: credentials will not persist')
 
-const firebaseProject = process.env.FIREBASE_PROJECT_ID
-const verifier = config.mode === 'pglite' || !firebaseProject ? new LocalVerifier() : new FirebaseVerifier(firebaseProject)
-if (verifier instanceof LocalVerifier && config.mode === 'postgres') {
-  console.warn('FIREBASE_PROJECT_ID unset: running with the local single-user identity. Do not expose this to a network.')
-}
+const verifier = plan.identity === 'firebase' && plan.firebaseProject ? new FirebaseVerifier(plan.firebaseProject) : new LocalVerifier()
 
 const corsOrigins = (process.env.CORS_ORIGINS ?? 'http://localhost:5173,http://localhost:5175').split(',')
 const app = createApp(
@@ -24,7 +30,8 @@ const app = createApp(
     db,
     vault,
     verifier,
-    superuserEmail: verifier instanceof LocalVerifier ? 'local@weftotum.local' : process.env.SUPERUSER_EMAIL,
+    accounts: plan.accounts,
+    superuserEmail: plan.accounts.superuserIdentifier,
     apiPublicUrl: process.env.API_PUBLIC_URL ?? `http://localhost:${process.env.API_PORT ?? 4017}`,
     webUrl: process.env.WEB_URL ?? 'http://localhost:5173',
     allowedReturnOrigins: corsOrigins,
@@ -32,7 +39,7 @@ const app = createApp(
   },
   { corsOrigins },
 )
-const port = Number(process.env.API_PORT ?? 4017)
-serve({ fetch: app.fetch, port }, () =>
-  console.log(`weftotum api (${config.mode}) listening on :${port}; google ${googleConfigFromEnv() ? 'configured' : 'not configured'}; anthropic ${process.env.ANTHROPIC_API_KEY ? 'key set' : 'no key'}`),
+const port = Number(process.env.API_PORT ?? process.env.PORT ?? 4017)
+serve({ fetch: app.fetch, port, hostname: plan.host }, () =>
+  console.log(`weftotum api (${config.mode}, ${plan.identity} identity${plan.identity === 'firebase' ? `, registration ${plan.accounts.registration}` : ''}) listening on ${plan.host}:${port}; google ${googleConfigFromEnv() ? 'configured' : 'not configured'}; anthropic ${process.env.ANTHROPIC_API_KEY ? 'key set' : 'no key'}`),
 )

@@ -3,9 +3,15 @@ import { usePreferences } from '../components/preferences'
 import { SendersSection, TagsSection } from './Triage'
 import { ProjectsPage } from './Projects'
 import { SetupPage } from './Setup'
+import { AccountSection } from './Account'
+import { ThemePicker } from '@weftotum/ui-web'
+import { ZonePicker } from '../components/ZonePicker'
+import { setZonePreference } from '../components/zone'
+import { ZONE_CHANGED } from '../components/account'
 
 /** The sections, in order. Each has its own address: /settings#tags and so on. */
 export const SETTINGS_SECTIONS = [
+  { id: 'account', label: 'Account', hint: 'Who you are' },
   { id: 'senders', label: 'Senders', hint: 'Who matters' },
   { id: 'tags', label: 'Tags', hint: 'Folders the classifier fills' },
   { id: 'projects', label: 'Projects', hint: 'What your tasks belong to' },
@@ -15,6 +21,7 @@ export const SETTINGS_SECTIONS = [
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]['id']
 
 const CONTENT: Record<SettingsSection, () => ReactNode> = {
+  account: () => <AccountSection />,
   senders: () => <SendersSection />,
   tags: () => <TagsSection />,
   projects: () => <ProjectsPage />,
@@ -32,7 +39,7 @@ const sectionFromHash = (): SettingsSection | null => {
  * where you are as you scroll.
  */
 export function SettingsPage() {
-  const [active, setActive] = useState<SettingsSection>(() => sectionFromHash() ?? 'senders')
+  const [active, setActive] = useState<SettingsSection>(() => sectionFromHash() ?? SETTINGS_SECTIONS[0].id)
   const refs = useRef<Partial<Record<SettingsSection, HTMLElement | null>>>({})
   // While a nav click is scrolling, the scroll spy keeps quiet so the highlight does not flicker
   const jumping = useRef(0)
@@ -118,6 +125,19 @@ function PreferencesSection() {
       <h2 id="preferences-heading">Preferences</h2>
       <p className="muted small">Saved to your account, so they apply on every device.</p>
       {error && <p className="alert small" role="alert">Could not save: {error}</p>}
+
+      <div className="card" role="group" aria-labelledby="settings-display">
+        <h3 id="settings-display">Display</h3>
+        <p className="muted small">These two are kept in this browser.</p>
+        <div className="pref-row">
+          <span className="pref-text"><span className="strong">Time zone</span><span className="muted small">Times are shown in this zone. Auto follows your device as you travel.</span></span>
+          <ZonePicker onChange={(pref) => { setZonePreference(pref); window.dispatchEvent(new Event(ZONE_CHANGED)) }} />
+        </div>
+        <div className="pref-row">
+          <span className="pref-text"><span className="strong">Theme</span><span className="muted small">Light, dark, muted, or follow the system.</span></span>
+          <ThemePicker />
+        </div>
+      </div>
 
       <div className="card" role="group" aria-labelledby="settings-tasks">
         <h3 id="settings-tasks">Tasks</h3>

@@ -1,5 +1,6 @@
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import type { Db } from '@weftotum/db'
+import { selfAddress } from './self'
 import { commitments, edges, mcpServers, nodes, users, type SenderView, type TagView, type Tier, type TierSource } from '@weftotum/schema'
 
 /**
@@ -201,7 +202,7 @@ export class Triage {
   async selfIdentity(): Promise<{ emails: Set<string>; name: string | null }> {
     const [u] = await this.db.select().from(users).where(eq(users.id, this.userId)).limit(1)
     const conns = await this.db.select({ label: mcpServers.label }).from(mcpServers).where(eq(mcpServers.userId, this.userId))
-    const emails = new Set([u?.email, ...conns.map((c) => c.label)].filter((e): e is string => !!e && e.includes('@')).map((e) => e.toLowerCase()))
+    const emails = new Set([await selfAddress(this.db, this.userId), ...conns.map((c) => c.label)].filter((e): e is string => !!e && e.includes('@')).map((e) => e.toLowerCase()))
     return { emails, name: u?.displayName?.trim().toLowerCase() || null }
   }
 

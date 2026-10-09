@@ -3,6 +3,7 @@ import type { Db } from '@weftotum/db'
 import { asGoogleAccount, catalogEntry, classify, isJoinProvider } from '@weftotum/mcp'
 import { Materials, type JoinProvider } from './materials'
 import { Projects } from './projects'
+import { selfAddress } from './self'
 import { AUTO_LINK, SUGGEST, isCalendarNotice, scoreLink, words as contextWords, type ScoreEvent, type ScoreMessage, type ScoreOptions } from './context'
 import {
   commitments,
@@ -769,7 +770,8 @@ export class Graph {
     const rejected = (messageId: string) => new Set(((ws.node(messageId)?.props ?? {}) as { rejectedEvents?: string[] }).rejectedEvents ?? [])
     const senderOf = (messageId: string) => ws.out(messageId, 'sent_by')[0] ?? null
     // Your own name and organisations (from your account emails) say nothing about which meeting
-    const [me] = await this.db.select({ email: users.email, name: users.displayName }).from(users).where(eq(users.id, this.userId)).limit(1)
+    const [me0] = await this.db.select({ name: users.displayName }).from(users).where(eq(users.id, this.userId)).limit(1)
+    const me = { email: await selfAddress(this.db, this.userId), name: me0?.name ?? null }
     const conns = await this.db.select({ label: mcpServers.label }).from(mcpServers).where(eq(mcpServers.userId, this.userId))
     const ownWords = new Set<string>()
     for (const e of [me?.email, ...conns.map((c) => c.label)]) {
@@ -1324,3 +1326,4 @@ export * from './triage'
 export * from './materials'
 export * from './projects'
 export * from './context'
+export * from './self'

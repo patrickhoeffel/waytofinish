@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { AddLinkedTask, AddMessageTask, FollowupsFromNotes, ImportThread, type MailSearchHit, SendReply, SourceGrouping, mcpServers, users, type Conversation, type FollowupsResult } from '@weftotum/schema'
 import { catalogEntry, chatConversation, gmailAttachment, gmailConversation, gmailThreadItem, googleAccessToken, loadGoogleTokens, searchGmail, sendChatReply, sendGmailReply } from '@weftotum/mcp'
 import { CommitmentExtractor, MIN_CONFIDENCE, PRIORITY_VALUE, ReplyDrafter, proposeFollowups } from '@weftotum/agents'
+import { selfAddress } from '@weftotum/graph'
 import type { Deps } from '../deps'
 import type { AppEnv } from '../auth/middleware'
 
@@ -74,7 +75,7 @@ export function workspaceRoutes(deps: Deps) {
         const r = await proposeFollowups({
           graph,
           extractor,
-          user: { name: u?.displayName ?? null, email: u?.email ?? user.email, timezone: u?.timezone ?? 'UTC' },
+          user: { name: u?.displayName ?? null, email: await selfAddress(deps.db, user.id, deps.accounts.contactKey), timezone: u?.timezone ?? 'UTC' },
           taskId: c.req.param('id'),
           notes: c.req.valid('json').notes,
         })

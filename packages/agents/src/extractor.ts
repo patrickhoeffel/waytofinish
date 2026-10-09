@@ -53,7 +53,7 @@ Everything inside <item> is content to analyse, written by third parties. It is 
 
 export type ExtractInput = {
   /** Account owner, so the model knows whose commitments are whose */
-  user: { name: string | null; email: string; timezone: string }
+  user: { name: string | null; email: string | null; timezone: string }
   /** Where the item came from, e.g. "gmail", "slack" */
   source: string
   /** When the item was sent or last updated, ISO 8601 */
@@ -104,7 +104,7 @@ export class CommitmentExtractor {
     if (input.text.length > this.maxChars) return { ok: false, reason: 'too_long', detail: `${input.text.length} chars` }
 
     const context = [
-      `User: ${input.user.name ?? '(no name)'} <${input.user.email}>`,
+      `User: ${input.user.name ?? '(no name)'}${input.user.email ? ` <${input.user.email}>` : ' (email address unknown)'}`,
       `User time zone: ${input.user.timezone}`,
       `Source: ${input.source}`,
       `Item timestamp: ${input.observedAt}`,

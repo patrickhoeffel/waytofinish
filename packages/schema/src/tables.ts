@@ -40,7 +40,17 @@ export const users = pgTable('users', {
   id: uuid('id').primaryKey().defaultRandom(),
   /** Firebase Auth uid in cloud mode. The single local user has the fixed uid "local". */
   authUid: text('auth_uid').notNull(),
-  email: text('email').notNull(),
+  /**
+   * Only the single local user has an email here (local@weftotum.local). Cloud users are never stored
+   * with their identifier in plain text: see identifierHash and contactEnc.
+   */
+  email: text('email'),
+  /** What the user signs in with: an email address or a mobile number */
+  identifierKind: text('identifier_kind').$type<'email' | 'phone'>(),
+  /** Hex HMAC-SHA256(USER_ID_PEPPER, "kind:identifier"); the id is derived from the same digest */
+  identifierHash: text('identifier_hash'),
+  /** The identifier, AES-256-GCM sealed with CREDENTIAL_MASTER_KEY, so the user can be shown who they are */
+  contactEnc: text('contact_enc'),
   role: userRoleEnum('role').notNull().default('user'),
   disabledAt: timestamp('disabled_at', { withTimezone: true }),
   displayName: text('display_name'),
@@ -48,7 +58,25 @@ export const users = pgTable('users', {
   /** UserPreferences: only the keys the user has changed; defaults fill the rest */
   preferences: jsonb('preferences').notNull().default({}),
   ...timestamps,
-}, (t) => [uniqueIndex('users_email_idx').on(t.email), uniqueIndex('users_auth_uid_idx').on(t.authUid)])
+}, (t) => [
+  uniqueIndex('users_email_idx').on(t.email),
+  uniqueIndex('users_auth_uid_idx').on(t.authUid),
+  uniqueIndex('users_identifier_hash_idx').on(t.identifierHash),
+])
+
+/**
+ * Who may register while REGISTRATION=invite. Only the keyed hash of the invited email or mobile
+ * number is kept, with a label the inviter types ("Sam"), never the identifier itself.
+ */
+export const invites = pgTable('invites', {
+  identifierHash: text('identifier_hash').primaryKey(),
+  kind: text('kind').$type<'email' | 'phone'>().notNull(),
+  label: text('label').notNull(),
+  invitedBy: uuid('invited_by').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  usedAt: timestamp('used_at', { withTimezone: true }),
+  usedBy: uuid('used_by').references(() => users.id, { onDelete: 'set null' }),
+})
 
 // ---- Connections: MCP servers the user has wired up on the setup page ----
 

@@ -1,6 +1,6 @@
 import { and, eq } from 'drizzle-orm'
 import type { Db } from '@weftotum/db'
-import { Graph } from '@weftotum/graph'
+import { Graph, selfAddress } from '@weftotum/graph'
 import { ADAPTERS, calendarEvents, dedupeEvents, chatViaRest, connect, gmailViaRest, googleAccessToken, googleProfileName, isPreviewGated, loadGoogleTokens, type CredentialVault, type FetchedItem } from '@weftotum/mcp'
 import { mcpServers, users, type SyncResult } from '@weftotum/schema'
 import type { CommitmentExtractor } from './extractor'
@@ -79,7 +79,7 @@ export async function syncConnection(o: {
 
   const graph = new Graph(o.db, o.userId)
   const classifier = o.triage === undefined ? new TriageClassifier({ model: defaultTriageModel() }) : o.triage
-  const ctx = { userId: u.id, user: { name: u.displayName, email: u.email, timezone: u.timezone }, graph, extractor: o.extractor, triage: classifier ? makeIngestTriage(o.db, o.userId, classifier) : undefined }
+  const ctx = { userId: u.id, user: { name: u.displayName, email: await selfAddress(o.db, u.id), timezone: u.timezone }, graph, extractor: o.extractor, triage: classifier ? makeIngestTriage(o.db, o.userId, classifier) : undefined }
   const result: SyncResult = { fetched: items.length, proposed: 0, duplicates: 0, skipped: 0, errors: [], via, ignored: 0 }
 
   // A few items at a time: fast enough for "Sync now", gentle on rate limits.
@@ -187,7 +187,7 @@ export async function syncCalendar(o: {
 export async function proposePrep(o: { db: Db; userId: string; graph: Graph; agent: Pick<MeetingPrepAgent, 'propose'>; errors: string[]; concurrency?: number }): Promise<number> {
   const [u] = await o.db.select().from(users).where(eq(users.id, o.userId)).limit(1)
   if (!u) return 0
-  const user = { name: u.displayName, email: u.email, timezone: u.timezone }
+  const user = { name: u.displayName, email: await selfAddress(o.db, u.id), timezone: u.timezone }
   const queue = await o.graph.meetingsNeedingPrep()
   let proposed = 0
   const worker = async () => {

@@ -411,3 +411,39 @@ body.resizing { cursor: col-resize; user-select: none; }
   .settings-nav .small { display: none; }
   .settings-section { scroll-margin-top: calc(var(--topbar-h, 58px) + 56px); }
 }
+
+/* Account: avatar menu in the top bar */
+.avatar-anchor { position: relative; display: inline-flex; }
+.avatar { width: 32px; height: 32px; padding: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 12.5px; font-weight: 700; letter-spacing: 0.02em; background: var(--highlight); color: var(--ink); border: 1px solid var(--line); }
+.avatar:hover, .avatar[aria-expanded='true'] { border-color: var(--accent); }
+.avatar:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.account-menu { top: 40px; min-width: 240px; max-width: min(320px, calc(100vw - 24px)); z-index: 40; }
+.account-menu a[role='menuitem'] { padding: 6px 10px; border-radius: 6px; color: var(--ink); text-decoration: none; }
+.account-menu [role='menuitem']:hover, .account-menu [role='menuitem']:focus-visible { background: var(--highlight); outline: none; }
+.account-head { display: flex; flex-direction: column; padding: 8px 10px 6px; border-bottom: 1px solid var(--line); margin-bottom: 4px; min-width: 0; }
+.menu-sep { height: 1px; background: var(--line); margin: 4px 0; }
+.account-note { padding: 6px 10px; }
+
+/* Dialogs */
+.modal-backdrop { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, 0.35); display: flex; align-items: flex-start; justify-content: center; padding: 10vh 16px 16px; }
+.modal { width: min(520px, 100%); max-height: 80vh; overflow: auto; margin: 0; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25); }
+.about-list { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 14px 0; align-items: center; }
+.about-list dt { color: var(--muted); font-size: 13px; }
+.about-list dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.user-id { font-size: 12.5px; }
+@media (max-width: 520px) { .about-list { grid-template-columns: minmax(0, 1fr); } .about-list dd { margin-bottom: 6px; } }
+
+/* Sign-in */
+.signin-tabs { display: flex; gap: 4px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
+.signin-tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; padding: 6px 10px; }
+.signin-tabs button.on { border-bottom-color: var(--accent); font-weight: 600; }
+.signin-form { display: flex; flex-direction: column; gap: 6px; }
+.signin-form input { width: 100%; }
+.signin-form .row { margin-top: 6px; }
+
+/* Settings › Account and Display */
+.pref-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 6px 0; }
+.pref-row select { max-width: 100%; }
+.danger-zone { border-color: var(--danger); }
+.danger-zone h3 { color: var(--danger); }
+.account-section input#account-name { min-width: 0; width: min(320px, 100%); }
