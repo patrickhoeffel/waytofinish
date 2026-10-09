@@ -396,3 +396,52 @@ test('Settings can turn off the delete confirmation', async ({ page }) => {
     await page.request.patch('/api/me/preferences', { data: { confirmDelete: true } })
   }
 })
+
+test('drag the calendar strip to pan it; a plain click still opens an event', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 800 })
+  const start = new Date(); start.setHours(13, 0, 0, 0)
+  const end = new Date(start.getTime() + 60 * 60_000)
+  await page.route(/\/api\/calendar\/events\?/, (route) => route.fulfill({
+    json: { connected: 1, errors: [], events: [{
+      id: 'evt-drag', taskId: null, title: 'Lunch and learn', start: start.toISOString(), end: end.toISOString(), allDay: false, location: null, url: null,
+      meetUrl: null, attendees: 1, response: 'accepted', calendar: { id: 'c', name: 'Shared', account: 'me@example.com', color: null, owned: false },
+    }] },
+  }))
+  await page.goto('/')
+  const strip = page.locator('.cal-scroll')
+  const event = page.locator('.cal-event', { hasText: 'Lunch and learn' })
+  await expect(event).toBeVisible()
+  const scrollLeft = () => strip.evaluate((el) => el.scrollLeft)
+  const box = (await strip.boundingBox())!
+  const y = box.y + box.height - 10
+
+  // Start mid-day: the strip opens scrolled to now, which may already be the end of the day
+  await strip.evaluate((el) => { el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2 })
+  // Drag left across empty space: the strip moves the other way, continuously
+  const before = await scrollLeft()
+  await page.mouse.move(box.x + box.width * 0.7, y)
+  await page.mouse.down()
+  for (let i = 1; i <= 10; i++) await page.mouse.move(box.x + box.width * 0.7 - i * 30, y)
+  await expect.poll(scrollLeft).toBeGreaterThan(before + 250)
+  await page.mouse.up()
+  // and back to the right
+  const mid = await scrollLeft()
+  await page.mouse.move(box.x + box.width * 0.3, y)
+  await page.mouse.down()
+  for (let i = 1; i <= 5; i++) await page.mouse.move(box.x + box.width * 0.3 + i * 30, y)
+  await page.mouse.up()
+  await expect.poll(scrollLeft).toBeLessThan(mid)
+
+  // A drag that starts on an event pans and does not open it
+  await event.scrollIntoViewIfNeeded()
+  const eb = (await event.boundingBox())!
+  await page.mouse.move(eb.x + 10, eb.y + eb.height / 2)
+  await page.mouse.down()
+  for (let i = 1; i <= 6; i++) await page.mouse.move(eb.x + 10 - i * 20, eb.y + eb.height / 2)
+  await page.mouse.up()
+  await expect(page.locator('.cal-pop')).toHaveCount(0)
+
+  // A plain click still does
+  await event.click()
+  await expect(page.locator('.cal-pop')).toContainText('Lunch and learn')
+})

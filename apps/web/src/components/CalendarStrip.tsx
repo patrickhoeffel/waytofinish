@@ -4,6 +4,7 @@ import { Link } from 'react-router'
 import { api } from '../api'
 import { Icon } from './Icon'
 import { Segmented } from './Segmented'
+import { useDragScroll } from './dragScroll'
 
 import { addDays, periodOf, type Zoom } from './period'
 import { atDate, fmt, hourOf, zoneAbbr } from './zone'
@@ -48,6 +49,9 @@ export function CalendarStrip({ tasks, onSelectTask, onOpenMeeting, version, zoo
   const [open, setOpen] = useState<CalendarEvent | null>(null)
   const [collapsed, setCollapsed] = useState(() => { try { return localStorage.getItem('weftotum.calhidden') === '1' } catch { return false } })
   const scroller = useRef<HTMLDivElement>(null)
+
+  // Grab the strip and drag to pan through the day or week
+  useDragScroll(scroller, !collapsed)
 
   const { from, to, days } = periodOf(zoom, anchor)
   const px = PX_PER_HOUR[zoom]

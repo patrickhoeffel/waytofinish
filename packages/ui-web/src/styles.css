@@ -153,7 +153,10 @@ blockquote { margin: 8px 0 0; padding-left: 10px; border-left: 2px solid var(--r
 .calstrip { position: relative; border-bottom: 1px solid var(--rule); background: var(--surface); }
 .cal-head { display: flex; align-items: center; gap: 10px; padding: 6px 16px; flex-wrap: wrap; }
 .cal-head .icon { font-size: 16px; line-height: 1; }
-.cal-scroll { overflow-x: auto; overflow-y: hidden; padding: 0 16px 6px; scrollbar-width: thin; }
+.cal-scroll { overflow-x: auto; overflow-y: hidden; padding: 0 16px 6px; scrollbar-width: thin; cursor: grab; }
+/* Panning: no text selection, and the grab cursor wins over the buttons underneath */
+.cal-scroll.dragging, .cal-scroll.dragging * { cursor: grabbing !important; user-select: none; }
+.cal-scroll button { cursor: pointer; }
 .cal-canvas { position: relative; }
 .tick { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--line); }
 .tick.day { border-left-color: var(--rule); }
