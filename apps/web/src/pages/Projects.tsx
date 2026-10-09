@@ -27,7 +27,7 @@ export function ProjectsPage() {
   const onError = (e: unknown) => setError(projectErr(e))
   return (
     <div className="projects-page">
-      <h2>Projects</h2>
+      <h2 id="projects-heading">Projects</h2>
       <p className="muted small">
         The projects, clients, deals and teams your tasks belong to. Describe what belongs in each and the agents follow it when they file
         new tasks from mail, chat and meeting notes. You can also put any task in a project from its Edit form.

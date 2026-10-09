@@ -45,14 +45,14 @@ export function SetupPage() {
     const q = new URLSearchParams(window.location.search)
     if (q.get('connected')) setNotice({ kind: 'ok', text: 'Connected.' })
     if (q.get('oauth_error')) setNotice({ kind: 'err', text: q.get('oauth_error')! })
-    if (q.has('connected') || q.has('oauth_error')) window.history.replaceState(null, '', window.location.pathname)
+    if (q.has('connected') || q.has('oauth_error')) window.history.replaceState(null, '', window.location.pathname + window.location.hash)
   }, [])
 
   const isGoogle = (c: CatalogEntry) => c.auth === 'google' || c.slug === 'gmail' || c.slug.startsWith('google-')
   const google = catalog.filter(isGoogle)
   const others = catalog.filter((c) => !isGoogle(c))
   const entry = others.find((c) => c.slug === slug)
-  const returnTo = `${window.location.origin}/setup`
+  const returnTo = `${window.location.origin}/settings#setup`
 
   async function run(key: string, f: () => Promise<void>) {
     if (isBusy(key)) return
@@ -111,8 +111,8 @@ export function SetupPage() {
   }
 
   return (
-    <section aria-labelledby="setup-heading">
-      <h2 id="setup-heading">Connections</h2>
+    <div className="setup-section">
+      <h2 id="setup-heading">Setup <span className="muted small">Connections</span></h2>
       <p className="muted">Every connection is an MCP server. Credentials are stored encrypted and never leave your account.</p>
 
       <div className="card">
@@ -194,7 +194,7 @@ export function SetupPage() {
         ))}
       </ul>
       {servers.length === 0 && <p className="muted">No connections yet.</p>}
-    </section>
+    </div>
   )
 }
 
@@ -208,7 +208,7 @@ function Server(p: { s: McpServerView; entry: CatalogEntry | undefined; busy: bo
     <li className="card">
       <div className="row" style={{ flexWrap: 'wrap' }}>
         <ConnectorIcon slug={s.catalogSlug} />
-        <div style={{ flex: 1, minWidth: 200 }}>
+        <div style={{ flex: 1, minWidth: 200, overflowWrap: 'anywhere' }}>
           <strong>{s.label}</strong>
           <div className="muted">
             {p.entry?.name ?? 'Custom'} · {s.lastSyncedAt ? `synced ${fmtWhen(s.lastSyncedAt)}` : 'never synced'}
@@ -228,7 +228,7 @@ function Server(p: { s: McpServerView; entry: CatalogEntry | undefined; busy: bo
           <ul style={{ marginTop: 8 }}>
             {s.advertisedTools.map((t) => (
               <li key={t.name} className="row" style={{ padding: '4px 0' }}>
-                <code style={{ flex: 1 }} title={t.description}>{t.name}</code>
+                <code style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }} title={t.description}>{t.name}</code>
                 <select aria-label={`Policy for ${t.name}`} defaultValue="ask" onChange={(e) => setPolicy(t.name, e.target.value as ToolPolicy)}>
                   <option value="ask">Ask me first</option>
                   <option value="autonomous">Allow on its own</option>

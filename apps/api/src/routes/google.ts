@@ -70,7 +70,7 @@ export function googleRoutes(deps: Deps) {
 /** Google redirects the browser here. Outside the auth gate; `state` ties it back to the flow. */
 export function googleCallbackRoutes(deps: Deps) {
   const redirectUri = `${deps.apiPublicUrl}/api/setup/google/callback`
-  const fallback = `${deps.webUrl}/setup`
+  const fallback = `${deps.webUrl}/settings#setup`
   const back = (base: string, params: Record<string, string>) => {
     const u = new URL(base)
     for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v)

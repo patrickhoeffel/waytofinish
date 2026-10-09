@@ -105,7 +105,7 @@ export function CalendarStrip({ tasks, onSelectTask, onOpenMeeting, version, zoo
         <span className="spacer" />
         {data?.errors.map((e) => <span key={e.account} className="small alert truncate" title={e.error}>{e.account ? `${e.account}: ` : ''}{e.error}</span>)}
         {!data && <span className="small muted" role="status">Loading calendar…</span>}
-        {data && data.connected === 0 && <Link className="small" to="/setup">Connect Google Calendar</Link>}
+        {data && data.connected === 0 && <Link className="small" to="/settings#setup">Connect Google Calendar</Link>}
       </div>
 
       {!collapsed && (

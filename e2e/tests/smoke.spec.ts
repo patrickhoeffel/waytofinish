@@ -109,7 +109,7 @@ test('workspace shows the selected task and switches groupings', async ({ page }
 })
 
 test('setup page lists the connector catalog', async ({ page }) => {
-  await page.goto('/setup')
+  await page.goto('/settings#setup')
   await expect(page.getByRole('heading', { name: 'Connections' })).toBeVisible()
   await expect(page.getByText('Sign in with Google').first()).toBeVisible()
   await expect(page.getByText('Gmail', { exact: true })).toBeVisible()
@@ -190,9 +190,10 @@ test('sources can be grouped by tags', async ({ page }) => {
   await expect(page.getByRole('radiogroup', { name: 'Group sources by' }).getByRole('radio', { name: 'Tags' })).toHaveAttribute('aria-checked', 'true')
 })
 
-test('senders page offers review filters, Classify now and tags', async ({ page }) => {
+test('senders section offers review filters, Classify now and tags', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('link', { name: 'Senders' }).click()
+  await page.getByRole('link', { name: 'Settings', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('link', { name: /Senders/ }).click()
   await expect(page.getByRole('heading', { name: 'Senders' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Classify now' })).toBeVisible()
   await expect(page.getByRole('radiogroup', { name: 'Show senders' })).toBeVisible()
@@ -227,7 +228,7 @@ test('add a tag from the Tags view', async ({ page }) => {
   await page.getByLabel('New tag name').fill(name)
   await page.getByRole('button', { name: 'Add tag' }).click()
   await expect(page.locator('.col-sources').getByText(name, { exact: true })).toBeVisible()
-  await expect(page.getByRole('link', { name: 'Manage tags' })).toHaveAttribute('href', '/triage#tags')
+  await expect(page.getByRole('link', { name: 'Manage tags' })).toHaveAttribute('href', '/settings#tags')
 })
 
 test('meeting materials, a reading checklist and a Teams join link', async ({ page }) => {
@@ -384,7 +385,7 @@ test('Settings can turn off the delete confirmation', async ({ page }) => {
   await expect(page.getByRole('switch', { name: /Confirm before deleting/ })).not.toBeChecked()
 
   try {
-    await page.getByRole('link', { name: 'Tasks' }).click()
+    await page.getByRole('link', { name: 'Tasks', exact: true }).click()
     const title = `Throwaway ${Date.now()}`
     await page.getByLabel('New commitment').fill(title)
     await page.getByRole('button', { name: 'Add' }).click()
@@ -448,7 +449,7 @@ test('drag the calendar strip to pan it; a plain click still opens an event', as
 
 test('define a project, describe it, and put a task in it', async ({ page }) => {
   const name = `Board ${Date.now()}`
-  await page.goto('/projects')
+  await page.goto('/settings#projects')
   await page.getByLabel('New project name').fill(name)
   await page.getByLabel('What belongs in this project').fill('Agendas, monthly reports and minutes')
   await page.getByRole('button', { name: 'Add project' }).click()
@@ -459,7 +460,7 @@ test('define a project, describe it, and put a task in it', async ({ page }) => 
   await page.getByRole('button', { name: 'Add project' }).click()
   await expect(page.getByRole('alert')).toContainText('already have a project')
 
-  await page.getByRole('link', { name: 'Tasks' }).click()
+  await page.getByRole('link', { name: 'Tasks', exact: true }).click()
   const title = `Read the reports ${Date.now()}`
   await page.getByLabel('New commitment').fill(title)
   await page.getByRole('button', { name: 'Add' }).click()
@@ -469,13 +470,43 @@ test('define a project, describe it, and put a task in it', async ({ page }) => 
   await expect(page.locator('.task', { hasText: title }).locator('.badge.project')).toHaveText(name)
 
   // It counts on the Projects page, and deleting the project keeps the task
-  await page.getByRole('link', { name: 'Projects' }).click()
+  await page.goto('/settings#projects')
   const row = page.locator('.project-row', { has: page.getByLabel(`Rename ${name}`) })
   await expect(row).toContainText('1 open')
   await row.getByRole('button', { name: `Delete ${name}` }).click()
   await row.getByRole('button', { name: 'Delete project' }).click()
   await expect(page.getByLabel(`Rename ${name}`)).toHaveCount(0)
-  await page.getByRole('link', { name: 'Tasks' }).click()
+  await page.getByRole('link', { name: 'Tasks', exact: true }).click()
   await expect(page.locator('.task', { hasText: title })).toBeVisible()
   await expect(page.locator('.task', { hasText: title }).locator('.badge.project')).toHaveCount(0)
+})
+
+test('Settings is one page; the section nav jumps to each section and old addresses redirect', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/')
+  // The top bar has only Tasks and Settings
+  const top = page.locator('nav.topbar')
+  for (const gone of ['Senders', 'Projects', 'Setup']) await expect(top.getByRole('link', { name: gone, exact: true })).toHaveCount(0)
+  await top.getByRole('link', { name: 'Settings', exact: true }).click()
+  const nav = page.getByRole('navigation', { name: 'Settings sections' })
+  const sections = ['Senders', 'Tags', 'Projects', 'Preferences', 'Setup']
+  await expect(nav.getByRole('link')).toHaveText(sections.map((s) => new RegExp(`^${s}`)))
+  for (const name of ['Setup', 'Tags', 'Preferences', 'Projects', 'Senders']) {
+    await nav.getByRole('link', { name: new RegExp(`^${name}`) }).click()
+    const id = name.toLowerCase()
+    await expect(page).toHaveURL(new RegExp(`/settings#${id}$`))
+    await expect(nav.getByRole('link', { name: new RegExp(`^${name}`) })).toHaveAttribute('aria-current', 'true')
+    // The section's heading is at the top of the window, under the sticky top bar
+    await expect.poll(() => page.locator(`#${id}-heading`).evaluate((el) => Math.round(el.getBoundingClientRect().top))).toBeLessThan(140)
+    await expect.poll(() => page.locator(`#${id}-heading`).evaluate((el) => Math.round(el.getBoundingClientRect().top))).toBeGreaterThan(40)
+  }
+  // Old addresses land on their section, keeping a sign-in result in the query
+  await page.goto('/setup?oauth_error=Denied')
+  await expect(page).toHaveURL(/\/settings#setup$/)
+  await expect(page.getByText('Denied')).toBeVisible()
+  await page.goto('/triage#tags')
+  await expect(page).toHaveURL(/\/settings#tags$/)
+  await page.goto('/projects')
+  await expect(page).toHaveURL(/\/settings#projects$/)
+  await expect(nav.getByRole('link', { name: /^Projects/ })).toHaveAttribute('aria-current', 'true')
 })

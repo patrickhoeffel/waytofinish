@@ -21,24 +21,21 @@ const errText = (e: unknown) => {
 const SOURCE_WORDS: Record<string, string> = { rule: 'by rule', history: 'from your history', model: 'suggested by the classifier', user: 'set by you' }
 
 
+/** Tells the Tags section to reload (Classify now can create tags) */
+const TAGS_CHANGED = 'weftotum:tags-changed'
+
 /**
  * Senders review: who matters (Important), who sometimes does (Sometimes, judged per message), and
- * who doesn't (Ignore: not sent to the extractor). New senders come first. Plus the tag folders.
+ * who doesn't (Ignore: not sent to the extractor). New senders come first.
  */
-export function TriagePage() {
+export function SendersSection() {
   const [senders, setSenders] = useState<SenderView[] | null>(null)
-  const [tags, setTags] = useState<TagView[] | null>(null)
-  const [newDesc, setNewDesc] = useState('')
-  const [retagging, setRetagging] = useState(false)
-  const [retagNote, setRetagNote] = useState<string | null>(null)
   const [filter, setFilter] = useState<Filter>('unreviewed')
   const [error, setError] = useState<string | null>(null)
   const [run, setRun] = useState<{ busy: boolean; result: TriageRunResult | null; error: string | null }>({ busy: false, result: null, error: null })
-  const [newTag, setNewTag] = useState('')
 
   const load = () => {
     api.triage.senders().then((s) => { setSenders(s); setError(null) }, (e) => { setSenders([]); setError(errText(e)) })
-    api.triage.tags().then((t) => { setTags(t); if (window.location.hash === '#tags') setTimeout(() => document.getElementById('tags')?.scrollIntoView(), 0) }, () => setTags([]))
   }
   useEffect(load, [])
 
@@ -55,13 +52,13 @@ export function TriagePage() {
 
   const classify = async () => {
     setRun({ busy: true, result: null, error: null })
-    try { const result = await api.triage.run(); setRun({ busy: false, result, error: null }); load() } catch (e) { setRun({ busy: false, result: null, error: errText(e) }) }
+    try { const result = await api.triage.run(); setRun({ busy: false, result, error: null }); load(); window.dispatchEvent(new Event(TAGS_CHANGED)) } catch (e) { setRun({ busy: false, result: null, error: errText(e) }) }
   }
 
   return (
-    <section aria-labelledby="triage-heading" className="triage-page">
+    <div className="triage-page">
       <div className="row between wrap">
-        <h2 id="triage-heading">Senders</h2>
+        <h2 id="senders-heading">Senders</h2>
         <button className="primary" onClick={() => void classify()} disabled={run.busy}>{run.busy ? 'Classifying…' : 'Classify now'}</button>
       </div>
       <p className="muted">
@@ -114,7 +111,30 @@ export function TriagePage() {
         ))}
       </ul>
 
-      <h3 id="tags" style={{ marginTop: 32, scrollMarginTop: 72 }}>Tags</h3>
+    </div>
+  )
+}
+
+/**
+ * Tags: folders the classifier fills. Describe what belongs in each and the classifier follows it.
+ */
+export function TagsSection() {
+  const [tags, setTags] = useState<TagView[] | null>(null)
+  const [newTag, setNewTag] = useState('')
+  const [newDesc, setNewDesc] = useState('')
+  const [retagging, setRetagging] = useState(false)
+  const [retagNote, setRetagNote] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const load = () => { api.triage.tags().then(setTags, (e) => { setTags([]); setError(errText(e)) }) }
+  useEffect(() => {
+    load()
+    window.addEventListener(TAGS_CHANGED, load)
+    return () => window.removeEventListener(TAGS_CHANGED, load)
+  }, [])
+  return (
+    <div className="tags-section">
+      <h2 id="tags-heading">Tags</h2>
+      {error && <p className="muted alert" role="alert">{error}</p>}
       <p className="muted">
         Folders the classifier fills from each message's source, sender, time and content. Describe what belongs in a tag and the
         classifier follows it. New mail uses descriptions right away; <strong>Re-tag recent mail</strong> applies them to your last 200 messages
@@ -135,7 +155,7 @@ export function TriagePage() {
         {tags?.map((t) => <TagRow key={t.id} t={t} onChanged={load} onError={(e) => setError(errText(e))} />)}
         {tags?.length === 0 && <li className="muted small">No tags yet. Classify now creates the default set.</li>}
       </ul>
-    </section>
+    </div>
   )
 }
 

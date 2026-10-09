@@ -24,7 +24,7 @@ explicit trust policy.
 ## Packages
 
 ```
-apps/web         Vite + React. Tasks (home) and Setup pages.
+apps/web         Vite + React. Tasks (home) and one Settings page.
 apps/admin       Vite + React, web only, superuser only. Users, activity, connector fleet. Links out to CI and deploys.
 apps/mobile      Expo + React Native. Same ApiClient and contracts as web.
 apps/desktop     Electron. cloud mode loads the hosted web app; local mode runs the API in-process on PGlite.
@@ -178,10 +178,10 @@ period. The API returns up to 1000 open and 1000 completed tasks, so the search 
 A project is a `project` node, and tasks join it with `part_of`. A task belongs to at most one project.
 Project props record who defined it (`definedBy: user | agent`), plus a description and a color.
 
-- **Yours.** You create them on the Projects page or under Sources › Project. You give each a name, a
+- **Yours.** You create them in Settings › Projects or under Sources › Project. You give each a name, a
   description of what belongs in it, and a color. Names are unique regardless of case.
 - **Agents'.** When the extractor names a project that doesn't exist, `Projects.fileTask` starts one
-  marked `agent`. The Projects page lists these under "Started by agents". There you can keep one,
+  marked `agent`. Settings › Projects lists these under "Started by agents". There you can keep one,
   which makes it yours. Editing or describing it does the same. You can also merge it into one of
   yours, which moves its tasks, or delete it. Its tasks stay without a project.
 - **Creating a project with an agent project's name** adopts that project along with its tasks.
@@ -196,13 +196,31 @@ Project props record who defined it (`definedBy: user | agent`), plus a descript
 Routes: `GET/POST /api/projects`, `PATCH/DELETE /api/projects/:id` and `POST /api/projects/:id/merge`.
 All of them are audited.
 
-## Settings
+## The Settings page
+
+Everything you configure is on one page, `/settings`. Its left-hand nav jumps straight to each section,
+and each section has its own address:
+
+| Section | Address | What it holds |
+| --- | --- | --- |
+| Senders | `/settings#senders` | Sender tiers and Classify now |
+| Tags | `/settings#tags` | Tags, their descriptions, and Re-tag recent mail |
+| Projects | `/settings#projects` | Your projects and the ones agents started |
+| Preferences | `/settings#preferences` | Personal settings (see below) |
+| Setup | `/settings#setup` | Connections |
+
+The nav highlights the section you are in as you scroll. On a phone it becomes a strip of tabs under
+the top bar. The old addresses `/triage`, `/triage#tags`, `/projects` and `/setup` redirect to their
+sections and keep the query string, so a connection's sign-in can still return `?connected=` or
+`?oauth_error=`. Sign-in flows now return to `/settings#setup`.
+
+## Preferences
 
 Personal preferences live on the user record (`users.preferences`, jsonb) so they follow the user
 across devices. The contract is `UserPreferences` in the schema package: each preference has a default
 there, only changed keys are stored, and a stored value that no longer validates falls back to its
 default. `GET /api/me/preferences` returns the full set, and `PATCH` takes a partial set, rejecting
-unknown keys. Changes are audited. The web app loads them once into a context, and the Settings page
+unknown keys. Changes are audited. The web app loads them once into a context, and Settings › Preferences
 edits them.
 
 | Preference | Default | Effect |
@@ -211,7 +229,7 @@ edits them.
 | `agentProjects` | on | Off: agents file tasks only into projects that already exist and never start new ones |
 
 To add one, give it a field and a default in `UserPreferences` and `DEFAULT_PREFERENCES`, then add a
-row to the Settings page.
+row to Settings › Preferences.
 
 ## Themes
 
@@ -265,7 +283,7 @@ The MCP SDK drives the authorization spec end to end; `WeftotumOAuthProvider` in
 supplies storage. Client registration and tokens live in the credential vault per user and server.
 The PKCE verifier and discovery results live in `oauth_flows` for the ten minutes a flow may take.
 
-1. Setup page calls `POST /api/setup/servers/:id/authorize` with a `returnTo` on an allowed origin.
+1. Settings › Setup calls `POST /api/setup/servers/:id/authorize` with a `returnTo` on an allowed origin.
 2. The API runs discovery (protected resource metadata, then authorization server metadata), registers
    the client dynamically if needed, builds the PKCE challenge, and returns the authorization URL.
 3. The browser goes there, signs in, and is redirected to `GET /api/setup/oauth/callback?code&state`.

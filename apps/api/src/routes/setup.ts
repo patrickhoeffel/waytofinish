@@ -111,7 +111,7 @@ export function setupRoutes(deps: Deps) {
  */
 export function oauthCallbackRoutes(deps: Deps) {
   const redirectUrl = `${deps.apiPublicUrl}/api/setup/oauth/callback`
-  const fallback = `${deps.webUrl}/setup`
+  const fallback = `${deps.webUrl}/settings#setup`
   const back = (base: string, params: Record<string, string>) => {
     const u = new URL(base)
     for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v)

@@ -377,7 +377,37 @@ body.resizing { cursor: col-resize; user-select: none; }
 .project-row .project-actions { grid-area: actions; justify-content: flex-end; gap: 6px; }
 .project-row .project-desc { grid-area: desc; min-width: 0; font-size: 13px; }
 @media (max-width: 760px) {
-  .project-row { grid-template-columns: 1fr auto; grid-template-areas: "name counts" "swatches actions" "desc desc"; }
+  .project-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name name" "swatches counts" "actions actions" "desc desc"; }
+  .project-row .project-actions { justify-content: flex-start; }
 }
 .new-project-compact { display: flex; flex-direction: column; gap: 6px; }
 .new-project-compact input { flex: 1; min-width: 0; }
+
+/* Settings: one page, a left-hand section nav that stays put, sections below each other */
+.shell.wide { max-width: 1180px; }
+.settings-layout { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 32px; align-items: start; }
+/* Not the generic nav bar style */
+.settings-nav { position: sticky; top: calc(var(--topbar-h, 58px) + 16px); display: block; margin: 0; padding: 0; border: 0; }
+.settings-title { font-size: 18px; margin: 0 0 10px; }
+.settings-nav ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.settings-nav a { display: flex; flex-direction: column; padding: 6px 10px; border-radius: 6px; border-left: 3px solid transparent; color: var(--ink); text-decoration: none; }
+.settings-nav a:hover { background: var(--highlight); }
+.settings-nav a.on { background: var(--highlight); border-left-color: var(--accent); }
+.settings-nav a:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.settings-sections { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.settings-section { scroll-margin-top: calc(var(--topbar-h, 58px) + 14px); padding: 4px 0 28px; border-bottom: 1px solid var(--line); }
+.settings-section:last-child { border-bottom: 0; min-height: calc(100vh - 120px); }
+.settings-section:focus { outline: none; }
+.settings-section h2 { margin-top: 0; }
+.settings-section .triage-page, .settings-section .projects-page, .settings-section .settings { max-width: none; }
+@media (max-width: 760px) {
+  .settings-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  /* Phone: the nav becomes a strip of tabs that stays under the top bar */
+  .settings-nav { top: var(--topbar-h, 58px); z-index: 20; background: var(--bg); padding: 6px 0; border-bottom: 1px solid var(--line); margin: 0 -16px; padding-left: 16px; padding-right: 16px; }
+  .settings-title { display: none; }
+  .settings-nav ul { flex-direction: row; overflow-x: auto; gap: 4px; }
+  .settings-nav a { border-left: 0; border-bottom: 2px solid transparent; white-space: nowrap; }
+  .settings-nav a.on { border-bottom-color: var(--accent); }
+  .settings-nav .small { display: none; }
+  .settings-section { scroll-margin-top: calc(var(--topbar-h, 58px) + 56px); }
+}

@@ -220,7 +220,7 @@ function NewTag({ onCreated }: { onCreated: () => void }) {
       )}
       <div className="row between small">
         <span className="muted">Describe a tag and the classifier files mail into it.</span>
-        <Link to="/triage#tags" className="small">Manage tags</Link>
+        <Link to="/settings#tags" className="small">Manage tags</Link>
       </div>
       {error && <p className="small alert" role="alert">{error}</p>}
     </div>
@@ -235,7 +235,7 @@ function NewProject({ onCreated }: { onCreated: () => void }) {
       <NewProjectForm compact onCreated={() => { setError(null); onCreated() }} onError={(e) => setError(projectErr(e))} />
       <div className="row between small">
         <span className="muted">Describe a project and the agents file tasks into it.</span>
-        <Link to="/projects" className="small">Manage projects</Link>
+        <Link to="/settings#projects" className="small">Manage projects</Link>
       </div>
       {error && <p className="small alert" role="alert">{error}</p>}
     </div>
