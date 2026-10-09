@@ -1,7 +1,7 @@
 import type { Db } from '@weftotum/db'
 import { Graph } from '@weftotum/graph'
 import type { CredentialVault, GoogleConfig } from '@weftotum/mcp'
-import type { CommitmentExtractor, MeetingPrepAgent, ReplyDrafter, TriageClassifier } from '@weftotum/agents'
+import type { ChatAgent, CommitmentExtractor, MeetingPrepAgent, ReplyDrafter, TriageClassifier } from '@weftotum/agents'
 import { auditEvents } from '@weftotum/schema'
 import type { TokenVerifier } from './auth/verifier'
 
@@ -23,12 +23,16 @@ export type Deps = {
   /** Injected in tests; otherwise built per request (with the model when credentials exist) */
   triage?: TriageClassifier | undefined
   prepAgent?: Pick<MeetingPrepAgent, 'propose'> | undefined
+  /** Injected in tests; otherwise one ChatAgent built from env on first use */
+  chat?: Pick<ChatAgent, 'turn'> | undefined
+  /** Chat messages per user per window (default 40 an hour) */
+  chatLimit?: { max: number; windowMs: number } | undefined
   graphFor: (userId: string) => Graph
   audit: (userId: string | null, actor: string, event: string, target?: string, detail?: Record<string, unknown>) => Promise<void>
 }
 
 export type BaseDeps = Pick<Deps, 'db' | 'vault' | 'verifier' | 'superuserEmail'> &
-  Partial<Pick<Deps, 'apiPublicUrl' | 'webUrl' | 'allowedReturnOrigins' | 'google' | 'extractor' | 'drafter' | 'triage' | 'prepAgent'>>
+  Partial<Pick<Deps, 'apiPublicUrl' | 'webUrl' | 'allowedReturnOrigins' | 'google' | 'extractor' | 'drafter' | 'triage' | 'prepAgent' | 'chat' | 'chatLimit'>>
 
 export function makeDeps(base: BaseDeps): Deps {
   const webUrl = (base.webUrl ?? 'http://localhost:5173').replace(/\/$/, '')

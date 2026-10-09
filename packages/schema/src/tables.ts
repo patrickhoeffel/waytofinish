@@ -262,4 +262,36 @@ export const auditEvents = pgTable('audit_events', {
   at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [index('audit_events_at_idx').on(t.at), index('audit_events_user_idx').on(t.userId, t.at)])
 
+// ---- Chat: the assistant in the right-hand column ----
+
+export const chatRoleEnum = pgEnum('chat_role', ['user', 'assistant'])
+
+export const chatThreads = pgTable('chat_threads', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  title: text('title').notNull().default('New chat'),
+  ...timestamps,
+}, (t) => [index('chat_threads_user_idx').on(t.userId, t.updatedAt)])
+
+export const chatMessages = pgTable('chat_messages', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  threadId: uuid('thread_id').notNull().references(() => chatThreads.id, { onDelete: 'cascade' }),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  role: chatRoleEnum('role').notNull(),
+  content: text('content').notNull(),
+  /** Stopped by moderation (a user message), or replaced by the refusal (an assistant message). Never sent to the model again. */
+  blocked: boolean('blocked').notNull().default(false),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index('chat_messages_thread_idx').on(t.threadId, t.createdAt)])
+
+/** Things the assistant was asked to remember across chats. Listed in its context on every turn. */
+export const chatMemories = pgTable('chat_memories', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  content: text('content').notNull(),
+  /** The chat it came from, if that chat still exists */
+  threadId: uuid('thread_id').references(() => chatThreads.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index('chat_memories_user_idx').on(t.userId, t.createdAt)])
+
 export const schemaVersion = sql`1`

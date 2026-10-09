@@ -25,7 +25,7 @@ export function HomePage() {
   const [completed, setCompleted] = useState<CommitmentView[]>([])
   const [version, setVersion] = useState(0)
   const [sourceGrouping, setSourceGrouping] = useState<SourceGrouping>(() => remembered('weftotum.sources', 'system', ['system', 'sender', 'project', 'tag']))
-  const [mode, setMode] = useState<WorkspaceMode>(() => remembered('weftotum.workspace', 'task', ['task', 'system', 'sender', 'project']))
+  const [mode, setMode] = useState<WorkspaceMode>(() => remembered('weftotum.workspace', 'task', ['task', 'system', 'sender', 'project', 'chat']))
   const [filter, setFilter] = useState<SourceFilter>(null)
   const [taskId, setTaskId] = useState<string | null>(null)
   const [messageId, setMessageId] = useState<string | null>(null)
@@ -63,20 +63,29 @@ export function HomePage() {
       .then((pairs) => setUrls((u) => ({ ...u, ...Object.fromEntries(pairs) })))
   }, [tasks])
 
-  const selectTask = (id: string) => { setTaskId(id); setMessageId(null); setMode('task'); remember('weftotum.workspace', 'task'); setTab('workspace') }
+  /**
+   * Selecting a task shows it in the Workspace, except while you are chatting: then the chat stays and
+   * offers "Back to task". show: true always switches (actions that need the task view, like Reply).
+   */
+  const selectTask = (id: string, o: { show?: boolean } = {}) => {
+    setTaskId(id); setMessageId(null)
+    if (mode === 'chat' && !o.show) return
+    setMode('task'); remember('weftotum.workspace', 'task'); setTab('workspace')
+  }
   // From the calendar strip: the meeting is selected (its card fills the Workspace) and brought into
   // view in the task list, with its prep and follow-ups open, so more can be added from its rail
   const [reveal, setReveal] = useState<{ id: string; nonce: number } | null>(null)
   const openMeeting = (id: string) => {
     if (filter && !filter.taskIds.includes(id)) setFilter(null)
-    setTaskId(id); setMessageId(null); setMode('task'); remember('weftotum.workspace', 'task')
+    setTaskId(id); setMessageId(null)
+    if (mode !== 'chat') { setMode('task'); remember('weftotum.workspace', 'task') }
     setTab('tasks')
     setReveal({ id, nonce: Date.now() })
   }
   const selectMessage = (id: string) => { setMessageId(id); setTaskId(null); setMode('task'); setTab('workspace') }
 
   const onDisposition = async (t: CommitmentView, d: Disposition) => {
-    selectTask(t.id)
+    selectTask(t.id, { show: true })
     if (d === 'begin') {
       if (t.status !== 'in_progress') await api.commitments.update(t.id, { status: 'in_progress' })
       setPomodoro({ taskId: t.id, phase: 'focus', endsAt: Date.now() + 25 * 60_000, paused: null })

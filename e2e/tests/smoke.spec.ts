@@ -458,7 +458,7 @@ test('define a project, describe it, and put a task in it', async ({ page }) => 
   // The same name again is refused
   await page.getByLabel('New project name').fill(name.toLowerCase())
   await page.getByRole('button', { name: 'Add project' }).click()
-  await expect(page.getByRole('alert')).toContainText('already have a project')
+  await expect(page.locator('#projects').getByRole('alert')).toContainText('already have a project')
 
   await page.getByRole('link', { name: 'Tasks', exact: true }).click()
   const title = `Read the reports ${Date.now()}`
@@ -489,9 +489,9 @@ test('Settings is one page; the section nav jumps to each section and old addres
   for (const gone of ['Senders', 'Projects', 'Setup']) await expect(top.getByRole('link', { name: gone, exact: true })).toHaveCount(0)
   await top.getByRole('link', { name: 'Settings', exact: true }).click()
   const nav = page.getByRole('navigation', { name: 'Settings sections' })
-  const sections = ['Senders', 'Tags', 'Projects', 'Preferences', 'Setup']
+  const sections = ['Senders', 'Tags', 'Projects', 'Chat', 'Preferences', 'Setup']
   await expect(nav.getByRole('link')).toHaveText(sections.map((s) => new RegExp(`^${s}`)))
-  for (const name of ['Setup', 'Tags', 'Preferences', 'Projects', 'Senders']) {
+  for (const name of ['Setup', 'Tags', 'Chat', 'Preferences', 'Projects', 'Senders']) {
     await nav.getByRole('link', { name: new RegExp(`^${name}`) }).click()
     const id = name.toLowerCase()
     await expect(page).toHaveURL(new RegExp(`/settings#${id}$`))
@@ -509,4 +509,84 @@ test('Settings is one page; the section nav jumps to each section and old addres
   await page.goto('/projects')
   await expect(page).toHaveURL(/\/settings#projects$/)
   await expect(nav.getByRole('link', { name: /^Projects/ })).toHaveAttribute('aria-current', 'true')
+})
+
+test('chat in the Workspace column: streamed reply, memory with Undo, Stop, and a blocked message', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const sse = (events: object[]) => events.map((e) => `event: ${(e as { type: string }).type}\ndata: ${JSON.stringify(e)}\n\n`).join('')
+  const id = (n: number) => `00000000-0000-4000-8000-0000000000${String(n).padStart(2, '0')}`
+  let mode: 'reply' | 'hang' | 'blocked' = 'reply'
+  const forgotten: string[] = []
+  await page.route(/\/api\/chat\/threads\/[0-9a-f-]+\/messages$/, async (route) => {
+    if (route.request().method() !== 'POST') return route.continue()
+    if (mode === 'hang') { await new Promise((r) => setTimeout(r, 4000)); return route.abort().catch(() => {}) }
+    const body = mode === 'blocked'
+      ? sse([{ type: 'start', userMessageId: id(3), blocked: true }, { type: 'text', text: "I can't help with that one." }, { type: 'done', messageId: id(4), title: 'Plan' }])
+      : sse([
+        { type: 'start', userMessageId: id(1), blocked: false },
+        { type: 'status', text: 'Looking at your tasks…' },
+        { type: 'text', text: 'You have **two** things today:\n' },
+        { type: 'text', text: '- Send the deck\n- Call Dana <script>alert(1)</script>' },
+        { type: 'memory', memory: { id: id(9), content: 'Prefers mornings' } },
+        { type: 'done', messageId: id(2), title: 'Plan my day' },
+      ])
+    await route.fulfill({ status: 200, headers: { 'content-type': 'text/event-stream' }, body })
+  })
+  await page.route(/\/api\/chat\/memories\/[0-9a-f-]+$/, async (route) => { forgotten.push(route.request().url().split('/').pop()!); await route.fulfill({ json: { ok: true } }) })
+
+  await page.goto('/')
+  await page.getByRole('radiogroup', { name: 'Workspace view' }).getByRole('radio', { name: 'Chat' }).click()
+  const chat = page.getByLabel('Chat', { exact: true }).first()
+  await expect(page.getByRole('button', { name: "What's on my plate today?" })).toBeVisible()
+  const box = page.getByLabel('Message the assistant')
+  await box.fill('Plan my day')
+  await box.press('Enter')
+  const reply = page.locator('.chat-msg.assistant').last()
+  await expect(reply.locator('strong')).toHaveText('two')
+  await expect(reply.locator('li')).toHaveCount(2)
+  // Markup in a reply is shown as text, never run
+  await expect(reply).toContainText('<script>alert(1)</script>')
+  await expect(reply.locator('script')).toHaveCount(0)
+  await expect(reply.locator('.chat-chip')).toContainText('Remembered: Prefers mornings')
+  await reply.getByRole('button', { name: 'Undo' }).click()
+  await expect(reply.locator('.chat-chip')).toContainText('Forgotten')
+  expect(forgotten).toEqual([id(9)])
+  await expect(reply.getByRole('button', { name: 'Copy reply' })).toBeVisible()
+  // The new chat got its title and stays selected
+  await expect(page.getByRole('combobox', { name: 'Chat' })).toHaveValue(/[0-9a-f-]{36}/)
+
+  // Shift+Enter is a new line, not a send; Stop cancels a reply in progress
+  mode = 'hang'
+  await box.fill('Line one')
+  await box.press('Shift+Enter')
+  await box.type('line two')
+  await expect(box).toHaveValue('Line one\nline two')
+  await box.press('Enter')
+  await page.getByRole('button', { name: 'Stop' }).click()
+  await expect(page.locator('.chat-msg.assistant').last()).toContainText('(stopped)')
+  await expect(page.getByRole('button', { name: 'Send' })).toBeVisible()
+
+  // A blocked message is marked and answered with the fixed reply
+  mode = 'blocked'
+  await box.fill('something not allowed')
+  await box.press('Enter')
+  await expect(page.locator('.chat-msg.user.blocked')).toContainText('Not sent to the assistant')
+  await expect(page.locator('.chat-msg.assistant').last()).toContainText("I can't help with that one.")
+
+  // Selecting a task keeps the chat open and offers the way back
+  const title = `Chat side task ${Date.now()}`
+  await page.getByLabel('New commitment').fill(title)
+  await page.getByRole('button', { name: 'Add' }).click()
+  await page.locator('.task', { hasText: title }).locator('.task-main').click()
+  await expect(page.getByLabel('Message the assistant')).toBeVisible()
+  await page.getByRole('button', { name: new RegExp(`Back to task: ${title}`) }).click()
+  await expect(page.locator('.card.target')).toContainText(title)
+  void chat
+})
+
+test('Settings › Chat has the memory switch and the memory list', async ({ page }) => {
+  await page.goto('/settings#chat')
+  await expect(page.getByRole('heading', { name: 'Chat', exact: true })).toBeVisible()
+  await expect(page.getByRole('switch', { name: /Remember things across chats/ })).toBeChecked()
+  await expect(page.getByText('Nothing remembered yet.')).toBeVisible()
 })

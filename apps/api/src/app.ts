@@ -13,6 +13,7 @@ import { workspaceRoutes } from './routes/workspace'
 import { calendarRoutes } from './routes/calendar'
 import { triageRoutes } from './routes/triage'
 import { projectRoutes } from './routes/projects'
+import { chatRoutes } from './routes/chat'
 import { makeDeps, type BaseDeps } from './deps'
 
 /**
@@ -66,6 +67,7 @@ export function createApp(base: BaseDeps, opts: { corsOrigins?: string[] } = {})
   authed.route('/calendar', calendarRoutes(deps))
   authed.route('/triage', triageRoutes(deps))
   authed.route('/projects', projectRoutes(deps))
+  authed.route('/chat', chatRoutes(deps))
   authed.route('/admin', adminRoutes(deps))
   app.route('/api', authed)
   return app

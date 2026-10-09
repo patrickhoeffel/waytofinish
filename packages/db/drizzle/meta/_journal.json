@@ -29,6 +29,13 @@
       "when": 1791506015012,
       "tag": "0003_ambiguous_star_brand",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1791524382778,
+      "tag": "0004_first_vector",
+      "breakpoints": true
     }
   ]
 }
