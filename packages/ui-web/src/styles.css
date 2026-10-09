@@ -353,3 +353,10 @@ body.resizing { cursor: col-resize; user-select: none; }
 .badge-button { flex: none; border: 0; background: transparent; padding: 0; cursor: pointer; }
 .badge-button:hover .pill { color: var(--accent); border-color: var(--accent); }
 .badge-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 999px; }
+
+/* Settings */
+.settings { max-width: 720px; }
+.settings h3 { font-size: 14px; margin: 0 0 8px; }
+.pref { display: flex; gap: 10px; align-items: flex-start; padding: 6px 0; cursor: pointer; }
+.pref input { margin-top: 3px; accent-color: var(--accent); }
+.pref-text { display: flex; flex-direction: column; gap: 2px; }

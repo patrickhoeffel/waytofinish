@@ -9,6 +9,8 @@ import { ZonePicker } from './components/ZonePicker'
 import { setZonePreference, zone } from './components/zone'
 import { api } from './api'
 import { SetupPage } from './pages/Setup'
+import { SettingsPage } from './pages/Settings'
+import { PreferencesProvider } from './components/preferences'
 import './api'
 
 function App() {
@@ -24,12 +26,14 @@ function App() {
   return (
     <AuthGate title="Weftotum">
       {({ session, signOut }) => (
+        <PreferencesProvider>
         <div className="app">
           <nav className="topbar">
             <h1>Weftotum</h1>
             <NavLink to="/">Tasks</NavLink>
             <NavLink to="/triage">Senders</NavLink>
             <NavLink to="/setup">Setup</NavLink>
+            <NavLink to="/settings">Settings</NavLink>
             <ZonePicker onChange={(pref) => { setZonePreference(pref); setZ(zone()) }} />
             <ThemePicker />
             {signOut && (
@@ -40,8 +44,10 @@ function App() {
             <Route path="/" element={<HomePage />} />
             <Route path="/triage" element={<div className="shell"><TriagePage /></div>} />
             <Route path="/setup" element={<div className="shell"><SetupPage /></div>} />
+            <Route path="/settings" element={<div className="shell"><SettingsPage /></div>} />
           </Routes>
         </div>
+        </PreferencesProvider>
       )}
     </AuthGate>
   )

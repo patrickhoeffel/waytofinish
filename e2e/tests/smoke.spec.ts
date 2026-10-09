@@ -372,3 +372,27 @@ test('clicking a meeting in the calendar strip opens it in the task list', async
   await expect(page.locator('.cal-pop')).toHaveCount(0)
   await expect(page.locator('.card.target')).toContainText(title)
 })
+
+test('Settings can turn off the delete confirmation', async ({ page }) => {
+  await page.goto('/settings')
+  const toggle = page.getByRole('switch', { name: /Confirm before deleting/ })
+  await expect(toggle).toBeChecked()
+  await toggle.uncheck()
+  await expect(toggle).not.toBeChecked()
+  // It is saved to the account, not just this page
+  await page.reload()
+  await expect(page.getByRole('switch', { name: /Confirm before deleting/ })).not.toBeChecked()
+
+  try {
+    await page.getByRole('link', { name: 'Tasks' }).click()
+    const title = `Throwaway ${Date.now()}`
+    await page.getByLabel('New commitment').fill(title)
+    await page.getByRole('button', { name: 'Add' }).click()
+    await page.getByRole('button', { name: `Delete ${title}` }).click()
+    await expect(page.getByRole('dialog', { name: `Delete ${title}?` })).toHaveCount(0)
+    await expect(page.locator('.task', { hasText: title })).toHaveCount(0)
+  } finally {
+    // Put it back so other tests see the default
+    await page.request.patch('/api/me/preferences', { data: { confirmDelete: true } })
+  }
+})

@@ -173,6 +173,22 @@ list searches every day, not just the strip's period. Matches are grouped as Ove
 today on, and No date, and completed tasks from any day match too. Clearing the filter returns to the
 period. The API returns up to 1000 open and 1000 completed tasks, so the search runs in the browser.
 
+## Settings
+
+Personal preferences live on the user record (`users.preferences`, jsonb) so they follow the user
+across devices. The contract is `UserPreferences` in the schema package: each preference has a default
+there, only changed keys are stored, and a stored value that no longer validates falls back to its
+default. `GET /api/me/preferences` returns the full set, and `PATCH` takes a partial set, rejecting
+unknown keys. Changes are audited. The web app loads them once into a context, and the Settings page
+edits them.
+
+| Preference | Default | Effect |
+| --- | --- | --- |
+| `confirmDelete` | on | Off: the trash button deletes on the first click, with no "Delete this task?" step |
+
+To add one, give it a field and a default in `UserPreferences` and `DEFAULT_PREFERENCES`, then add a
+row to the Settings page.
+
 ## Themes
 
 `THEMES` in `packages/ui-core` is the single source: `light`, `dark` and `muted`. Each defines the same

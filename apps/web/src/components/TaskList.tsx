@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { matchesTerms, parseTerms } from './match'
+import { usePreferences } from './preferences'
 import type { CommitmentView, DocumentView, UpdateCommitment } from '@weftotum/schema'
 import { api } from '../api'
 import { Icon } from './Icon'
@@ -420,13 +421,21 @@ function TaskEditor({ t, onDone, update }: { t: CommitmentView; onDone: () => vo
 function DeleteButton({ t, subtasks, onDelete }: { t: CommitmentView; subtasks: number; onDelete: () => Promise<void> }) {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
+  const { prefs } = usePreferences()
+  // Settings › Confirm before deleting, off: delete on the first click
+  const click = () => {
+    if (prefs.confirmDelete) return setOpen(!open)
+    if (busy) return
+    setBusy(true)
+    void onDelete().finally(() => setBusy(false))
+  }
   const meeting = t.kind === 'meeting'
   const what = meeting
     ? subtasks > 0 ? `this meeting and its ${subtasks} subtask${subtasks > 1 ? 's' : ''}` : 'this meeting'
     : 'this task'
   return (
     <span className="menu-anchor">
-      <button className="icon danger" aria-label={`Delete ${t.title}`} aria-expanded={open} title="Delete" onClick={() => setOpen(!open)}><Icon name="trash" size={14} /></button>
+      <button className="icon danger" aria-label={`Delete ${t.title}`} aria-expanded={prefs.confirmDelete ? open : undefined} disabled={busy && !prefs.confirmDelete} title="Delete" onClick={click}><Icon name="trash" size={14} /></button>
       {open && (
         <span className="menu confirm-delete" role="dialog" aria-label={`Delete ${t.title}?`}>
           <span className="small">Delete {what}?{meeting ? ' It will not come back from your calendar.' : ''}</span>

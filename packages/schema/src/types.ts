@@ -514,3 +514,31 @@ export const MailSearchHit = z.object({
 export type MailSearchHit = z.infer<typeof MailSearchHit>
 export const MailSearchResult = z.object({ hits: z.array(MailSearchHit), errors: z.array(z.object({ account: z.string(), error: z.string() })) })
 export const ImportThread = z.object({ serverId: z.uuid(), threadId: z.string().min(1).max(200) })
+
+// ---- User preferences ----
+
+/**
+ * Personal settings, stored on the user record so they follow you across devices. Add new ones here
+ * with a default; a stored value that no longer validates falls back to its default.
+ */
+export const UserPreferences = z.object({
+  /** Ask "Delete this task?" before deleting. Off: the trash button deletes straight away. */
+  confirmDelete: z.boolean(),
+})
+export type UserPreferences = z.infer<typeof UserPreferences>
+export const DEFAULT_PREFERENCES: UserPreferences = { confirmDelete: true }
+/** A change to one or more preferences; unknown keys are rejected */
+export const UpdatePreferences = UserPreferences.partial().strict()
+export type UpdatePreferences = z.infer<typeof UpdatePreferences>
+
+/** Stored preferences with defaults for anything missing or no longer valid */
+export function resolvePreferences(stored: unknown): UserPreferences {
+  const out: Record<string, unknown> = { ...DEFAULT_PREFERENCES }
+  if (stored && typeof stored === 'object') {
+    for (const [k, schema] of Object.entries(UserPreferences.shape)) {
+      const r = (schema as z.ZodType).safeParse((stored as Record<string, unknown>)[k])
+      if (r.success) out[k] = r.data
+    }
+  }
+  return out as UserPreferences
+}

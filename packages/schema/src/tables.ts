@@ -45,6 +45,8 @@ export const users = pgTable('users', {
   disabledAt: timestamp('disabled_at', { withTimezone: true }),
   displayName: text('display_name'),
   timezone: text('timezone').notNull().default('UTC'),
+  /** UserPreferences: only the keys the user has changed; defaults fill the rest */
+  preferences: jsonb('preferences').notNull().default({}),
   ...timestamps,
 }, (t) => [uniqueIndex('users_email_idx').on(t.email), uniqueIndex('users_auth_uid_idx').on(t.authUid)])
 
