@@ -202,7 +202,9 @@ export type UserRole = z.infer<typeof UserRole>
 
 export const AdminUserView = z.object({
   id: z.uuid(),
-  email: z.string(),
+  /** What they sign in with, kind and masked (p•••@example.com, +1•••••4567); null if unknown */
+  kind: z.enum(['email', 'phone']).nullable(),
+  contactMasked: z.string().nullable(),
   displayName: z.string().nullable(),
   role: UserRole,
   disabledAt: z.iso.datetime().nullable(),
@@ -580,3 +582,42 @@ export const UpdateProject = CreateProject.partial().extend({
 })
 export type UpdateProject = z.infer<typeof UpdateProject>
 export const MergeProject = z.object({ into: z.uuid() })
+
+// ---- Accounts ----
+
+export const IdentifierKind = z.enum(['email', 'phone'])
+export type IdentifierKind = z.infer<typeof IdentifierKind>
+
+/** Who you are, as the API sees you. The contact is your own identifier, decrypted for you only. */
+export const MeView = z.object({
+  id: z.uuid(),
+  kind: IdentifierKind.nullable(),
+  contact: z.string().nullable(),
+  displayName: z.string().nullable(),
+  role: z.enum(['user', 'superuser']),
+  mode: z.enum(['local', 'cloud']),
+  /** How you signed in: password, phone, google.com, local */
+  provider: z.string(),
+  timezone: z.string().optional(),
+})
+export type MeView = z.infer<typeof MeView>
+export const UpdateMe = z.object({
+  timezone: z.string().min(1).max(64).optional(),
+  displayName: z.string().trim().min(1).max(80).nullable().optional(),
+}).refine((b) => b.timezone !== undefined || b.displayName !== undefined, 'nothing to change')
+
+/** Machine codes the API sends with 401/403 so the sign-in screen can explain what happened */
+export const AccessCode = z.enum(['unauthenticated', 'not_invited', 'verify_email', 'registration_closed', 'account_disabled'])
+export type AccessCode = z.infer<typeof AccessCode>
+
+/** An invitation: only a label and the kind; the invited identifier is kept as a keyed hash */
+export const InviteView = z.object({
+  id: z.string(),
+  kind: IdentifierKind,
+  label: z.string(),
+  createdAt: z.string(),
+  usedAt: z.string().nullable(),
+})
+export type InviteView = z.infer<typeof InviteView>
+export const CreateInvite = z.object({ identifier: z.string().trim().min(3).max(254), label: z.string().trim().min(1).max(60) })
+export type CreateInvite = z.infer<typeof CreateInvite>

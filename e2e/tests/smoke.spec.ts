@@ -458,7 +458,7 @@ test('define a project, describe it, and put a task in it', async ({ page }) => 
   // The same name again is refused
   await page.getByLabel('New project name').fill(name.toLowerCase())
   await page.getByRole('button', { name: 'Add project' }).click()
-  await expect(page.getByRole('alert')).toContainText('already have a project')
+  await expect(page.locator('#projects').getByRole('alert')).toContainText('already have a project')
 
   await page.getByRole('link', { name: 'Tasks', exact: true }).click()
   const title = `Read the reports ${Date.now()}`
@@ -489,9 +489,9 @@ test('Settings is one page; the section nav jumps to each section and old addres
   for (const gone of ['Senders', 'Projects', 'Setup']) await expect(top.getByRole('link', { name: gone, exact: true })).toHaveCount(0)
   await top.getByRole('link', { name: 'Settings', exact: true }).click()
   const nav = page.getByRole('navigation', { name: 'Settings sections' })
-  const sections = ['Senders', 'Tags', 'Projects', 'Preferences', 'Setup']
+  const sections = ['Account', 'Senders', 'Tags', 'Projects', 'Preferences', 'Setup']
   await expect(nav.getByRole('link')).toHaveText(sections.map((s) => new RegExp(`^${s}`)))
-  for (const name of ['Setup', 'Tags', 'Preferences', 'Projects', 'Senders']) {
+  for (const name of ['Setup', 'Tags', 'Preferences', 'Projects', 'Senders', 'Account']) {
     await nav.getByRole('link', { name: new RegExp(`^${name}`) }).click()
     const id = name.toLowerCase()
     await expect(page).toHaveURL(new RegExp(`/settings#${id}$`))
@@ -509,4 +509,65 @@ test('Settings is one page; the section nav jumps to each section and old addres
   await page.goto('/projects')
   await expect(page).toHaveURL(/\/settings#projects$/)
   await expect(nav.getByRole('link', { name: /^Projects/ })).toHaveAttribute('aria-current', 'true')
+})
+
+test('the avatar menu: keyboard, About with your user id, and the Account section', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/')
+  const top = page.locator('nav.topbar')
+  // The top bar is the name, Tasks, Settings and the avatar; the pickers moved to Settings
+  await expect(top.getByLabel('Time zone')).toHaveCount(0)
+  await expect(top.getByLabel('Theme')).toHaveCount(0)
+  const avatar = top.getByRole('button', { name: /^Account:/ })
+  await expect(avatar).toHaveAttribute('aria-haspopup', 'menu')
+  await avatar.focus()
+  await page.keyboard.press('Enter')
+  const menu = page.getByRole('menu', { name: 'Account' })
+  await expect(menu).toBeVisible()
+  await expect(menu).toContainText('Local mode · no sign-in')
+  await expect(menu.getByRole('menuitem', { name: 'Settings' })).toBeFocused()
+  await page.keyboard.press('ArrowDown')
+  await expect(menu.getByRole('menuitem', { name: /^About/ })).toBeFocused()
+  await page.keyboard.press('ArrowDown')
+  await expect(menu.getByRole('menuitem', { name: 'Settings' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(menu).toHaveCount(0)
+  await expect(avatar).toBeFocused()
+  // Clicking elsewhere closes it too
+  await avatar.click()
+  await expect(menu).toBeVisible()
+  await page.mouse.click(5, 300)
+  await expect(menu).toHaveCount(0)
+
+  // About: version, mode and your user id; Esc closes
+  await avatar.click()
+  await menu.getByRole('menuitem', { name: /^About/ }).click()
+  const about = page.getByRole('dialog', { name: /^About/ })
+  await expect(about).toContainText('development')
+  await expect(about).toContainText('Local')
+  await expect(about.locator('.user-id')).toHaveText(/^[0-9a-f-]{36}$/)
+  const id = await about.locator('.user-id').textContent()
+  await page.keyboard.press('Escape')
+  await expect(about).toHaveCount(0)
+
+  // Settings › Account shows the same id; local mode has no delete
+  await avatar.click()
+  await menu.getByRole('menuitem', { name: 'Settings' }).click()
+  await expect(page).toHaveURL(/\/settings#account$/)
+  const account = page.locator('#account')
+  await expect(account.locator('.user-id')).toHaveText(id!)
+  await expect(account.getByRole('button', { name: /Delete account/ })).toHaveCount(0)
+  await account.getByLabel('Name').fill('Pat Local')
+  await account.getByLabel('Name').press('Enter')
+  await expect(account.getByRole('status')).toHaveText('Saved.')
+  await expect(avatar).toHaveText('PL')
+  await account.getByLabel('Name').fill('')
+  await account.getByLabel('Name').press('Enter')
+
+  // Display: time zone and theme now live in Preferences
+  const display = page.getByRole('group', { name: 'Display' })
+  await expect(display.getByLabel('Time zone')).toBeVisible()
+  await display.getByLabel('Theme').selectOption('dark')
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  await display.getByLabel('Theme').selectOption('system')
 })

@@ -203,6 +203,7 @@ and each section has its own address:
 
 | Section | Address | What it holds |
 | --- | --- | --- |
+| Account | `/settings#account` | Who you are: masked identifier, user id, sign-in method, name, Sign out, Delete account |
 | Senders | `/settings#senders` | Sender tiers and Classify now |
 | Tags | `/settings#tags` | Tags, their descriptions, and Re-tag recent mail |
 | Projects | `/settings#projects` | Your projects and the ones agents started |
@@ -261,11 +262,90 @@ Scheduler runs it every ten minutes.
 | | cloud (ships first) | local (designed in) |
 | --- | --- | --- |
 | database | server Postgres + pgvector | PGlite in the user's data directory |
-| identity | Firebase ID token, verified by firebase-admin | fixed uid `local`, no network sign-in |
+| identity | Firebase ID token (email and password, mobile number, or Google), verified by firebase-admin | fixed uid `local`, no network sign-in, loopback only |
 | credentials | `credentials` table, AES-256-GCM with CREDENTIAL_MASTER_KEY | OS keychain vault (not yet built; MemoryVault placeholder) |
 | API | `apps/api/server.ts` on a port | `createApp()` inside the Electron process on 127.0.0.1 |
 | MCP transports | streamable_http, sse | plus stdio (desktop spawns local servers) |
 | jobs | Temporal cluster | open question: bundle Temporal dev server, or an in-process scheduler |
+
+## Identity and accounts
+
+**Who you are.** People sign in with an email address or a mobile number, through Firebase Auth.
+Email-and-password accounts must verify the address before the API lets them in. Mobile numbers are
+proven by an SMS code, and Google accounts arrive verified. The verifier
+(`apps/api/src/auth/verifier.ts`) turns the token into an identity: a kind (`email` or `phone`), the
+normalised identifier, whether it is verified, and the sign-in provider. Emails are trimmed and
+lowercased. Numbers are E.164.
+
+**The user id is a keyed one-way hash.** It is computed as
+`HMAC-SHA256(USER_ID_PEPPER, "kind:identifier")`, in `apps/api/src/auth/identity.ts`.
+- `users.identifier_hash` holds the full hex digest, with a unique index.
+- `users.id` is a UUIDv8 made from the digest's first 16 bytes, so every uuid column and foreign key
+  is unchanged.
+- The hash is keyed because a plain hash of a phone number or email can be reversed by hashing every
+  candidate. Without the pepper, the hash and the id say nothing.
+
+**Pepper handling.** The pepper lives only in the secret store, never in the database.
+- Never rotate it. Changing it changes every id and every invite hash.
+- An id is fixed at registration. If someone later changes the email on their sign-in account, they
+  keep their id, because lookup is by provider uid first.
+
+**No plain-text identifier.** Cloud users have `users.email` null. The identifier is kept twice:
+as the hash, and sealed with AES-256-GCM under CREDENTIAL_MASTER_KEY in `users.contact_enc`.
+- The sealed copy is what lets the app show you your own address.
+- The admin console shows it masked, such as `p•••@example.com` or `+1•••••4567`.
+- Agents that need to know who "I" is use `selfAddress()`. It returns the sign-in email when there is
+  one, else the first connected Google account, else null. The prompts cope with null.
+
+**Lookup order.** The middleware is `apps/api/src/auth/middleware.ts`.
+1. By provider uid.
+2. Else, for a verified identity, by identifier hash. This handles someone who re-registered with
+   the same email or number. The account is relinked to the new provider uid.
+3. Else, a new account is created if registration allows it.
+
+**Registration** is set by `REGISTRATION`:
+- `invite`, the cloud default: the identifier's hash must be on the invite list.
+- `open`: anyone can register.
+- `closed`: nobody new can register.
+
+The superuser, `SUPERUSER_IDENTIFIER`, may always register. That identifier is compared at sign-in
+and never stored. `SUPERUSER_EMAIL` still works as an alias.
+
+**Invites** are created in the admin console's Testers page. The `invites` table keeps only the hash,
+the kind, and a label you type, such as "Sam". It also records when the invite was used. It never
+keeps the address or number.
+
+**Refusals** come back as 401 or 403 with a machine code, which the sign-in screen explains:
+- `unauthenticated`
+- `verify_email`
+- `not_invited`
+- `registration_closed`
+- `account_disabled`
+
+**Deleting an account.** `DELETE /api/me` first removes your audit trail, then the users row. Every
+other table cascades from it. One `account.deleted` audit row is left behind with no id or
+identifier. The web app then deletes the Firebase account, signing you in again first if Firebase
+asks for that. Local mode has nothing to delete.
+
+**Listening.** The API binds to `API_HOST`, which defaults to `127.0.0.1`. Containers set `0.0.0.0`.
+The startup rules are in `apps/api/src/startup.ts`:
+- It refuses to start with the local identity on a non-loopback address.
+- It refuses a Postgres database without `FIREBASE_PROJECT_ID` unless it is on loopback. There is
+  no silent fallback to the local identity.
+- It refuses Firebase sign-in without `USER_ID_PEPPER` and `CREDENTIAL_MASTER_KEY`.
+
+**Environment**
+
+| Variable | Where | Meaning |
+| --- | --- | --- |
+| `USER_ID_PEPPER` | API, secret | base64 of at least 32 random bytes; keys the identifier hash and user id. Never rotate. |
+| `REGISTRATION` | API | `invite` (default with Firebase), `open` or `closed` |
+| `SUPERUSER_IDENTIFIER` | API | email or mobile number (E.164) that is superuser; `SUPERUSER_EMAIL` is the old name |
+| `API_HOST` | API | address to listen on; default `127.0.0.1`, `0.0.0.0` in containers |
+| `VITE_ADMIN_URL` | web | admin console address for the avatar menu (superusers only); hidden when unset |
+| `VITE_APP_VERSION`, `VITE_BUILD_SHA` | web | shown in About; "development" when unset |
+
+The product name is `APP_NAME` in `packages/ui-core/src/brand.ts`.
 
 ## Trust and security
 

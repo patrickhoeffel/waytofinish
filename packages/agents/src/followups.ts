@@ -11,7 +11,7 @@ import { MIN_CONFIDENCE } from './index'
 export async function proposeFollowups(o: {
   graph: Graph
   extractor: Pick<CommitmentExtractor, 'extract'>
-  user: { name: string | null; email: string; timezone: string }
+  user: { name: string | null; email: string | null; timezone: string }
   taskId: string
   notes: string
 }): Promise<{ ok: true; created: CommitmentView[] } | { ok: false; reason: 'not_a_meeting' | 'refused' | 'unparseable' | 'too_long' | 'truncated'; detail?: string | undefined }> {

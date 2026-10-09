@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 
-test('theme picker switches themes and remembers the choice', async ({ page }) => {
-  await page.goto('/')
+test('theme picker (Settings › Preferences › Display) switches themes and remembers the choice', async ({ page }) => {
+  await page.goto('/settings#preferences')
   const bg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor)
 
   await page.getByLabel('Theme').selectOption('muted')

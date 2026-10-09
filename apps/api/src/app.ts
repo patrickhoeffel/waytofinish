@@ -1,6 +1,4 @@
 import { Hono } from 'hono'
-import { eq } from 'drizzle-orm'
-import { UpdatePreferences, resolvePreferences, users } from '@weftotum/schema'
 import { cors } from 'hono/cors'
 import { logger } from 'hono/logger'
 import { secureHeaders } from 'hono/secure-headers'
@@ -13,6 +11,7 @@ import { workspaceRoutes } from './routes/workspace'
 import { calendarRoutes } from './routes/calendar'
 import { triageRoutes } from './routes/triage'
 import { projectRoutes } from './routes/projects'
+import { meRoutes } from './routes/me'
 import { makeDeps, type BaseDeps } from './deps'
 
 /**
@@ -33,32 +32,8 @@ export function createApp(base: BaseDeps, opts: { corsOrigins?: string[] } = {})
   app.route('/api/setup/google', googleCallbackRoutes(deps))
 
   const authed = new Hono<AppEnv>()
-  authed.use(requireUser(deps.db, deps.verifier, deps.superuserEmail))
-  authed.get('/me', (c) => c.json(c.get('user')))
-  // The zone the user is in, from the web app; extraction resolves relative dates against it
-  authed.patch('/me', async (c) => {
-    const body = (await c.req.json().catch(() => ({}))) as { timezone?: unknown }
-    const tz = typeof body.timezone === 'string' ? body.timezone : ''
-    try { new Intl.DateTimeFormat('en-US', { timeZone: tz }) } catch { return c.json({ error: 'unknown time zone' }, 400) }
-    if (!tz) return c.json({ error: 'timezone required' }, 400)
-    await deps.db.update(users).set({ timezone: tz, updatedAt: new Date() }).where(eq(users.id, c.get('user').id))
-    return c.json({ ok: true as const })
-  })
-  // Personal settings (Settings page). Only changed keys are stored; defaults fill the rest.
-  authed.get('/me/preferences', async (c) => {
-    const [row] = await deps.db.select({ preferences: users.preferences }).from(users).where(eq(users.id, c.get('user').id)).limit(1)
-    return c.json(resolvePreferences(row?.preferences))
-  })
-  authed.patch('/me/preferences', async (c) => {
-    const parsed = UpdatePreferences.safeParse(await c.req.json().catch(() => null))
-    if (!parsed.success) return c.json({ error: 'invalid preferences' }, 400)
-    const user = c.get('user')
-    const [row] = await deps.db.select({ preferences: users.preferences }).from(users).where(eq(users.id, user.id)).limit(1)
-    const stored = { ...((row?.preferences as Record<string, unknown> | undefined) ?? {}), ...parsed.data }
-    await deps.db.update(users).set({ preferences: stored, updatedAt: new Date() }).where(eq(users.id, user.id))
-    await deps.audit(user.id, 'user', 'preferences.updated', undefined, parsed.data)
-    return c.json(resolvePreferences(stored))
-  })
+  authed.use(requireUser(deps))
+  authed.route('/me', meRoutes(deps))
   authed.get('/setup/capabilities', (c) => c.json({ google: deps.google !== null }))
   authed.route('/commitments', commitmentRoutes(deps))
   authed.route('/setup/google', googleRoutes(deps))

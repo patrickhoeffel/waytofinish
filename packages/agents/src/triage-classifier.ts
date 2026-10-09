@@ -3,7 +3,7 @@ import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod'
 import { eq } from 'drizzle-orm'
 import { z } from 'zod'
 import type { Db } from '@weftotum/db'
-import { Triage, effectiveImportance, type UnclassifiedMessage } from '@weftotum/graph'
+import { selfAddress, Triage, effectiveImportance, type UnclassifiedMessage } from '@weftotum/graph'
 import { mcpServers, users, type Tier, type TriageRunResult } from '@weftotum/schema'
 import { createAnthropicClient, DEFAULT_EXTRACTION_MODEL } from './extractor'
 
@@ -110,7 +110,7 @@ export class TriageClassifier {
 
     const [u] = await db.select().from(users).where(eq(users.id, userId)).limit(1)
     const servers = await db.select({ label: mcpServers.label }).from(mcpServers).where(eq(mcpServers.userId, userId))
-    const mine = [...new Set([u?.email, ...servers.map((s) => s.label)].filter((e): e is string => !!e && e.includes('@')).map((e) => e.toLowerCase()))]
+    const mine = [...new Set([await selfAddress(db, userId), ...servers.map((s) => s.label)].filter((e): e is string => !!e && e.includes('@')).map((e) => e.toLowerCase()))]
     const companies = new Set(mine.map(domainOf).filter((d) => d && !PUBLIC_DOMAINS.has(d)))
     const tz = u?.timezone ?? 'UTC'
     const engaged = await triage.engagedPeople(mine)

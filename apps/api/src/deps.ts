@@ -5,7 +5,22 @@ import type { CommitmentExtractor, MeetingPrepAgent, ReplyDrafter, TriageClassif
 import { auditEvents } from '@weftotum/schema'
 import type { TokenVerifier } from './auth/verifier'
 
+/** How accounts are identified and who may register */
+export type AccountConfig = {
+  /** 'local': the single built-in user, no sign-in. 'cloud': Firebase identities. */
+  mode: 'local' | 'cloud'
+  /** USER_ID_PEPPER: the key for the identifier hash and the user id. Required in cloud mode. */
+  pepper: Buffer | null
+  /** CREDENTIAL_MASTER_KEY: seals the user's own contact. Without it the contact is not kept. */
+  contactKey: Buffer | null
+  /** REGISTRATION: invite (only invited identifiers), open (anyone), closed (nobody new) */
+  registration: 'invite' | 'open' | 'closed'
+  /** SUPERUSER_IDENTIFIER: the email or mobile number that is superuser; compared at sign-in, not stored */
+  superuserIdentifier?: string | undefined
+}
+
 export type Deps = {
+  accounts: AccountConfig
   db: Db
   vault: CredentialVault
   verifier: TokenVerifier
@@ -28,12 +43,14 @@ export type Deps = {
 }
 
 export type BaseDeps = Pick<Deps, 'db' | 'vault' | 'verifier' | 'superuserEmail'> &
-  Partial<Pick<Deps, 'apiPublicUrl' | 'webUrl' | 'allowedReturnOrigins' | 'google' | 'extractor' | 'drafter' | 'triage' | 'prepAgent'>>
+  Partial<Pick<Deps, 'accounts' | 'apiPublicUrl' | 'webUrl' | 'allowedReturnOrigins' | 'google' | 'extractor' | 'drafter' | 'triage' | 'prepAgent'>>
 
 export function makeDeps(base: BaseDeps): Deps {
   const webUrl = (base.webUrl ?? 'http://localhost:5173').replace(/\/$/, '')
   return {
     ...base,
+    // Tests and local runs: no pepper, anyone the verifier vouches for
+    accounts: base.accounts ?? { mode: 'local', pepper: null, contactKey: null, registration: 'open', superuserIdentifier: base.superuserEmail },
     apiPublicUrl: (base.apiPublicUrl ?? 'http://localhost:4017').replace(/\/$/, ''),
     webUrl,
     allowedReturnOrigins: base.allowedReturnOrigins ?? [new URL(webUrl).origin],
