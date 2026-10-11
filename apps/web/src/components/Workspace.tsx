@@ -385,7 +385,7 @@ function RelatedMessages({ ctx, activeMessage, onOpenMessage, onChanged }: { ctx
               </ul>
             </>
           )}
-          {data && <><div className="section-label">{q.trim().length >= 3 ? 'Already in Weftotum' : 'Recent'}</div><ul className="pick-list">{data.recent.filter((m) => !suggestedIds.has(m.id)).filter((m) => q || m.importance !== 'ignore').filter(match).slice(0, 60).map(row)}</ul>{!q && <p className="muted small">Messages triaged as Ignore are hidden; search to find them.</p>}</>}
+          {data && <><div className="section-label">{q.trim().length >= 3 ? 'Already here' : 'Recent'}</div><ul className="pick-list">{data.recent.filter((m) => !suggestedIds.has(m.id)).filter((m) => q || m.importance !== 'ignore').filter(match).slice(0, 60).map(row)}</ul>{!q && <p className="muted small">Messages triaged as Ignore are hidden; search to find them.</p>}</>}
           <div className="row"><span className="spacer" /><button onClick={() => setPicking(false)}>Cancel</button><button className="primary" disabled={chosen.size === 0 || busy} onClick={() => void link()}>{busy ? 'Linking…' : `Link ${chosen.size || ''}`.trim()}</button></div>
         </div>
       )}

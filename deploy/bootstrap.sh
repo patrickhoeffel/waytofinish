@@ -52,11 +52,11 @@ fi
 gcloud sql databases describe "$DB_NAME" --instance "$SQL_INSTANCE" --project "$PROJECT" >/dev/null 2>&1 ||
   gcloud sql databases create "$DB_NAME" --instance "$SQL_INSTANCE" --project "$PROJECT"
 
-secret_exists() { gcloud secrets describe "weftotum-$1" --project "$PROJECT" >/dev/null 2>&1; }
+secret_exists() { gcloud secrets describe "$SERVICE-$1" --project "$PROJECT" >/dev/null 2>&1; }
 # Value on stdin, so it never appears in the process list
 put_secret() {
-  if secret_exists "$1"; then gcloud secrets versions add "weftotum-$1" --data-file=- --project "$PROJECT" >/dev/null
-  else gcloud secrets create "weftotum-$1" --data-file=- --replication-policy automatic --project "$PROJECT" >/dev/null; fi
+  if secret_exists "$1"; then gcloud secrets versions add "$SERVICE-$1" --data-file=- --project "$PROJECT" >/dev/null
+  else gcloud secrets create "$SERVICE-$1" --data-file=- --replication-policy automatic --project "$PROJECT" >/dev/null; fi
 }
 
 say "Database user"
@@ -72,19 +72,20 @@ say "Secrets"
 secret_exists credential-master-key || openssl rand -base64 32 | tr -d '\n' | put_secret credential-master-key
 # The keyed hash behind every user id. Never rotate it: ids are fixed at registration.
 secret_exists user-id-pepper || openssl rand -base64 48 | tr -d '\n' | put_secret user-id-pepper
-for pair in anthropic-api-key:ANTHROPIC_API_KEY anthropic-workspace-id:ANTHROPIC_WORKSPACE_ID google-client-secret:GOOGLE_CLIENT_SECRET; do
-  name=${pair%%:*}; var=${pair#*:}
-  if ! secret_exists "$name"; then
-    v=$(envval "$var"); [ -n "$v" ] || { echo "Set $var in .env first"; exit 1; }
-    printf '%s' "$v" | put_secret "$name"; unset v
-  fi
+# Optional: only from variables you pass on this command line, never read from .env, so a work
+# account's key is not copied into a personal project by accident
+for name in "${OPTIONAL_SECRETS[@]}"; do
+  var=$(secret_env "$name")
+  if [ -n "${!var:-}" ]; then printf '%s' "${!var}" | put_secret "$name"; echo "  set $name"
+  elif ! secret_exists "$name"; then echo "  $name not set (pass $var=... to set it)"; fi
 done
 if ! secret_exists superuser-identifier; then
   [ -n "${SUPERUSER_IDENTIFIER:-}" ] || { echo "Run with SUPERUSER_IDENTIFIER=<your email or +1… phone> the first time"; exit 1; }
   printf '%s' "$SUPERUSER_IDENTIFIER" | put_secret superuser-identifier
 fi
-for s in "${SECRETS[@]}"; do
-  gcloud secrets add-iam-policy-binding "weftotum-$s" --project "$PROJECT" --member "serviceAccount:$RUN_SA_EMAIL" --role roles/secretmanager.secretAccessor --quiet >/dev/null
+for s in "${REQUIRED_SECRETS[@]}" "${OPTIONAL_SECRETS[@]}"; do
+  secret_exists "$s" || continue
+  gcloud secrets add-iam-policy-binding "$SERVICE-$s" --project "$PROJECT" --member "serviceAccount:$RUN_SA_EMAIL" --role roles/secretmanager.secretAccessor --quiet >/dev/null
 done
 
 say "Firebase"
@@ -106,7 +107,7 @@ fi
 fb "$FB/webApps/$APP_ID/config" | node -e "
 let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const c=JSON.parse(s);
 console.log('FIREBASE_API_KEY='+c.apiKey);console.log('FIREBASE_AUTH_DOMAIN='+c.authDomain);console.log('FIREBASE_APP_ID='+c.appId)})" > deploy/.env.deploy
-echo "GOOGLE_CLIENT_ID=$(envval GOOGLE_CLIENT_ID)" >> deploy/.env.deploy
+echo "GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}" >> deploy/.env.deploy
 echo "wrote deploy/.env.deploy (public web config; gitignored)"
 
 say "Sign-in providers (email + password, phone) and authorized domains"

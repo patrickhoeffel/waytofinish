@@ -14,7 +14,7 @@ async function createWindow() {
   const win = new BrowserWindow({
     width: 1100,
     height: 760,
-    title: 'Weftotum',
+    title: 'Way To Finish',
     webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false },
   })
   if (mode === 'local') {

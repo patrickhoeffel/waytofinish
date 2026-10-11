@@ -34,7 +34,7 @@ function Tasks({ theme, onSignOut }: { theme: Theme; onSignOut: (() => Promise<v
   return (
     <SafeAreaView style={styles.root}>
       <View style={styles.header}>
-        <Text style={styles.h1}>Weftotum</Text>
+        <Text style={styles.h1}>Way To Finish</Text>
         <Button title={`Theme: ${label}`} color={colors.accent} onPress={next} />
         {onSignOut && <Button title="Sign out" color={colors.accent} onPress={() => void onSignOut()} />}
       </View>
@@ -64,7 +64,7 @@ function SignIn({ theme }: { theme: Theme }) {
     (mode === 'in' ? signInWithEmail(email, password) : signUpWithEmail(email, password)).catch((e) => setError(e instanceof Error ? e.message : String(e)))
   return (
     <SafeAreaView style={styles.root}>
-      <Text style={styles.h1}>Weftotum</Text>
+      <Text style={styles.h1}>Way To Finish</Text>
       <Text style={styles.muted}>Sign in to continue.</Text>
       <TextInput style={styles.input} placeholder="Email" placeholderTextColor={colors.muted} autoCapitalize="none" keyboardType="email-address" value={email} onChangeText={setEmail} />
       <TextInput style={styles.input} placeholder="Password" placeholderTextColor={colors.muted} secureTextEntry value={password} onChangeText={setPassword} />

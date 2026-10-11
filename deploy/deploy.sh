@@ -17,8 +17,13 @@ say "Build $IMAGE"
 gcloud builds submit --project "$PROJECT" --config deploy/cloudbuild.yaml \
   --substitutions "_IMAGE=$IMAGE,_FIREBASE_API_KEY=$FIREBASE_API_KEY,_FIREBASE_AUTH_DOMAIN=$FIREBASE_AUTH_DOMAIN,_FIREBASE_APP_ID=$FIREBASE_APP_ID,_APP_VERSION=$VERSION,_BUILD_SHA=$SHA" .
 
-SECRET_FLAGS="DATABASE_URL=weftotum-database-url:latest,CREDENTIAL_MASTER_KEY=weftotum-credential-master-key:latest,USER_ID_PEPPER=weftotum-user-id-pepper:latest,ANTHROPIC_API_KEY=weftotum-anthropic-api-key:latest,ANTHROPIC_WORKSPACE_ID=weftotum-anthropic-workspace-id:latest,GOOGLE_CLIENT_SECRET=weftotum-google-client-secret:latest,SUPERUSER_IDENTIFIER=weftotum-superuser-identifier:latest"
-ENV_FLAGS="WEFTOTUM_MODE=cloud,NODE_ENV=production,FIREBASE_PROJECT_ID=$PROJECT,GOOGLE_CLIENT_ID=$GOOGLE_CLIENT_ID,REGISTRATION=$REGISTRATION,API_PUBLIC_URL=$RUN_URL,WEB_URL=$RUN_URL,CORS_ORIGINS=$RUN_URL"
+# Every secret that exists is mounted; optional ones (Anthropic, Google OAuth) may be missing
+SECRET_FLAGS=""
+for name in "${REQUIRED_SECRETS[@]}" "${OPTIONAL_SECRETS[@]}"; do
+  gcloud secrets describe "$SERVICE-$name" --project "$PROJECT" >/dev/null 2>&1 || continue
+  SECRET_FLAGS="${SECRET_FLAGS:+$SECRET_FLAGS,}$(secret_env "$name")=$SERVICE-$name:latest"
+done
+ENV_FLAGS="WEFTOTUM_MODE=cloud,NODE_ENV=production,FIREBASE_PROJECT_ID=$PROJECT,GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-},REGISTRATION=$REGISTRATION,API_PUBLIC_URL=$RUN_URL,WEB_URL=$RUN_URL,CORS_ORIGINS=$RUN_URL"
 COMMON=(--image "$IMAGE" --region "$REGION" --project "$PROJECT" --service-account "$RUN_SA_EMAIL"
   --set-cloudsql-instances "$SQL_CONN" --set-secrets "$SECRET_FLAGS" --set-env-vars "$ENV_FLAGS")
 

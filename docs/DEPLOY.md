@@ -1,4 +1,4 @@
-# Deploying for testers
+# Deploying Way To Finish for testers
 
 The hosted app is a single Cloud Run service in a Google Cloud project under your personal account. It is kept apart from any work organization, and the scripts use the `personal` gcloud configuration. It serves the web
 app, the admin console (under `/admin`) and the API from one origin, so there is no CORS, and streamed
@@ -7,12 +7,12 @@ Secret Manager. Sign-in is Firebase Authentication, by email and password or by 
 SMS code.
 
 ```
-Browser ──► Cloud Run "weftotum"  (web + /admin + /api)
+Browser ──► Cloud Run "waytofinish"  (web + /admin + /api)
                  │  Cloud SQL connector (unix socket)
                  ▼
             Cloud SQL Postgres 16 + pgvector
-Cloud Scheduler (every 10 min) ──► Cloud Run Job "weftotum-sync"   (mail, chat, calendar for every account)
-deploy.sh ──► Cloud Run Job "weftotum-migrate"                     (schema migrations, before each release)
+Cloud Scheduler (every 10 min) ──► Cloud Run Job "waytofinish-sync"   (mail, chat, calendar for every account)
+deploy.sh ──► Cloud Run Job "waytofinish-migrate"                     (schema migrations, before each release)
 ```
 
 ## First time
@@ -29,7 +29,15 @@ deploy.sh ──► Cloud Run Job "weftotum-migrate"                     (schema
    the superuser. It is stored as a secret and compared at sign-in.
 
    ```
-   PROJECT=<project-id> BILLING_ACCOUNT=<id> SUPERUSER_IDENTIFIER=you@example.com ./deploy/bootstrap.sh
+   PROJECT=waytofinish BILLING_ACCOUNT=<id> SUPERUSER_IDENTIFIER=you@example.com ./deploy/bootstrap.sh
+   ```
+
+   Optional on the same command line: `ANTHROPIC_API_KEY=... ANTHROPIC_WORKSPACE_ID=...` turns on the AI
+   features. `GOOGLE_CLIENT_ID=... GOOGLE_CLIENT_SECRET=...` is the project's own OAuth client and turns on
+   the Gmail, Calendar and Chat connectors. Neither is read from `.env`, so keys from another account are
+   never copied in by accident. Re-run the bootstrap later with just these to add them.
+
+   ```
    ```
 
 3. In the Google Cloud console:
@@ -41,7 +49,7 @@ deploy.sh ──► Cloud Run Job "weftotum-migrate"                     (schema
    - **Firebase:** phone sign-in needs the Blaze plan. Set the SMS region policy to the countries your
      testers are in.
 
-4. Deploy: `PROJECT=<project-id> ./deploy/deploy.sh`
+4. Deploy: `PROJECT=waytofinish ./deploy/deploy.sh`
 
 ## Every release
 
@@ -77,12 +85,12 @@ Invite only people you are happy to pay for.
 
 | Secret | What it is |
 | --- | --- |
-| `weftotum-database-url` | Cloud SQL connection string (generated password) |
-| `weftotum-credential-master-key` | AES-256-GCM key for connection tokens and encrypted contacts (generated) |
-| `weftotum-user-id-pepper` | HMAC key behind every user id (generated). **Never rotate it** |
-| `weftotum-anthropic-api-key`, `weftotum-anthropic-workspace-id` | Copied once from your `.env` |
-| `weftotum-google-client-secret` | Copied once from your `.env` |
-| `weftotum-superuser-identifier` | Your email or phone number |
+| `waytofinish-database-url` | Cloud SQL connection string (generated password) |
+| `waytofinish-credential-master-key` | AES-256-GCM key for connection tokens and encrypted contacts (generated) |
+| `waytofinish-user-id-pepper` | HMAC key behind every user id (generated). **Never rotate it** |
+| `waytofinish-anthropic-api-key`, `waytofinish-anthropic-workspace-id` | Optional, passed at bootstrap |
+| `waytofinish-google-client-secret` | Optional, the project's own OAuth client |
+| `waytofinish-superuser-identifier` | Your email or phone number |
 
 The cloud keys are generated fresh and are never your local ones. Local data stays on your computer.
 
