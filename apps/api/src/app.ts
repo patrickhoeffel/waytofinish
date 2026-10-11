@@ -14,6 +14,7 @@ import { projectRoutes } from './routes/projects'
 import { meRoutes } from './routes/me'
 import { chatRoutes } from './routes/chat'
 import { makeDeps, type BaseDeps } from './deps'
+import { runWithAi } from '@weftotum/agents'
 
 /**
  * The API as a library. `server.ts` mounts it on a port for cloud mode; the desktop shell imports
@@ -34,6 +35,8 @@ export function createApp(base: BaseDeps, opts: { corsOrigins?: string[] } = {})
 
   const authed = new Hono<AppEnv>()
   authed.use(requireUser(deps))
+  // Any Claude call made while handling this request is metered and limited as this user's
+  authed.use((c, next) => runWithAi({ db: deps.db, userId: c.get('user').id }, () => next()))
   authed.route('/me', meRoutes(deps))
   authed.get('/setup/capabilities', (c) => c.json({ google: deps.google !== null }))
   authed.route('/commitments', commitmentRoutes(deps))

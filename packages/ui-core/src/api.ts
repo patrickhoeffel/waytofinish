@@ -1,7 +1,7 @@
 import type { z } from 'zod'
 import {
   AddMcpServer, AdminUserView, AuditEventView, AuthorizeResult, CatalogEntry, CommitmentView, ConnectorHealth,
-  CreateCommitment, McpServerView, SetCredential, SetToolPolicy, SyncResult, UpdateCommitment, UserPreferences, type UpdatePreferences, MeView, InviteView, AccessCode, ChatThreadView, ChatMessageView, ChatMemoryView, type ChatEvent, ProjectView, type CreateProject, type UpdateProject,
+  CreateCommitment, McpServerView, SetCredential, SetToolPolicy, SyncResult, UpdateCommitment, UserPreferences, type UpdatePreferences, MeView, MeUsage, AdminUsageView, InviteView, AccessCode, ChatThreadView, ChatMessageView, ChatMemoryView, type ChatEvent, ProjectView, type CreateProject, type UpdateProject,
   CalendarWindow, Conversation, DocumentView, DraftReply, FollowupsResult, MailSearchResult, MeetingMessages, MessageMeetings, SenderView, TagView, TriageRunResult, type Tier, SourceGroup, TargetGroup, TaskContext, type SourceGrouping,
 } from '@weftotum/schema'
 
@@ -41,6 +41,8 @@ export class ApiClient {
     preferences: () => this.call(UserPreferences, 'GET', '/api/me/preferences'),
     /** Changes some preferences; returns all of them */
     setPreferences: (patch: UpdatePreferences) => this.call(UserPreferences, 'PATCH', '/api/me/preferences', patch),
+    /** Your AI spend today and your daily allowance */
+    usage: () => this.call(MeUsage, 'GET', '/api/me/usage'),
   }
 
   chat = {
@@ -177,13 +179,15 @@ export class ApiClient {
 
   admin = {
     users: () => this.call(AdminUserView.array(), 'GET', '/api/admin/users'),
-    updateUser: (id: string, patch: { role?: 'user' | 'superuser'; disabled?: boolean }) => this.call(OkSchema, 'PATCH', `/api/admin/users/${id}`, patch),
+    updateUser: (id: string, patch: { role?: 'user' | 'superuser'; disabled?: boolean; aiDailyLimitUsd?: number | null }) => this.call(OkSchema, 'PATCH', `/api/admin/users/${id}`, patch),
     activity: () => this.call(AuditEventView.array(), 'GET', '/api/admin/activity'),
     connectors: () => this.call(ConnectorHealth.array(), 'GET', '/api/admin/connectors'),
     invites: () => this.call(InviteView.array(), 'GET', '/api/admin/invites'),
     /** Invite a tester by email or mobile number (with country code); only a keyed hash is stored */
     invite: (identifier: string, label: string) => this.call(InviteView, 'POST', '/api/admin/invites', { identifier, label }),
     revokeInvite: (id: string) => this.call(OkSchema, 'DELETE', `/api/admin/invites/${id}`),
+    /** The cost meter: AI spend per day, per user, per agent and model */
+    usage: (days = 30) => this.call(AdminUsageView, 'GET', `/api/admin/usage?days=${days}`),
   }
 }
 

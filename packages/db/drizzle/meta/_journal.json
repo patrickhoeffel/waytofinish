@@ -43,6 +43,13 @@
       "when": 1791525307929,
       "tag": "0005_striped_the_enforcers",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1791757631062,
+      "tag": "0006_tough_wiccan",
+      "breakpoints": true
     }
   ]
 }

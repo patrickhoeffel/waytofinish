@@ -6,7 +6,9 @@ import { z } from 'zod'
 import type { Db } from '@weftotum/db'
 import { Graph } from '@weftotum/graph'
 import { CHAT_MAX_CHARS, chatMemories, chatMessages, chatThreads, resolvePreferences, users, type ChatEvent } from '@weftotum/schema'
-import { createAnthropicClient, DEFAULT_EXTRACTION_MODEL } from './extractor'
+import { createAnthropicClient } from './extractor'
+import { effortOf, fallbackOptions, modelFor, thinkingOff } from './models'
+import { AiBudgetExceeded, assertAiBudget, metered, runWithAi, withAgent } from './usage'
 
 /**
  * The chat assistant in the right-hand column. Guardrails, outermost first:
@@ -21,8 +23,6 @@ import { createAnthropicClient, DEFAULT_EXTRACTION_MODEL } from './extractor'
  * user allows it, remember / forget.
  */
 
-export const CHAT_MODEL = DEFAULT_EXTRACTION_MODEL
-export const MODERATION_MODEL = 'claude-haiku-4-5'
 /** Most model turns in one reply (each tool round is one) */
 export const MAX_TOOL_ROUNDS = 6
 /** History sent with each turn, newest kept first (about 8k tokens) */
@@ -158,25 +158,26 @@ export class ChatAgent {
   private readonly moderationModel: string
 
   constructor(o: { client?: ChatClient; model?: string; moderationModel?: string } = {}) {
-    this.client = o.client ?? createAnthropicClient()
-    this.model = o.model ?? CHAT_MODEL
-    this.moderationModel = o.moderationModel ?? MODERATION_MODEL
+    this.client = metered(o.client ?? createAnthropicClient())
+    this.model = o.model ?? modelFor('chat')
+    this.moderationModel = o.moderationModel ?? modelFor('moderation')
   }
 
   /** Classifies one message. If the classifier is unavailable, falls back to the word list. */
   async moderate(text: string, who: 'user' | 'assistant', signal?: AbortSignal): Promise<ModerationResult> {
     try {
-      const res = await this.client.beta.messages.parse({
+      const res = await withAgent('moderation', () => this.client.beta.messages.parse({
         model: this.moderationModel,
-        max_tokens: 200,
-        output_config: { format: betaZodOutputFormat(Moderation) },
+        max_tokens: 1000,
+        ...thinkingOff(this.moderationModel),
+        output_config: { ...effortOf(this.moderationModel, 'moderation'), format: betaZodOutputFormat(Moderation) },
         system: MODERATION_SYSTEM,
         messages: [{ role: 'user', content: `Written by: ${who === 'user' ? 'the person using the assistant' : 'the assistant'}\n<text>\n${escapeTags(text.slice(0, CHAT_MAX_CHARS * 4))}\n</text>` }],
-      }, signal ? { signal } : undefined)
+      }, signal ? { signal } : undefined))
       if (res.stop_reason === 'refusal') return { allowed: false, category: 'other' }
       if (res.parsed_output) return res.parsed_output
     } catch (err) {
-      if (err instanceof APIUserAbortError) throw err
+      if (err instanceof APIUserAbortError || err instanceof AiBudgetExceeded) throw err
       // Fall through to the deterministic check
     }
     return hasProfanity(text) ? { allowed: false, category: 'profanity' } : { allowed: true, category: 'none' }
@@ -193,6 +194,9 @@ export class ChatAgent {
     if (!u) throw new Error('user not found')
     const prefs = resolvePreferences(u.preferences)
     const now = i.now ?? new Date()
+    // Out of today's AI allowance: refuse before anything is saved (AiBudgetExceeded reaches the route)
+    return runWithAi({ db: i.db, userId: i.userId }, async () => {
+    await assertAiBudget()
 
     // Title a new chat from its first message
     let title = thread.title
@@ -239,16 +243,15 @@ export class ChatAgent {
     try {
       for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
         if (round > 0 && reply && !reply.endsWith('\n')) { reply += '\n\n'; await i.emit({ type: 'text', text: '\n\n' }) }
-        const stream = this.client.beta.messages.stream({
+        const stream = withAgent('chat', () => this.client.beta.messages.stream({
           model: this.model,
           max_tokens: 8000,
-          betas: ['server-side-fallback-2026-07-01'],
-          fallbacks: 'default',
-          output_config: { effort: 'medium' },
+          ...fallbackOptions(this.model),
+          output_config: { ...effortOf(this.model, 'chat') },
           system,
           tools,
           messages,
-        }, i.signal ? { signal: i.signal } : undefined)
+        }, i.signal ? { signal: i.signal } : undefined))
         stream.on('text', (delta) => { reply += delta; void i.emit({ type: 'text', text: delta }) })
         const message: BetaMessage = await stream.finalMessage()
         if (message.stop_reason === 'refusal') { stoppedBy = 'refusal'; break }
@@ -270,7 +273,11 @@ export class ChatAgent {
       }
     } catch (err) {
       if (err instanceof APIUserAbortError || i.signal?.aborted) aborted = true
-      else {
+      else if (err instanceof AiBudgetExceeded) {
+        // Ran out part-way (a long tool loop): keep what was written, say why it stopped
+        if (!reply.trim()) throw err
+        await i.emit({ type: 'error', error: err.message })
+      } else {
         await i.emit({ type: 'error', error: 'The assistant is unavailable right now. Please try again in a moment.' })
         if (!reply.trim()) throw err
       }
@@ -301,6 +308,7 @@ export class ChatAgent {
     await i.db.update(chatThreads).set({ title, updatedAt: new Date() }).where(eq(chatThreads.id, thread.id))
     if (!aborted) await i.emit({ type: 'done', messageId: a!.id, title })
     return { userMessageId: userMsg.id, assistantMessageId: a!.id, blocked }
+    })
   }
 
   private async runTool(

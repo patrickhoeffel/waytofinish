@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNull } from 'drizzle-orm'
 import { createDb, dbConfigFromEnv } from '@weftotum/db'
 import { PostgresVault, loadRootEnv } from '@weftotum/mcp'
-import { CommitmentExtractor, MeetingPrepAgent, syncCalendar, syncConnection } from '@weftotum/agents'
+import { CommitmentExtractor, MeetingPrepAgent, setAiDb, syncCalendar, syncConnection } from '@weftotum/agents'
 import { mcpServers, users } from '@weftotum/schema'
 
 /**
@@ -19,10 +19,10 @@ const { db, close } = await createDb(config)
 const key = process.env.CREDENTIAL_MASTER_KEY
 if (!key) throw new Error('CREDENTIAL_MASTER_KEY is required: connections cannot be read without it')
 const vault = new PostgresVault(db, key)
-const model = process.env.WEFTOTUM_EXTRACTION_MODEL ? { model: process.env.WEFTOTUM_EXTRACTION_MODEL } : {}
-const extractor = new CommitmentExtractor(model)
+setAiDb(db)
+const extractor = new CommitmentExtractor()
 let prepAgent: MeetingPrepAgent | undefined
-try { prepAgent = new MeetingPrepAgent(model) } catch { prepAgent = undefined }
+try { prepAgent = new MeetingPrepAgent() } catch { prepAgent = undefined }
 
 const rows = await db
   .select({ server: mcpServers })

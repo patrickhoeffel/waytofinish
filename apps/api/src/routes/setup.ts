@@ -77,7 +77,7 @@ export function setupRoutes(deps: Deps) {
       const user = c.get('user')
       let extractor: Pick<CommitmentExtractor, 'extract'>
       try {
-        extractor = deps.extractor ?? new CommitmentExtractor(process.env.WEFTOTUM_EXTRACTION_MODEL ? { model: process.env.WEFTOTUM_EXTRACTION_MODEL } : {})
+        extractor = deps.extractor ?? new CommitmentExtractor()
       } catch (err) {
         return c.json({ error: `The extractor needs Anthropic credentials: ${err instanceof Error ? err.message : String(err)}` }, 503)
       }

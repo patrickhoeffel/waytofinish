@@ -7,6 +7,7 @@ import type { CommitmentExtractor } from './extractor'
 import type { MeetingPrepAgent } from './meeting-prep'
 import { ingestItem } from './index'
 import { TriageClassifier, defaultTriageModel, makeIngestTriage } from './triage-classifier'
+import { AiBudgetExceeded, runWithAi } from './usage'
 
 /**
  * One pass over one connection: fetch what is new through its MCP server, run each item through
@@ -14,7 +15,12 @@ import { TriageClassifier, defaultTriageModel, makeIngestTriage } from './triage
  * The cursor (lastSyncedAt) only moves when the whole fetch succeeded, so a failed pass is retried
  * from the same point next time; items already done are skipped by the ingested_items ledger.
  */
-export async function syncConnection(o: {
+export function syncConnection(o: Parameters<typeof syncConnectionInner>[0]) {
+  // Model calls in here are metered and limited as this user's
+  return runWithAi({ db: o.db, userId: o.userId }, () => syncConnectionInner(o))
+}
+
+async function syncConnectionInner(o: {
   db: Db
   vault: CredentialVault
   extractor: Pick<CommitmentExtractor, 'extract'>
@@ -80,7 +86,7 @@ export async function syncConnection(o: {
   const graph = new Graph(o.db, o.userId)
   const classifier = o.triage === undefined ? new TriageClassifier({ model: defaultTriageModel() }) : o.triage
   const ctx = { userId: u.id, user: { name: u.displayName, email: await selfAddress(o.db, u.id), timezone: u.timezone }, graph, extractor: o.extractor, triage: classifier ? makeIngestTriage(o.db, o.userId, classifier) : undefined }
-  const result: SyncResult = { fetched: items.length, proposed: 0, duplicates: 0, skipped: 0, errors: [], via, ignored: 0 }
+  const result: SyncResult = { fetched: items.length, proposed: 0, duplicates: 0, skipped: 0, errors: [], via, ignored: 0, deferred: 0 }
 
   // A few items at a time: fast enough for "Sync now", gentle on rate limits.
   const queue = [...items]
@@ -91,6 +97,7 @@ export async function syncConnection(o: {
         if (r.status === 'proposed') result.proposed += r.created.length
         else if (r.status === 'duplicate') result.duplicates++
         else if (r.status === 'ignored') result.ignored = (result.ignored ?? 0) + 1
+        else if (r.status === 'deferred') result.deferred = (result.deferred ?? 0) + 1
         else result.skipped++
       } catch (err) {
         result.errors.push(`${item.externalId}: ${err instanceof Error ? err.message : String(err)}`)
@@ -114,8 +121,9 @@ export async function syncConnection(o: {
   // New mail and chat may belong to an upcoming or recent meeting (tags from triage help, so after it)
   try { result.contextLinked = await graph.autoLinkContext() } catch (err) { result.errors.push(`context: ${err instanceof Error ? err.message : String(err)}`) }
 
-  // Triage problems do not hold back the sync cursor; ingestion problems do
-  if (ingestErrors === 0) {
+  // Triage problems do not hold back the sync cursor; ingestion problems and deferred items do, so
+  // what was left for later (out of AI allowance) is fetched again on the next sync
+  if (ingestErrors === 0 && !result.deferred) {
     await o.db.update(mcpServers).set({ lastSyncedAt: startedAt, updatedAt: new Date() }).where(eq(mcpServers.id, server.id))
   }
   return result
@@ -127,7 +135,12 @@ export async function syncConnection(o: {
  * have ended move to Completed. Events that disappear from the
  * window drop their meeting task. Reported as fetched events and newly created meeting tasks.
  */
-export async function syncCalendar(o: {
+export function syncCalendar(o: Parameters<typeof syncCalendarInner>[0]) {
+  // Model calls in here are metered and limited as this user's
+  return runWithAi({ db: o.db, userId: o.userId }, () => syncCalendarInner(o))
+}
+
+async function syncCalendarInner(o: {
   db: Db
   vault: CredentialVault
   userId: string
@@ -184,7 +197,12 @@ export async function syncCalendar(o: {
  * missed earlier), three at a time. A definite answer, including "no prep" or a refusal, marks the
  * meeting checked; a thrown error leaves it for the next sync.
  */
-export async function proposePrep(o: { db: Db; userId: string; graph: Graph; agent: Pick<MeetingPrepAgent, 'propose'>; errors: string[]; concurrency?: number }): Promise<number> {
+export function proposePrep(o: Parameters<typeof proposePrepInner>[0]) {
+  // Model calls in here are metered and limited as this user's
+  return runWithAi({ db: o.db, userId: o.userId }, () => proposePrepInner(o))
+}
+
+async function proposePrepInner(o: { db: Db; userId: string; graph: Graph; agent: Pick<MeetingPrepAgent, 'propose'>; errors: string[]; concurrency?: number }): Promise<number> {
   const [u] = await o.db.select().from(users).where(eq(users.id, o.userId)).limit(1)
   if (!u) return 0
   const user = { name: u.displayName, email: await selfAddress(o.db, u.id), timezone: u.timezone }
@@ -211,6 +229,8 @@ export async function proposePrep(o: { db: Db; userId: string; graph: Graph; age
       } catch (err) {
         await o.graph.releasePrepCheck(m.eventId)
         o.errors.push(`prep for ${m.title}: ${err instanceof Error ? err.message : String(err)}`)
+        // Out of AI allowance: the rest wait for the next sync after it resets
+        if (err instanceof AiBudgetExceeded) { queue.length = 0; return }
       }
     }
   }

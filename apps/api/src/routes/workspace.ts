@@ -7,6 +7,7 @@ import { catalogEntry, chatConversation, gmailAttachment, gmailConversation, gma
 import { CommitmentExtractor, MIN_CONFIDENCE, PRIORITY_VALUE, ReplyDrafter, proposeFollowups } from '@weftotum/agents'
 import { selfAddress } from '@weftotum/graph'
 import type { Deps } from '../deps'
+import { aiLimitResponse } from '../ai'
 import type { AppEnv } from '../auth/middleware'
 
 /**
@@ -66,7 +67,7 @@ export function workspaceRoutes(deps: Deps) {
       if (!ctx?.meeting) return c.json({ error: 'this task is not linked to a meeting' }, 404)
       let extractor: Pick<CommitmentExtractor, 'extract'>
       try {
-        extractor = deps.extractor ?? new CommitmentExtractor(process.env.WEFTOTUM_EXTRACTION_MODEL ? { model: process.env.WEFTOTUM_EXTRACTION_MODEL } : {})
+        extractor = deps.extractor ?? new CommitmentExtractor({ role: 'followups' })
       } catch (err) {
         return c.json({ error: `The follow-up agent needs Anthropic credentials: ${err instanceof Error ? err.message : String(err)}` }, 503)
       }
@@ -87,6 +88,8 @@ export function workspaceRoutes(deps: Deps) {
         const view: FollowupsResult = { created: r.created }
         return c.json(view, 201)
       } catch (err) {
+        const limited = aiLimitResponse(c, err)
+        if (limited) return limited
         return c.json({ error: err instanceof Error ? err.message : String(err) }, 502)
       }
     })
@@ -98,6 +101,8 @@ export function workspaceRoutes(deps: Deps) {
         if (!view) return c.json({ error: `conversations are not available for ${catalogEntry(r.server.catalogSlug ?? '')?.name ?? 'this connector'} yet` }, 501)
         return c.json(view)
       } catch (err) {
+        const limited = aiLimitResponse(c, err)
+        if (limited) return limited
         return c.json({ error: err instanceof Error ? err.message : String(err) }, 502)
       }
     })
@@ -143,6 +148,8 @@ export function workspaceRoutes(deps: Deps) {
         await deps.audit(user.id, 'user', 'message.imported', messageId, { threadId })
         return c.json({ messageId }, 201)
       } catch (err) {
+        const limited = aiLimitResponse(c, err)
+        if (limited) return limited
         return c.json({ error: err instanceof Error ? err.message : String(err) }, 502)
       }
     })
@@ -277,7 +284,7 @@ export function workspaceRoutes(deps: Deps) {
       if ('error' in r) return c.json({ error: r.error }, r.status)
       let extractor: Pick<CommitmentExtractor, 'extract'>
       try {
-        extractor = deps.extractor ?? new CommitmentExtractor(process.env.WEFTOTUM_EXTRACTION_MODEL ? { model: process.env.WEFTOTUM_EXTRACTION_MODEL } : {})
+        extractor = deps.extractor ?? new CommitmentExtractor()
       } catch (err) {
         return c.json({ error: `The extractor needs Anthropic credentials: ${err instanceof Error ? err.message : String(err)}` }, 503)
       }
@@ -313,6 +320,8 @@ export function workspaceRoutes(deps: Deps) {
         await deps.audit(user.id, 'agent:find-tasks', 'message.tasks.proposed', r.message.id, { count: created.length })
         return c.json({ created }, 201)
       } catch (err) {
+        const limited = aiLimitResponse(c, err)
+        if (limited) return limited
         return c.json({ error: err instanceof Error ? err.message : String(err) }, 502)
       }
     })
@@ -327,7 +336,7 @@ export function workspaceRoutes(deps: Deps) {
         const taskId = c.req.valid('json').taskId
         const task = taskId ? (await deps.graphFor(user.id).taskContext(taskId))?.task : undefined
         const [u] = await deps.db.select().from(users).where(eq(users.id, user.id)).limit(1)
-        const drafter = deps.drafter ?? new ReplyDrafter(process.env.WEFTOTUM_EXTRACTION_MODEL ? { model: process.env.WEFTOTUM_EXTRACTION_MODEL } : {})
+        const drafter = deps.drafter ?? new ReplyDrafter()
         const result = await drafter.draft({
           user: { name: u?.displayName ?? null, email: r.account },
           system: conv.system.label,
@@ -339,6 +348,8 @@ export function workspaceRoutes(deps: Deps) {
         await deps.audit(user.id, 'agent:reply-drafter', 'message.reply.drafted', r.message.id, { chars: result.text.length })
         return c.json({ text: result.text })
       } catch (err) {
+        const limited = aiLimitResponse(c, err)
+        if (limited) return limited
         return c.json({ error: err instanceof Error ? err.message : String(err) }, 502)
       }
     })

@@ -2,9 +2,13 @@ import { z } from 'zod'
 import type { Graph } from '@weftotum/graph'
 import type { IngestTriage } from './triage-classifier'
 import { CommitmentExtractor, PRIORITY_VALUE, type ExtractInput, type ExtractResult } from './extractor'
+import { AiBudgetExceeded } from './usage'
 
 export * from './extractor'
 export * from './triage-classifier'
+export * from './models'
+export * from './pricing'
+export * from './usage'
 
 /**
  * An agent is a named unit of work the worker runs inside a Temporal workflow. Agents read
@@ -56,6 +60,8 @@ export type IngestOutcome =
   | { status: 'proposed'; created: string[]; belowThreshold: number }
   /** Triage says this does not matter: kept as a message, not sent to the extractor */
   | { status: 'ignored' }
+  /** Out of today's AI allowance: kept as a message, not marked done, read again on a later sync */
+  | { status: 'deferred' }
 
 /**
  * Ingest one upstream item: de-duplicate on provenance, extract, and write proposed commitments with
@@ -104,7 +110,13 @@ export const ingestItem: Agent<IngestItemInput, IngestOutcome> = {
     // Model and network errors throw out of here unmarked, so Temporal retries the item.
     // Refusals, oversize, truncated and unparseable results are final: retrying will not change them.
     const knownProjects = await ctx.graph.projects.forAgents()
-    const result = await ctx.extractor.extract({ user: ctx.user, source: input.source, observedAt: input.observedAt, text: input.text, knownProjects })
+    let result: ExtractResult
+    try {
+      result = await ctx.extractor.extract({ user: ctx.user, source: input.source, observedAt: input.observedAt, text: input.text, knownProjects })
+    } catch (err) {
+      if (err instanceof AiBudgetExceeded) return { status: 'deferred' }
+      throw err
+    }
     if (!result.ok) {
       await ctx.graph.markIngested(input.serverId, input.externalId, result.reason, 0)
       return { status: 'skipped', reason: result.reason, detail: result.detail }

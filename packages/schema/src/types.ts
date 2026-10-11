@@ -157,6 +157,8 @@ export const SyncResult = z.object({
   contextLinked: z.number().int().optional(),
   /** Items skipped before extraction because triage says they do not matter */
   ignored: z.number().int().optional(),
+  /** Items left for a later sync because the user's daily AI allowance is used up */
+  deferred: z.number().int().optional(),
 })
 export type SyncResult = z.infer<typeof SyncResult>
 
@@ -664,3 +666,45 @@ export type ChatEvent =
   | { type: 'replace'; text: string; reason: 'moderation' | 'refusal' | 'mask' }
   | { type: 'done'; messageId: string; title: string }
   | { type: 'error'; error: string }
+
+// ---- AI usage and limits ----
+
+/** Your own AI spend today (UTC) and your daily allowance; limitUsd null means no limit */
+export const MeUsage = z.object({
+  todayUsd: z.number(),
+  limitUsd: z.number().nullable(),
+  /** When today's allowance resets: the next midnight UTC */
+  resetsAt: z.string(),
+})
+export type MeUsage = z.infer<typeof MeUsage>
+
+const UsageSlice = z.object({ name: z.string(), usd: z.number(), calls: z.number().int() })
+export const AdminUsageUser = z.object({
+  id: z.uuid(),
+  /** Masked contact, or a label such as "local user"; never the full identifier */
+  label: z.string(),
+  role: z.enum(['user', 'superuser']),
+  todayUsd: z.number(),
+  d7Usd: z.number(),
+  d30Usd: z.number(),
+  /** Calls in the period asked for */
+  calls: z.number().int(),
+  /** The allowance that applies (override or role default); null = unlimited */
+  limitUsd: z.number().nullable(),
+  /** Set for this user specifically; null = the role default applies */
+  limitOverrideUsd: z.number().nullable(),
+  byAgent: z.array(UsageSlice),
+  byModel: z.array(UsageSlice),
+})
+export type AdminUsageUser = z.infer<typeof AdminUsageUser>
+export const AdminUsageView = z.object({
+  days: z.number().int(),
+  totals: z.object({ todayUsd: z.number(), d7Usd: z.number(), d30Usd: z.number(), calls: z.number().int() }),
+  /** One entry per UTC day in the period, oldest first, zero-filled */
+  daily: z.array(z.object({ date: z.string(), usd: z.number(), calls: z.number().int() })),
+  users: z.array(AdminUsageUser),
+  /** Unattributed calls (made outside any user's context) in the period */
+  unattributedUsd: z.number(),
+  defaults: z.object({ userUsd: z.number().nullable(), superuserUsd: z.number().nullable(), totalUsd: z.number().nullable() }),
+})
+export type AdminUsageView = z.infer<typeof AdminUsageView>

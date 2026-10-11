@@ -21,7 +21,7 @@ export function calendarRoutes(deps: Deps) {
     // The prep agent needs Anthropic credentials; without them meetings still sync, just without prep
     let prepAgent = deps.prepAgent
     if (!prepAgent) {
-      try { prepAgent = new MeetingPrepAgent(process.env.WEFTOTUM_EXTRACTION_MODEL ? { model: process.env.WEFTOTUM_EXTRACTION_MODEL } : {}) } catch { prepAgent = undefined }
+      try { prepAgent = new MeetingPrepAgent() } catch { prepAgent = undefined }
     }
     const out = await Promise.all(conns.map(async (s) => {
       try { return { account: s.label, ...(await syncCalendar({ db: deps.db, vault: deps.vault, userId: user.id, server: s, prepAgent })) } }

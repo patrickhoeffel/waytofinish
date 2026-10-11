@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import { streamSSE } from 'hono/streaming'
 import { zValidator } from '@hono/zod-validator'
 import { and, asc, desc, eq } from 'drizzle-orm'
-import { ChatAgent } from '@weftotum/agents'
+import { ChatAgent, AiBudgetExceeded } from '@weftotum/agents'
 import { CHAT_MAX_CHARS, CreateChatThread, chatMemories, chatMessages, chatThreads, type ChatEvent, type ChatMemoryView, type ChatMessageView, type ChatThreadView } from '@weftotum/schema'
 import type { Deps } from '../deps'
 import type { AppEnv } from '../auth/middleware'
@@ -79,6 +79,7 @@ export function chatRoutes(deps: Deps) {
             audit: (event, detail) => deps.audit(user.id, 'agent:chat', event, id, detail),
           })
         } catch (err) {
+          if (err instanceof AiBudgetExceeded) { await emit({ type: 'error', error: err.message }); return }
           await emit({ type: 'error', error: 'The assistant is unavailable right now. Please try again in a moment.' })
           console.error('chat turn failed', err instanceof Error ? err.message : err)
         }

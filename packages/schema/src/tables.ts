@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import {
+  bigint,
   boolean,
   customType,
   index,
@@ -57,6 +58,8 @@ export const users = pgTable('users', {
   timezone: text('timezone').notNull().default('UTC'),
   /** UserPreferences: only the keys the user has changed; defaults fill the rest */
   preferences: jsonb('preferences').notNull().default({}),
+  /** This user's daily AI allowance in micro-dollars; null = the default for their role, 0 = AI off */
+  aiDailyLimitMicros: bigint('ai_daily_limit_micros', { mode: 'number' }),
   ...timestamps,
 }, (t) => [
   uniqueIndex('users_email_idx').on(t.email),
@@ -321,5 +324,23 @@ export const chatMemories = pgTable('chat_memories', {
   threadId: uuid('thread_id').references(() => chatThreads.id, { onDelete: 'set null' }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [index('chat_memories_user_idx').on(t.userId, t.createdAt)])
+
+/**
+ * One row per Claude API call: who it was for, which agent, which model, the tokens and what it cost
+ * (micro-dollars, priced at call time). The cost meter and the daily limits read this.
+ */
+export const aiUsage = pgTable('ai_usage', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  /** Null for calls made outside any user's context */
+  userId: uuid('user_id').references(() => users.id, { onDelete: 'cascade' }),
+  agent: text('agent').notNull(),
+  model: text('model').notNull(),
+  inputTokens: integer('input_tokens').notNull().default(0),
+  cacheWriteTokens: integer('cache_write_tokens').notNull().default(0),
+  cacheReadTokens: integer('cache_read_tokens').notNull().default(0),
+  outputTokens: integer('output_tokens').notNull().default(0),
+  costMicros: bigint('cost_micros', { mode: 'number' }).notNull(),
+  at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index('ai_usage_user_at_idx').on(t.userId, t.at), index('ai_usage_at_idx').on(t.at)])
 
 export const schemaVersion = sql`1`

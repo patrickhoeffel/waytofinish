@@ -182,9 +182,9 @@ describe('triage', () => {
     expect(calls.map((c) => (c.messages[0].content.match(/^#\d+ ·/gm) ?? []).length)).toEqual([MAX_BATCH, 5])
     const req = calls[0]
     expect(req.tools).toBeUndefined()
-    expect(req.model).toBe('claude-opus-5-5')
-    expect(req.fallbacks).toBe('default')
-    expect(req.betas).toContain('server-side-fallback-2026-07-01')
+    expect(req.model).toBe('claude-haiku-5-5')
+    expect(req.fallbacks).toBeUndefined()
+    expect(req.betas).toBeUndefined()
     expect(req.output_config.effort).toBe('low')
     expect(req.system[0]).toMatchObject({ text: TRIAGE_SYSTEM, cache_control: { type: 'ephemeral' } })
     expect(calls.map((c) => c.messages[0].content).join('').match(/<\/items>/g)).toHaveLength(2)

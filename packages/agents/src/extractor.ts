@@ -1,6 +1,8 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod'
 import { z } from 'zod'
+import { effortFor, fallbackOptions, modelFor } from './models'
+import { metered, withAgent } from './usage'
 
 /**
  * Commitment extraction from one ingested item (an email, a Slack thread, a ticket).
@@ -65,6 +67,8 @@ export type ExtractInput = {
 
 export type ExtractorOptions = {
   client?: Pick<Anthropic, 'beta'>
+  /** Which job this extractor does: mail and chat (extraction) or meeting notes (followups). Picks the model. */
+  role?: 'extraction' | 'followups'
   model?: string
   effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'
   /** Items longer than this are refused rather than silently truncated */
@@ -84,19 +88,19 @@ export function createAnthropicClient(env: Record<string, string | undefined> = 
   return new Anthropic(workspace ? { defaultHeaders: { 'anthropic-workspace-id': workspace } } : {})
 }
 
-export const DEFAULT_EXTRACTION_MODEL = 'claude-opus-5-5'
-
 export class CommitmentExtractor {
   private readonly client: Pick<Anthropic, 'beta'>
+  private readonly role: 'extraction' | 'followups'
   private readonly model: string
   private readonly effort: NonNullable<ExtractorOptions['effort']>
   private readonly maxChars: number
 
   constructor(o: ExtractorOptions = {}) {
-    this.client = o.client ?? createAnthropicClient()
-    this.model = o.model ?? DEFAULT_EXTRACTION_MODEL
-    // Set explicitly: Opus 5.5 defaults to medium, other models to high
-    this.effort = o.effort ?? 'medium'
+    this.client = metered(o.client ?? createAnthropicClient())
+    this.role = o.role ?? 'extraction'
+    this.model = o.model ?? modelFor(this.role)
+    // Set explicitly: model defaults differ (Sonnet 5.5 defaults to high)
+    this.effort = o.effort ?? effortFor(this.role)
     this.maxChars = o.maxChars ?? 200_000
   }
 
@@ -111,15 +115,14 @@ export class CommitmentExtractor {
       `Known projects:${input.knownProjects?.length ? '\n' + input.knownProjects.slice(0, 50).map(projectLine).join('\n') : ' (none yet)'}`,
     ].join('\n')
 
-    const response = await this.client.beta.messages.parse({
+    const response = await withAgent(this.role, () => this.client.beta.messages.parse({
       model: this.model,
       max_tokens: 16000,
-      betas: ['server-side-fallback-2026-07-01'],
-      fallbacks: 'default',
-      output_config: { effort: this.effort, format: betaZodOutputFormat(ExtractionSchema) },
+      ...fallbackOptions(this.model),
+      output_config: { ...(this.model === 'claude-haiku-4-5' ? {} : { effort: this.effort }), format: betaZodOutputFormat(ExtractionSchema) },
       system: [{ type: 'text', text: EXTRACTION_SYSTEM, cache_control: { type: 'ephemeral' } }],
       messages: [{ role: 'user', content: `${context}\n\n<item>\n${escapeItem(input.text)}\n</item>` }],
-    })
+    }))
 
     if (response.stop_reason === 'refusal') {
       return { ok: false, reason: 'refused', detail: response.stop_details?.category ?? undefined }

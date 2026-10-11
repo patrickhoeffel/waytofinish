@@ -33,8 +33,8 @@ describe('MeetingPrepAgent', () => {
     expect(await new MeetingPrepAgent({ client }).propose(meeting())).toEqual({ ok: true, prep: [] })
     const req = calls[0]
     expect(req.tools).toBeUndefined()
-    expect(req.model).toBe('claude-opus-5-5')
-    expect(req.output_config.effort).toBe('low')
+    expect(req.model).toBe('claude-sonnet-5-5')
+    expect(req.output_config.effort).toBe('medium')
     expect(req.fallbacks).toBe('default')
     expect(req.betas).toContain('server-side-fallback-2026-07-01')
     expect(req.system[0]).toMatchObject({ text: PREP_SYSTEM, cache_control: { type: 'ephemeral' } })

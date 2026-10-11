@@ -1,7 +1,9 @@
 import type Anthropic from '@anthropic-ai/sdk'
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod'
 import { z } from 'zod'
-import { createAnthropicClient, DEFAULT_EXTRACTION_MODEL } from './extractor'
+import { createAnthropicClient } from './extractor'
+import { effortOf, fallbackOptions, modelFor } from './models'
+import { metered, withAgent } from './usage'
 
 /**
  * Decides, when a meeting lands on the task list, whether it needs prep, and proposes up to three
@@ -58,8 +60,8 @@ export class MeetingPrepAgent {
   private readonly client: Pick<Anthropic, 'beta'>
   private readonly model: string
   constructor(o: { client?: Pick<Anthropic, 'beta'>; model?: string } = {}) {
-    this.client = o.client ?? createAnthropicClient()
-    this.model = o.model ?? DEFAULT_EXTRACTION_MODEL
+    this.client = metered(o.client ?? createAnthropicClient())
+    this.model = o.model ?? modelFor('prep')
   }
 
   async propose(m: MeetingInput): Promise<PrepResult> {
@@ -80,15 +82,14 @@ export class MeetingPrepAgent {
       m.description ? `Description:\n${m.description}` : 'Description: (none)',
     ].filter(Boolean).join('\n')
 
-    const res = await this.client.beta.messages.parse({
+    const res = await withAgent('prep', () => this.client.beta.messages.parse({
       model: this.model,
-      max_tokens: 4000,
-      betas: ['server-side-fallback-2026-07-01'],
-      fallbacks: 'default',
-      output_config: { effort: 'low', format: betaZodOutputFormat(PrepSchema) },
+      max_tokens: 8000,
+      ...fallbackOptions(this.model),
+      output_config: { ...effortOf(this.model, 'prep'), format: betaZodOutputFormat(PrepSchema) },
       system: [{ type: 'text', text: PREP_SYSTEM, cache_control: { type: 'ephemeral' } }],
       messages: [{ role: 'user', content: `${context}\n\n<meeting>\n${escapeMeeting(meeting)}\n</meeting>` }],
-    })
+    }))
     if (res.stop_reason === 'refusal') return { ok: false, reason: 'refused', detail: res.stop_details?.category ?? undefined }
     if (res.stop_reason === 'max_tokens') return { ok: false, reason: 'truncated' }
     const parsed = res.parsed_output

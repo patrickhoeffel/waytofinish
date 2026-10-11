@@ -5,14 +5,16 @@ import { z } from 'zod'
 import type { Db } from '@weftotum/db'
 import { selfAddress, Triage, effectiveImportance, type UnclassifiedMessage } from '@weftotum/graph'
 import { mcpServers, users, type Tier, type TriageRunResult } from '@weftotum/schema'
-import { createAnthropicClient, DEFAULT_EXTRACTION_MODEL } from './extractor'
+import { createAnthropicClient } from './extractor'
+import { effortOf, fallbackOptions, modelFor } from './models'
+import { AiBudgetExceeded, metered, runWithAi, withAgent } from './usage'
 
 /**
  * Triage: decides which senders and messages matter, in three passes, cheapest first.
  *   1. Rules (free): Gmail categories, bulk-mail headers, no-reply addresses, your company domain,
  *      chat DMs, and time of day.
  *   2. History (free): people you write to, or whose tasks you took on, are important.
- *   3. Model (only what is left): Opus 5.5 at low effort, batches of up to 20, no tools.
+ *   3. Model (only what is left): the triage model (Haiku 5.5 by default) at low effort, batches of up to 20, no tools.
  * A tier or importance the user set is never overwritten.
  */
 
@@ -56,7 +58,7 @@ export const MAX_NEW_TAGS = 2
 export class TriageModel {
   private readonly client: Pick<Anthropic, 'beta'>
   constructor(private readonly o: { client?: Pick<Anthropic, 'beta'>; model?: string } = {}) {
-    this.client = o.client ?? createAnthropicClient()
+    this.client = metered(o.client ?? createAnthropicClient())
   }
 
   async classify(items: ModelItem[], ctx: { knownTags: { name: string; description: string | null }[]; timezone: string }): Promise<{ ok: true; result: Classification } | { ok: false; reason: string }> {
@@ -64,15 +66,15 @@ export class TriageModel {
     const body = items
       .map((i) => [`#${i.index} · ${i.source}${i.channel ? ` · ${i.channel}` : ''} · ${i.when}`, `From: ${i.from ?? 'unknown'}`, `Subject: ${i.subject}`, `Excerpt: ${i.excerpt}`].join('\n'))
       .join('\n\n')
-    const res = await this.client.beta.messages.parse({
-      model: this.o.model ?? DEFAULT_EXTRACTION_MODEL,
-      max_tokens: 8000,
-      betas: ['server-side-fallback-2026-07-01'],
-      fallbacks: 'default',
-      output_config: { effort: 'low', format: betaZodOutputFormat(Classification) },
+    const model = this.o.model ?? modelFor('triage')
+    const res = await withAgent('triage', () => this.client.beta.messages.parse({
+      model,
+      max_tokens: 16000,
+      ...fallbackOptions(model),
+      output_config: { ...effortOf(model, 'triage'), format: betaZodOutputFormat(Classification) },
       system: [{ type: 'text', text: TRIAGE_SYSTEM, cache_control: { type: 'ephemeral' } }],
       messages: [{ role: 'user', content: `Time zone: ${ctx.timezone}\nKnown tags (name: what belongs there):\n${ctx.knownTags.map((t) => `- ${t.name}${t.description ? `: ${t.description.replace(/\s+/g, ' ')}` : ''}`).join('\n')}\n\n<items>\n${escapeItems(body)}\n</items>` }],
-    })
+    }))
     if (res.stop_reason === 'refusal') return { ok: false, reason: 'refused' }
     if (res.stop_reason === 'max_tokens') return { ok: false, reason: 'truncated' }
     if (!res.parsed_output) return { ok: false, reason: 'unparseable' }
@@ -103,7 +105,11 @@ export class TriageClassifier {
   constructor(private readonly o: { model?: Pick<TriageModel, 'classify'> | null } = {}) {}
 
   /** Classifies unclassified messages (or the given ids). Model calls only for what rules and history leave open. */
-  async run(db: Db, userId: string, opts: { limit?: number; ids?: string[] } = {}): Promise<TriageRunResult> {
+  run(db: Db, userId: string, opts: { limit?: number; ids?: string[] } = {}): Promise<TriageRunResult> {
+    return runWithAi({ db, userId }, () => this.runInner(db, userId, opts))
+  }
+
+  private async runInner(db: Db, userId: string, opts: { limit?: number; ids?: string[] }): Promise<TriageRunResult> {
     const triage = new Triage(db, userId)
     await triage.ensureDefaultTags()
     const result: TriageRunResult = { classified: 0, byRule: 0, byHistory: 0, byModel: 0, sendersTiered: 0, tagsCreated: 0, errors: [] }
@@ -215,8 +221,15 @@ export class TriageClassifier {
             await this.apply(triage, p, s?.tier ?? null, 'model', result)
           }
         } catch (err) {
-          result.errors.push(err instanceof Error ? err.message : String(err))
           // A failed tag-only pass still records what the rules settled
+          if (err instanceof AiBudgetExceeded) {
+            // Out of AI allowance: settle what the rules already settled, leave the rest unclassified
+            // for a later run (after midnight UTC)
+            for (const p of toModel.slice(i).filter((x) => x.lock)) await this.apply(triage, p, p.lock!.tier, p.lock!.by, result)
+            result.errors.push(err.message)
+            break
+          }
+          result.errors.push(err instanceof Error ? err.message : String(err))
           for (const p of batch.filter((x) => x.lock)) await this.apply(triage, p, p.lock!.tier, p.lock!.by, result)
         }
       }

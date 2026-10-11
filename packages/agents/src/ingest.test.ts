@@ -30,14 +30,18 @@ function stubClient(output: Extraction | null, stop: string = 'end_turn') {
 const user = { name: 'Pat', email: 'pat@example.test', timezone: 'America/Chicago' }
 
 describe('CommitmentExtractor', () => {
-  it('sends no tools, a cached frozen system prompt, structured output and default fallbacks', async () => {
+  it('sends no tools, a cached frozen system prompt and structured output, on the extraction model', async () => {
     const { client, calls } = stubClient({ commitments: [] })
     await new CommitmentExtractor({ client }).extract({ user, source: 'gmail', observedAt: '2026-10-04T12:00:00Z', text: 'hi' })
     const req = calls[0]
     expect(req.tools).toBeUndefined()
-    expect(req.model).toBe('claude-opus-5-5')
-    expect(req.fallbacks).toBe('default')
-    expect(req.betas).toContain('server-side-fallback-2026-07-01')
+    expect(req.model).toBe('claude-haiku-5-5')
+    expect(req.output_config.effort).toBe('medium')
+    // Haiku 5.5 does not take the server-side fallback beta, so none is sent
+    expect(req.fallbacks).toBeUndefined()
+    expect(req.betas).toBeUndefined()
+    expect(req.temperature).toBeUndefined()
+    expect(req.tool_choice).toBeUndefined()
     expect(req.system[0].text).toBe(EXTRACTION_SYSTEM)
     expect(req.system[0].cache_control).toEqual({ type: 'ephemeral' })
     expect(req.output_config.format).toBeTruthy()

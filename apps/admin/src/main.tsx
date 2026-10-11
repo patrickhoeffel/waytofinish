@@ -6,6 +6,7 @@ import { AuthGate, ThemePicker } from '@weftotum/ui-web'
 import { APP_NAME, ApiError } from '@weftotum/ui-core'
 import '@weftotum/ui-web/styles.css'
 import { api } from './api'
+import { Usage } from './Usage'
 
 /**
  * Admin console. Light on purpose: accounts, activity, connector fleet. Tests and deployments are
@@ -24,6 +25,7 @@ function App() {
             <NavLink to="/testers">Testers</NavLink>
             <NavLink to="/activity">Activity</NavLink>
             <NavLink to="/connectors">Connectors</NavLink>
+            <NavLink to="/usage">Usage</NavLink>
             <a href={import.meta.env.VITE_CI_URL ?? '#'} target="_blank" rel="noreferrer">CI</a>
             <a href={import.meta.env.VITE_DEPLOY_URL ?? '#'} target="_blank" rel="noreferrer">Deploys</a>
             <ThemePicker />
@@ -34,6 +36,7 @@ function App() {
             <Route path="/testers" element={<Testers />} />
             <Route path="/activity" element={<Activity />} />
             <Route path="/connectors" element={<Connectors />} />
+            <Route path="/usage" element={<Usage />} />
           </Routes>
         </div>
       )}

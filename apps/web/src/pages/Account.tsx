@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import type { MeUsage } from '@weftotum/schema'
 import { ApiError } from '@weftotum/ui-core'
 import { deleteSignInAccount, friendly } from '@weftotum/ui-web'
 import { api } from '../api'
@@ -36,6 +37,7 @@ export function AccountSection() {
             <dd>{local ? 'Local mode · no sign-in' : maskContact(me.kind, me.contact) || 'Unknown'}</dd>
             <dt>Signed in with</dt><dd>{providerLabel(me.provider)}</dd>
             <dt>User id</dt><dd><code className="user-id">{me.id}</code></dd>
+            <dt>AI usage today</dt><dd><AiUsageLine /></dd>
             <dt><label htmlFor="account-name">Name</label></dt>
             <dd className="row wrap">
               <input id="account-name" maxLength={80} value={name} placeholder="How you'd like to be shown" onChange={(e) => setName(e.target.value)} onBlur={() => void saveName()} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
@@ -50,6 +52,22 @@ export function AccountSection() {
       {me && !local && <DeleteAccount />}
     </div>
   )
+}
+
+const usd = (n: number) => (n > 0 && n < 0.01 ? '<$0.01' : `$${n.toFixed(2)}`)
+
+/** "AI usage today: $0.12 of $1.00 (resets at midnight UTC)" */
+export function AiUsageLine() {
+  const [u, setU] = useState<MeUsage | null>(null)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => { api.me.usage().then(setU, () => setFailed(true)) }, [])
+  if (failed) return <span className="muted">Unavailable</span>
+  if (!u) return <span className="muted">…</span>
+  const text = u.limitUsd === null ? `${usd(u.todayUsd)} (no limit)`
+    : u.limitUsd === 0 ? 'AI features are turned off for your account'
+    : `${usd(u.todayUsd)} of ${usd(u.limitUsd)} (resets at midnight UTC)`
+  const over = u.limitUsd !== null && u.limitUsd > 0 && u.todayUsd >= u.limitUsd
+  return <span className={over ? 'alert' : undefined} data-testid="ai-usage">{text}{over ? '. Today\'s allowance is used up.' : ''}</span>
 }
 
 function DeleteAccount() {

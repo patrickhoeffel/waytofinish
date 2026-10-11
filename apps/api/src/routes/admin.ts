@@ -8,6 +8,8 @@ import { CreateInvite, auditEvents, invites, mcpServers, users, type AdminUserVi
 import type { Deps } from '../deps'
 import { requireSuperuser, type AppEnv } from '../auth/middleware'
 import { detectKind, identifierHash, maskIdentifier, normalizeIdentifier } from '../auth/identity'
+import { usdToMicros } from '@weftotum/agents'
+import { usageReport } from '../usage'
 
 /**
  * Admin console API. Superuser only. Deliberately small: accounts, activity, connector fleet health.
@@ -72,13 +74,25 @@ export function adminRoutes(deps: Deps) {
       }))
       return c.json(view)
     })
-    .patch('/users/:id', zValidator('json', z.object({ role: z.enum(['user', 'superuser']).optional(), disabled: z.boolean().optional() })), async (c) => {
+    /** The cost meter: AI spend per day, per user, per agent and model. ?days=1..90 (default 30) */
+    .get('/usage', async (c) => {
+      const days = Math.min(90, Math.max(1, Number(c.req.query('days') ?? 30) || 30))
+      const label = (u: typeof users.$inferSelect) => masked(u).contactMasked ?? u.displayName ?? `user ${u.id.slice(0, 8)}`
+      return c.json(await usageReport(deps.db, { days, label }))
+    })
+    .patch('/users/:id', zValidator('json', z.object({
+      role: z.enum(['user', 'superuser']).optional(),
+      disabled: z.boolean().optional(),
+      /** Daily AI allowance in USD for this user; null = the role default, 0 = AI off */
+      aiDailyLimitUsd: z.number().min(0).max(1000).nullable().optional(),
+    })), async (c) => {
       const body = c.req.valid('json')
       const [row] = await deps.db
         .update(users)
         .set({
           ...(body.role ? { role: body.role } : {}),
           ...(body.disabled !== undefined ? { disabledAt: body.disabled ? new Date() : null } : {}),
+          ...(body.aiDailyLimitUsd !== undefined ? { aiDailyLimitMicros: body.aiDailyLimitUsd === null ? null : usdToMicros(body.aiDailyLimitUsd) } : {}),
           updatedAt: new Date(),
         })
         .where(eq(users.id, c.req.param('id')))

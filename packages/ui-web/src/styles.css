@@ -489,3 +489,27 @@ body.resizing { cursor: col-resize; user-select: none; }
 @media (max-width: 1024px) {
   .col-workspace .panel-body.chat-mode { height: min(75dvh, 680px); flex: none; }
 }
+
+/* Admin › Usage: totals, a daily bar chart, per-user table with inline limits */
+.usage-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin: 12px 0; }
+.usage-stat { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 10px 12px; }
+.usage-stat strong { font-size: 20px; }
+.usage-chart { margin: 8px 0 16px; }
+.usage-chart svg { width: 100%; height: auto; display: block; }
+.usage-bar { fill: var(--accent); }
+.usage-bar:hover { fill: var(--rule); }
+.usage-axis { stroke: var(--line); }
+.usage-label { fill: var(--muted); font-size: 10px; }
+.usage-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.usage-table th, .usage-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.usage-table thead th { font-size: 12px; color: var(--muted); font-weight: 600; }
+.usage-table td { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.usage-table th[scope='row'] { font-weight: 500; }
+.usage-table th[scope='row'] .pill { margin-left: 6px; }
+.usage-limit { gap: 4px; align-items: center; }
+.usage-limit input { width: 72px; padding: 3px 6px; }
+.usage-detail td { background: var(--surface); white-space: normal; }
+.usage-split { gap: 24px; align-items: flex-start; }
+.usage-breakdown { list-style: none; margin: 4px 0 0; padding: 0; min-width: 240px; }
+.usage-breakdown li { display: flex; justify-content: space-between; gap: 16px; padding: 2px 0; font-size: 13px; }
+@media (max-width: 700px) { .usage-table { display: block; overflow-x: auto; } }
