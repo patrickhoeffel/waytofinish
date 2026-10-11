@@ -1,8 +1,9 @@
 import { Hono } from 'hono'
 import { eq } from 'drizzle-orm'
 import { ownContact } from '@weftotum/graph'
-import { auditEvents, resolvePreferences, UpdateMe, UpdatePreferences, users, type MeView } from '@weftotum/schema'
+import { auditEvents, resolvePreferences, UpdateMe, UpdatePreferences, users, type MeUsage, type MeView } from '@weftotum/schema'
 import type { Deps } from '../deps'
+import { microsToUsd, nextUtcMidnight, userAllowance } from '@weftotum/agents'
 import type { AppEnv } from '../auth/middleware'
 
 /** Your own account: who you are, your name and time zone, your preferences, and deleting it all. */
@@ -56,6 +57,12 @@ export function meRoutes(deps: Deps) {
       // Nothing about who it was: no id, no identifier
       await deps.audit(null, 'user', 'account.deleted')
       return c.json({ ok: true as const })
+    })
+    /** Your AI spend today (UTC) against your daily allowance */
+    .get('/usage', async (c) => {
+      const a = await userAllowance(deps.db, c.get('user').id)
+      const view: MeUsage = { todayUsd: microsToUsd(a.spentMicros), limitUsd: a.limitMicros === null ? null : microsToUsd(a.limitMicros), resetsAt: nextUtcMidnight().toISOString() }
+      return c.json(view)
     })
     // Personal settings (Settings › Preferences). Only changed keys are stored; defaults fill the rest.
     .get('/preferences', async (c) => {

@@ -2,6 +2,7 @@ import { serve } from '@hono/node-server'
 import { createDb, dbConfigFromEnv } from '@weftotum/db'
 import { MemoryVault, PostgresVault, googleConfigFromEnv, loadRootEnv } from '@weftotum/mcp'
 import { createApp } from './app'
+import { setAiDb } from '@weftotum/agents'
 import { mountWebApps } from './static'
 import { FirebaseVerifier, LocalVerifier } from './auth/verifier'
 import { planStartup } from './startup'
@@ -18,6 +19,7 @@ if (!plan.ok) {
 for (const w of plan.warnings) console.warn(w)
 
 const { db } = await createDb(config)
+setAiDb(db)
 
 const masterKey = process.env.CREDENTIAL_MASTER_KEY
 const vault = masterKey ? new PostgresVault(db, masterKey) : new MemoryVault()

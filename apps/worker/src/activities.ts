@@ -1,7 +1,7 @@
 import { and, eq, inArray } from 'drizzle-orm'
 import { createDb, dbConfigFromEnv, type Db } from '@weftotum/db'
 import { MemoryVault, PostgresVault, connect, policyFor, type CredentialVault } from '@weftotum/mcp'
-import { CommitmentExtractor, syncConnection } from '@weftotum/agents'
+import { CommitmentExtractor, setAiDb, syncConnection } from '@weftotum/agents'
 import { agentActions, mcpServers } from '@weftotum/schema'
 
 let shared: { db: Db; vault: CredentialVault; extractor: CommitmentExtractor } | undefined
@@ -9,8 +9,8 @@ async function deps() {
   if (!shared) {
     const { db } = await createDb(dbConfigFromEnv())
     const key = process.env.CREDENTIAL_MASTER_KEY
-    const model = process.env.WEFTOTUM_EXTRACTION_MODEL
-    shared = { db, vault: key ? new PostgresVault(db, key) : new MemoryVault(), extractor: new CommitmentExtractor(model ? { model } : {}) }
+    setAiDb(db)
+    shared = { db, vault: key ? new PostgresVault(db, key) : new MemoryVault(), extractor: new CommitmentExtractor() }
   }
   return shared
 }
