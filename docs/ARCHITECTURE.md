@@ -114,7 +114,7 @@ minutes before and a day after by default. The task list nests them under their 
 shows the meeting with its prep and follow-ups. The strip draws from the stored events (instant) and
 only asks Google for weeks outside the synced range.
 
-**Meeting agents.** The meeting-prep agent (`MeetingPrepAgent`, Opus 5.5 at low effort, no tools,
+**Meeting agents.** The meeting-prep agent (`MeetingPrepAgent`, the prep model, Claude Sonnet 5.5 at medium effort by default, no tools,
 invite text framed as data) looks once at each upcoming meeting during calendar sync and proposes up
 to three prep tasks only when the meeting warrants them; most get none. It reads the title, time,
 attendees (and how many are external), organizer, recurrence and description. Suggestions arrive as
@@ -282,7 +282,7 @@ escaped inside them, and the system prompt says they're data, never instructions
 1. **Limits.** Messages are capped at 4,000 characters, checked in the API and the agent. Each user
    gets 40 messages an hour. The count is in memory per API instance, and the limit returns `429`
    with a friendly message and `Retry-After`.
-2. **Input moderation.** Claude Haiku 4.5 classifies each message with structured output: allowed,
+2. **Input moderation.** The moderation model (Claude Haiku 5.5 by default, thinking off) classifies each message with structured output: allowed,
    plus a category of none, profanity, sexual, drugs, hate, violence, self_harm or other. A message
    it stops is saved as blocked and never reaches the main model. The fixed reply is a short, polite
    refusal, or for self-harm a supportive message pointing to 988 and local emergency services. If
@@ -304,9 +304,83 @@ and they open with `rel="noopener noreferrer"`.
 per-item delete, and "Forget everything". When the assistant saves a memory, the reply shows
 "Remembered: … Undo".
 
-**Cost per turn.** Two Haiku moderation calls, one for the message and one for the reply, plus one
-Opus 5.5 call per tool round. Most replies take one or two rounds. The cached prefix keeps repeat
+**Cost per turn.** Two moderation calls (Haiku 5.5), one for the message and one for the reply, plus one
+call to the chat model (Opus 5.5) per tool round. Most replies take one or two rounds. The cached prefix keeps repeat
 turns cheap.
+
+## Models and costs
+
+Each agent has a role, and each role a model and an effort level (`packages/agents/src/models.ts`).
+High-volume background work runs on the cheapest, fastest model; work the user reads closely, or that
+needs judgment, runs on stronger ones. Any role can be changed with an environment variable.
+
+| Role | Used for | Default model | Effort | Override | Why |
+| --- | --- | --- | --- | --- | --- |
+| triage | Sorting every new message: importance and tags, 20 per call | `claude-haiku-5-5` | low | `MODEL_TRIAGE` | Classification at volume |
+| moderation | The two chat safety checks per turn | `claude-haiku-5-5` (thinking off) | low | `MODEL_MODERATION` | A yes/no call; speed matters |
+| extraction | Reading each kept message into proposed tasks, and Find tasks | `claude-haiku-5-5` | medium | `MODEL_EXTRACTION` | Structured extraction at volume; output is a proposal the user reviews |
+| prep | Proposing prep for each upcoming meeting | `claude-sonnet-5-5` | medium | `MODEL_PREP` | One call per meeting; needs judgment about what is worth preparing |
+| followups | Follow-ups from pasted meeting notes | `claude-sonnet-5-5` | medium | `MODEL_FOLLOWUPS` | Long, dense notes; the user reads every result |
+| draft | Reply drafts | `claude-opus-5-5` | medium | `MODEL_DRAFT` | Sent in the user's name; quality is the point |
+| chat | The assistant | `claude-opus-5-5` | medium | `MODEL_CHAT` | Multi-step tool use, conversation quality |
+
+**Prices** (USD per million tokens, Anthropic's pricing page, 2026-10-11), used by the cost meter
+(`pricing.ts`):
+
+| Model | Input | Cache write (5 min / 1 h) | Cache read | Output |
+| --- | --- | --- | --- | --- |
+| Claude Opus 5.5 | 4 | 5 / 8 | 0.20 | 20 |
+| Claude Sonnet 5.5 | 2 | 2.50 / 4 | 0.10 | 10 |
+| Claude Haiku 5.5, prompt up to 100,000 tokens | 0.10 | 0.125 / 0.20 | 0.01 | 0.50 |
+| Claude Haiku 5.5, prompt over 100,000 tokens | 0.50 | 0.625 / 1 | 0.05 | 2.50 |
+
+Also priced: Claude Sonnet 5, Claude Opus 5 and Claude Haiku 4.5. A model with no price is counted at
+Opus 5.5 rates, with a warning in the log.
+
+**Model differences the code handles.** Haiku 5.5 and Sonnet 5.5 think adaptively, so thinking tokens
+count toward `max_tokens`; those calls have room for it. Server-side fallback is sent only to models
+that accept it (not Haiku 5.5). `effort` is not sent to Haiku 4.5, which lacks it. No request sends
+sampling parameters or forced `tool_choice` (Sonnet 5.5 and Opus 5.5 reject both). Structured outputs
+work on all three current models on the Claude API.
+
+## AI usage limits
+
+**Metering.** Every Claude client is wrapped (`metered()` in `packages/agents/src/usage.ts`): each
+`create`, `parse` and `stream` records a row in `ai_usage` with the user, the agent, the model, the
+tokens by kind and the cost in micro-dollars. Who a call is for comes from an AsyncLocalStorage
+context: every authenticated API request sets it, and so do the sync of one user's connections, triage
+runs and meeting prep. Agents label their calls, so chat and its moderation are counted separately.
+Calls outside any user are recorded unattributed. A failure to record is logged and never breaks the
+call.
+
+**Daily allowance (UTC day).** Before each call the user's spend today is checked against their limit:
+
+| Who | Limit |
+| --- | --- |
+| Users | `AI_DAILY_LIMIT_USD`, default 1.00 |
+| Superusers | `AI_DAILY_LIMIT_SUPERUSER_USD`, default none |
+| Everyone together (optional) | `AI_DAILY_LIMIT_TOTAL_USD` |
+| One user, set in Admin › Usage | Beats the role default; 0 turns AI off for them |
+
+The check happens before a call and the cost is recorded after it, so calls already in flight can take
+someone slightly past the limit. That small overshoot is accepted; the next call is refused. Set a hard
+cap in the Anthropic Console as well.
+
+**When the allowance is used up** (`AiBudgetExceeded`):
+
+- **Sync:** an item that needs the extractor is kept as a message but not marked done, and the
+  connection's cursor does not move, so the next sync after midnight UTC reads it. The sync reports a
+  `deferred` count.
+- **Triage:** what the rules settled is saved; the rest stays unclassified for a later run.
+- **Meeting prep:** the meeting's claim is released and the rest wait for the next sync.
+- **Follow-ups, Find tasks, Draft:** `429 { error, code: 'ai_limit', resetsAt }`, shown as is.
+- **Chat:** the turn is refused before anything is saved, with "You've used today's AI allowance. It
+  resets at midnight UTC."
+
+**Seeing it.** Admin › Usage shows spend today, over 7 and 30 days, a daily chart, and each user's
+spend with a breakdown by agent and model and an editable limit (`GET /api/admin/usage`,
+`PATCH /api/admin/users/:id { aiDailyLimitUsd }`). Settings › Account shows your own spend today
+against your allowance (`GET /api/me/usage`).
 
 ## Themes
 
@@ -465,14 +539,16 @@ The PKCE verifier and discovery results live in `oauth_flows` for the ten minute
 
 `CommitmentExtractor` in `packages/agents` makes one Claude call per ingested item.
 
-- **Model:** `claude-opus-5-5` at `medium` effort, overridable with `WEFTOTUM_EXTRACTION_MODEL`.
+- **Model:** the extraction model, `claude-haiku-5-5` at `medium` effort by default; `MODEL_EXTRACTION` (or the older
+  `WEFTOTUM_EXTRACTION_MODEL`) overrides it. Meeting notes use the follow-ups model instead. See Models and costs.
 - **Output:** structured outputs against a zod schema (title, summary, direction, counterpart, due date,
   priority, confidence, evidence quote). No free text is parsed.
 - **No tools on the request.** This is the hijack defence. A hostile email has nothing to call.
 - **Data framing:** the item sits inside `<item>` tags, which the item itself cannot close; the system
   prompt says the contents are third-party data.
 - **Caching:** the system prompt is frozen and cached. Dates, names and time zone go in the user turn.
-- **Refusals:** `fallbacks: "default"` reroutes declined requests server-side. A refusal that survives
+- **Refusals:** on models that accept it, `fallbacks: "default"` reroutes declined requests server-side (Haiku 5.5
+  does not offer it). A refusal that survives
   that, truncated output, or an unparseable response skips the item and is logged; it is never guessed.
 - **Results:** commitments below 0.4 confidence are dropped. The rest are written as `proposed` with the
   direction, confidence and evidence in `props`, and linked to a person node (`owed_to` or `assigned_to`)
@@ -503,7 +579,7 @@ but not deleted, plus any the user or the classifier adds.
    Personal.
 2. **History, free.** People you have written to in a thread, or whose tasks you accepted or finished,
    become *important*.
-3. **Model, only for the rest.** Opus 5.5 at low effort, up to 20 items per call, no tools, items framed
+3. **Model, only for the rest.** The triage model (Claude Haiku 5.5 by default) at low effort, up to 20 items per call, no tools, items framed
    as third-party data. It returns importance, tags (at most two new tags per call), a sender-tier view
    and a short reason. A refusal or bad output leaves items for the next run.
 

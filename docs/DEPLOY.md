@@ -77,9 +77,27 @@ Registration is invite-only (`REGISTRATION=invite`).
 | Cloud Run | Pennies at tester scale (scales to zero) |
 | Cloud Scheduler | A few cents |
 | SMS codes | Per message |
-| Anthropic | Your key pays for every tester's extraction, triage, prep and chat |
+| Anthropic | Your key pays for every tester's extraction, triage, prep and chat, capped per tester per day (below) |
 
 Invite only people you are happy to pay for.
+
+## AI models and limits
+
+These are environment variables on the service and the sync job. `deploy.sh` sets `AI_DAILY_LIMIT_USD`
+(default 1.00, or whatever you export before running it). Add the others to `ENV_FLAGS` in
+`deploy/deploy.sh` if you want them.
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `AI_DAILY_LIMIT_USD` | 1.00 | Each tester's AI allowance per UTC day |
+| `AI_DAILY_LIMIT_SUPERUSER_USD` | none | Superusers' allowance (unset: no limit) |
+| `AI_DAILY_LIMIT_TOTAL_USD` | none | A cap across everyone together |
+| `MODEL_TRIAGE`, `MODEL_MODERATION`, `MODEL_EXTRACTION` | `claude-haiku-5-5` | Background classification, chat safety checks, reading mail into tasks |
+| `MODEL_PREP`, `MODEL_FOLLOWUPS` | `claude-sonnet-5-5` | Meeting prep, follow-ups from notes |
+| `MODEL_DRAFT`, `MODEL_CHAT` | `claude-opus-5-5` | Reply drafts, the chat assistant |
+
+Per-tester limits can also be set in Admin › Usage, which shows what each tester's AI use costs. Keep
+the Anthropic workspace's own spend limit as the hard backstop.
 
 ## Secrets
 

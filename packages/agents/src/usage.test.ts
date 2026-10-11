@@ -142,7 +142,7 @@ describe('metering and limits', () => {
     await db.insert(aiUsage).values({ userId, agent: 'chat', model: 'claude-opus-5-5', costMicros: 10_000 })
     await expect(runWithAi({ db, userId }, () => assertAiBudget())).rejects.toBeInstanceOf(AiBudgetExceeded)
     const c = metered(stub().client)
-    const err = await runWithAi({ db, userId }, () => c.beta.messages.parse({ model: 'claude-haiku-5-5', max_tokens: 1, messages: [] })).catch((e) => e)
+    const err = await runWithAi({ db, userId }, () => c.beta.messages.parse({ model: 'claude-haiku-5-5', max_tokens: 1, messages: [] })).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(AiBudgetExceeded)
     expect(err).toMatchObject({ code: 'ai_limit', scope: 'user', limitUsd: 0.01, resetsAt: nextUtcMidnight().toISOString() })
     // Yesterday's spend does not count
@@ -165,7 +165,7 @@ describe('metering and limits', () => {
   it('a total cap stops everyone', async () => {
     process.env.AI_DAILY_LIMIT_TOTAL_USD = '0.05'
     await db.insert(aiUsage).values({ userId: null, agent: 'unknown', model: 'claude-opus-5-5', costMicros: 50_000 })
-    const err = await runWithAi({ db, userId: superId }, () => assertAiBudget()).catch((e) => e)
+    const err = await runWithAi({ db, userId: superId }, () => assertAiBudget()).catch((e: unknown) => e)
     expect(err).toMatchObject({ scope: 'global' })
   })
 
@@ -190,7 +190,7 @@ describe('metering and limits', () => {
     const events: ChatEvent[] = []
     const { client } = stub({ input_tokens: 2000, output_tokens: 200 }, { parsed: { allowed: true, category: 'none' }, text: ['Hello'] })
     process.env.AI_DAILY_LIMIT_USD = '0'
-    const err = await new ChatAgent({ client }).turn({ db, userId, threadId: t!.id, content: 'hi', emit: (e) => { events.push(e) } }).catch((e) => e)
+    const err = await new ChatAgent({ client }).turn({ db, userId, threadId: t!.id, content: 'hi', emit: (e) => { events.push(e) } }).catch((e: unknown) => e as any)
     expect(err).toBeInstanceOf(AiBudgetExceeded)
     expect(err.message).toBe("You've used today's AI allowance. It resets at midnight UTC.")
     expect(await db.select().from(chatMessages).where(eq(chatMessages.threadId, t!.id))).toHaveLength(0)
