@@ -25,6 +25,9 @@ secret_env() { case $1 in database-url) echo DATABASE_URL;; credential-master-ke
 BILLING_ACCOUNT=${BILLING_ACCOUNT:-}
 PROJECT_NUMBER=$(gcloud projects describe "$PROJECT" --format='value(projectNumber)' 2>/dev/null || true)
 RUN_URL=${RUN_URL:-https://$SERVICE-$PROJECT_NUMBER.$REGION.run.app}
+# The address people use (a custom domain once mapped); the run.app address keeps working too
+PUBLIC_URL=${PUBLIC_URL:-$RUN_URL}
+DOMAIN=${DOMAIN:-}
 SQL_CONN="$PROJECT:$REGION:$SQL_INSTANCE"
 RUN_SA_EMAIL="$RUN_SA@$PROJECT.iam.gserviceaccount.com"
 SCHED_SA_EMAIL="$SCHED_SA@$PROJECT.iam.gserviceaccount.com"

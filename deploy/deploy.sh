@@ -23,7 +23,8 @@ for name in "${REQUIRED_SECRETS[@]}" "${OPTIONAL_SECRETS[@]}"; do
   gcloud secrets describe "$SERVICE-$name" --project "$PROJECT" >/dev/null 2>&1 || continue
   SECRET_FLAGS="${SECRET_FLAGS:+$SECRET_FLAGS,}$(secret_env "$name")=$SERVICE-$name:latest"
 done
-ENV_FLAGS="WEFTOTUM_MODE=cloud,NODE_ENV=production,FIREBASE_PROJECT_ID=$PROJECT,GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-},REGISTRATION=$REGISTRATION,API_PUBLIC_URL=$RUN_URL,WEB_URL=$RUN_URL,CORS_ORIGINS=$RUN_URL"
+# "^@^" makes "@" the separator, so CORS_ORIGINS can hold a comma-separated list
+ENV_FLAGS="^@^WEFTOTUM_MODE=cloud@NODE_ENV=production@FIREBASE_PROJECT_ID=$PROJECT@GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}@REGISTRATION=$REGISTRATION@API_PUBLIC_URL=$PUBLIC_URL@WEB_URL=$PUBLIC_URL@CORS_ORIGINS=$PUBLIC_URL,$RUN_URL"
 COMMON=(--image "$IMAGE" --region "$REGION" --project "$PROJECT" --service-account "$RUN_SA_EMAIL"
   --set-cloudsql-instances "$SQL_CONN" --set-secrets "$SECRET_FLAGS" --set-env-vars "$ENV_FLAGS")
 
@@ -52,4 +53,4 @@ say "Smoke test"
 curl -sf "$RUN_URL/health" && echo
 code=$(curl -s -o /dev/null -w '%{http_code}' "$RUN_URL/api/me")
 [ "$code" = 401 ] && echo "API refuses unauthenticated requests (401): good" || { echo "Expected 401 from /api/me, got $code"; exit 1; }
-echo "Deployed $SHA to $RUN_URL"
+echo "Deployed $SHA to $PUBLIC_URL (also $RUN_URL)"
