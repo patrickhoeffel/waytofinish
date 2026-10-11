@@ -6,7 +6,7 @@
 #
 #   SUPERUSER_IDENTIFIER=you@example.com ./deploy/bootstrap.sh
 #
-# Needs: gcloud auth login, firebase login. Reads ANTHROPIC_* and GOOGLE_CLIENT_* from the repo's
+# Needs: gcloud auth login (personal account). Reads ANTHROPIC_* and GOOGLE_CLIENT_* from the repo's
 # .env once to seed Secret Manager; generates fresh keys for the cloud (never the local ones).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -88,20 +88,28 @@ for s in "${SECRETS[@]}"; do
 done
 
 say "Firebase"
-firebase projects:addfirebase "$PROJECT" >/dev/null 2>&1 || true
-APP_ID=$(firebase apps:list WEB --project "$PROJECT" --json 2>/dev/null | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const r=JSON.parse(s).result||[];const a=r.find(x=>x.displayName==='weftotum-web')||r[0];console.log(a?a.appId:'')})")
-if [ -z "$APP_ID" ]; then
-  firebase apps:create WEB weftotum-web --project "$PROJECT" >/dev/null
-  APP_ID=$(firebase apps:list WEB --project "$PROJECT" --json | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.parse(s).result[0].appId))")
+# Firebase Management API with the gcloud sign-in (no Firebase CLI login needed)
+TOKEN=$(gcloud auth print-access-token)
+fb() { curl -sf -H "Authorization: Bearer $TOKEN" -H "x-goog-user-project: $PROJECT" -H "Content-Type: application/json" "$@"; }
+FB=https://firebase.googleapis.com/v1beta1/projects/$PROJECT
+wait_op() { for _ in $(seq 1 30); do fb "https://firebase.googleapis.com/v1beta1/$1" | grep -q '"done": *true' && return 0; sleep 4; done; echo "Timed out waiting for $1"; return 1; }
+if ! fb "$FB" >/dev/null; then
+  op=$(fb -X POST "$FB:addFirebase" -d '{}' | node -pe "JSON.parse(require('fs').readFileSync(0,'utf8')).name")
+  wait_op "$op"
 fi
-firebase apps:sdkconfig WEB "$APP_ID" --project "$PROJECT" --json | node -e "
-let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const c=JSON.parse(s).result.sdkConfig;
+APP_ID=$(fb "$FB/webApps" | node -pe "const a=(JSON.parse(require('fs').readFileSync(0,'utf8')).apps||[]);(a.find(x=>x.displayName==='web')||a[0]||{}).appId||''")
+if [ -z "$APP_ID" ]; then
+  op=$(fb -X POST "$FB/webApps" -d '{"displayName":"web"}' | node -pe "JSON.parse(require('fs').readFileSync(0,'utf8')).name")
+  wait_op "$op"
+  APP_ID=$(fb "$FB/webApps" | node -pe "(JSON.parse(require('fs').readFileSync(0,'utf8')).apps||[])[0].appId")
+fi
+fb "$FB/webApps/$APP_ID/config" | node -e "
+let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const c=JSON.parse(s);
 console.log('FIREBASE_API_KEY='+c.apiKey);console.log('FIREBASE_AUTH_DOMAIN='+c.authDomain);console.log('FIREBASE_APP_ID='+c.appId)})" > deploy/.env.deploy
 echo "GOOGLE_CLIENT_ID=$(envval GOOGLE_CLIENT_ID)" >> deploy/.env.deploy
 echo "wrote deploy/.env.deploy (public web config; gitignored)"
 
 say "Sign-in providers (email + password, phone) and authorized domains"
-TOKEN=$(gcloud auth print-access-token)
 body=$(cat <<JSON
 {"signIn":{"email":{"enabled":true,"passwordRequired":true},"phoneNumber":{"enabled":true}},
  "authorizedDomains":["localhost","$PROJECT.firebaseapp.com","$PROJECT.web.app","${RUN_URL#https://}"]}

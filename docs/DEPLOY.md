@@ -17,11 +17,11 @@ deploy.sh ──► Cloud Run Job "weftotum-migrate"                     (schema
 
 ## First time
 
-1. Sign in. Both sessions expire, so these may need repeating:
+1. Sign in to Google Cloud with the personal account. The session expires, so you may need to repeat this.
+   Firebase is set up through its API using this same sign-in, so the Firebase CLI isn't needed:
 
    ```
-   gcloud auth login
-   firebase login --reauth
+   gcloud auth login patrick.hoeffel@gmail.com
    ```
 
 2. Run the bootstrap. It creates the APIs, image registry, service accounts, the Cloud SQL instance,

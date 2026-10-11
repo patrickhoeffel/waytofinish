@@ -3,8 +3,6 @@
 # Which gcloud configuration and Firebase account to use. The project lives under a personal
 # account, kept apart from any work configuration (gcloud config configurations list).
 export CLOUDSDK_ACTIVE_CONFIG_NAME=${GCLOUD_CONFIG:-personal}
-FIREBASE_ACCOUNT=${FIREBASE_ACCOUNT:-$(gcloud config get-value account 2>/dev/null)}
-firebase() { command firebase --account "$FIREBASE_ACCOUNT" "$@"; }
 PROJECT=${PROJECT:?Set PROJECT to the Google Cloud project id}
 REGION=${REGION:-us-central1}
 SERVICE=${SERVICE:-weftotum}
