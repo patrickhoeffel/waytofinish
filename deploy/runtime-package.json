@@ -2,8 +2,10 @@
   "name": "weftotum-runtime",
   "private": true,
   "type": "module",
-  "description": "Runtime dependencies the bundle leaves external (everything else is bundled).",
+  "description": "Runtime dependencies the bundle leaves external (everything else is bundled). pglite is imported at load time by the shared database module even though the cloud only uses Postgres.",
   "dependencies": {
-    "firebase-admin": "14.5.0"
+    "firebase-admin": "14.5.0",
+    "@electric-sql/pglite": "0.5.8",
+    "@electric-sql/pglite-pgvector": "0.0.9"
   }
 }
