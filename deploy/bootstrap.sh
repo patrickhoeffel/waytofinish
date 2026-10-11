@@ -30,14 +30,17 @@ gcloud services enable run.googleapis.com sqladmin.googleapis.com secretmanager.
   artifactregistry.googleapis.com cloudbuild.googleapis.com cloudscheduler.googleapis.com \
   identitytoolkit.googleapis.com firebase.googleapis.com iam.googleapis.com --project "$PROJECT"
 
+# A freshly enabled API can take a minute or two to accept calls; retry until it does
+retry() { local n=0; until "$@"; do n=$((n+1)); [ $n -ge 12 ] && return 1; echo "  (waiting for Google to finish enabling APIs, retry $n)"; sleep 15; done; }
+
 say "Image registry"
 gcloud artifacts repositories describe "$REPO" --location "$REGION" --project "$PROJECT" >/dev/null 2>&1 ||
-  gcloud artifacts repositories create "$REPO" --repository-format docker --location "$REGION" --project "$PROJECT"
+  retry gcloud artifacts repositories create "$REPO" --repository-format docker --location "$REGION" --project "$PROJECT" --quiet
 
 say "Service accounts"
 for sa in "$RUN_SA" "$SCHED_SA"; do
   gcloud iam service-accounts describe "$sa@$PROJECT.iam.gserviceaccount.com" --project "$PROJECT" >/dev/null 2>&1 ||
-    gcloud iam service-accounts create "$sa" --project "$PROJECT" --display-name "$sa"
+    retry gcloud iam service-accounts create "$sa" --project "$PROJECT" --display-name "$sa"
 done
 for role in roles/cloudsql.client roles/firebaseauth.viewer roles/logging.logWriter; do
   gcloud projects add-iam-policy-binding "$PROJECT" --member "serviceAccount:$RUN_SA_EMAIL" --role "$role" --condition None --quiet >/dev/null
@@ -45,7 +48,7 @@ done
 
 say "Cloud SQL ($SQL_INSTANCE, $SQL_TIER)"
 if ! gcloud sql instances describe "$SQL_INSTANCE" --project "$PROJECT" >/dev/null 2>&1; then
-  gcloud sql instances create "$SQL_INSTANCE" --project "$PROJECT" --region "$REGION" \
+  retry gcloud sql instances create "$SQL_INSTANCE" --project "$PROJECT" --region "$REGION" \
     --database-version POSTGRES_16 --edition enterprise --tier "$SQL_TIER" --storage-size 10 --storage-auto-increase \
     --availability-type zonal --backup-start-time 08:00 --enable-point-in-time-recovery
 fi
@@ -116,6 +119,10 @@ body=$(cat <<JSON
  "authorizedDomains":["localhost","$PROJECT.firebaseapp.com","$PROJECT.web.app","${RUN_URL#https://}"]}
 JSON
 )
+# A new project has no Authentication yet (the console's "Get started"); this does the same.
+# It is Identity Platform: free for email sign-in at tester scale, SMS billed per message.
+curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "x-goog-user-project: $PROJECT" -H "Content-Type: application/json" \
+  "https://identitytoolkit.googleapis.com/v2/projects/$PROJECT/identityPlatform:initializeAuth" -d '{}' >/dev/null || true
 if ! curl -sf -X PATCH -H "Authorization: Bearer $TOKEN" -H "x-goog-user-project: $PROJECT" -H "Content-Type: application/json" \
   "https://identitytoolkit.googleapis.com/admin/v2/projects/$PROJECT/config?updateMask=signIn.email,signIn.phoneNumber,authorizedDomains" -d "$body" >/dev/null; then
   echo "Could not configure sign-in automatically. In the Firebase console: Authentication > Get started, enable"
