@@ -14,6 +14,17 @@ source deploy/config.sh
 say() { printf '\n== %s\n' "$*"; }
 envval() { grep -E "^$1=" .env 2>/dev/null | head -1 | cut -d= -f2- | sed -e 's/^"//' -e 's/"$//'; }
 
+say "Project $PROJECT"
+if [ -z "$PROJECT_NUMBER" ]; then
+  gcloud projects create "$PROJECT" --name "$SERVICE"
+  PROJECT_NUMBER=$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')
+  RUN_URL=https://$SERVICE-$PROJECT_NUMBER.$REGION.run.app
+fi
+if [ "$(gcloud billing projects describe "$PROJECT" --format='value(billingEnabled)')" != "True" ]; then
+  [ -n "$BILLING_ACCOUNT" ] || { echo "Billing is off for $PROJECT. Re-run with BILLING_ACCOUNT=<id> (gcloud billing accounts list)"; exit 1; }
+  gcloud billing projects link "$PROJECT" --billing-account "$BILLING_ACCOUNT"
+fi
+
 say "APIs"
 gcloud services enable run.googleapis.com sqladmin.googleapis.com secretmanager.googleapis.com \
   artifactregistry.googleapis.com cloudbuild.googleapis.com cloudscheduler.googleapis.com \

@@ -1,6 +1,6 @@
 # Deploying for testers
 
-The hosted app is a single Cloud Run service on Google Cloud project `weftotum-dev`. It serves the web
+The hosted app is a single Cloud Run service in a Google Cloud project under your personal account. It is kept apart from any work organization, and the scripts use the `personal` gcloud configuration. It serves the web
 app, the admin console (under `/admin`) and the API from one origin, so there is no CORS, and streamed
 chat replies are not buffered by a proxy. Postgres 16 with pgvector runs on Cloud SQL. Secrets live in
 Secret Manager. Sign-in is Firebase Authentication, by email and password or by phone number with an
@@ -29,11 +29,11 @@ deploy.sh ──► Cloud Run Job "weftotum-migrate"                     (schema
    the superuser. It is stored as a secret and compared at sign-in.
 
    ```
-   SUPERUSER_IDENTIFIER=you@example.com ./deploy/bootstrap.sh
+   PROJECT=<project-id> BILLING_ACCOUNT=<id> SUPERUSER_IDENTIFIER=you@example.com ./deploy/bootstrap.sh
    ```
 
 3. In the Google Cloud console:
-   - **OAuth client:** add `https://weftotum-701858299290.us-central1.run.app/api/setup/google/callback`
+   - **OAuth client:** add `https://<service>-<project-number>.us-central1.run.app/api/setup/google/callback`. The bootstrap prints the exact address
      as a redirect URI.
    - **OAuth consent screen › Test users:** add each tester's Google account. Gmail scopes are
      restricted. While the app is in Testing, Google ends a tester's connection after 7 days, and they
@@ -41,7 +41,7 @@ deploy.sh ──► Cloud Run Job "weftotum-migrate"                     (schema
    - **Firebase:** phone sign-in needs the Blaze plan. Set the SMS region policy to the countries your
      testers are in.
 
-4. Deploy: `./deploy/deploy.sh`
+4. Deploy: `PROJECT=<project-id> ./deploy/deploy.sh`
 
 ## Every release
 
