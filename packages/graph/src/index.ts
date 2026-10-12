@@ -543,7 +543,8 @@ export class Graph {
       .select()
       .from(nodes)
       .where(and(eq(nodes.userId, this.userId), eq(nodes.kind, 'event'), sql`${nodes.props}->>'start' < ${to.toISOString()}`, sql`coalesce(${nodes.props}->>'end', ${nodes.props}->>'start') > ${from.toISOString()}`))
-    const live = rows.map((n) => ({ n, p: n.props as EventProps })).filter(({ p }) => !p.cancelled && !p.dismissed)
+    // Only your own calendars; events stored from other people's calendars before that rule are left out
+    const live = rows.map((n) => ({ n, p: n.props as EventProps })).filter(({ p }) => !p.cancelled && !p.dismissed && p.owned !== false)
     const tasks = await this.meetingTasksForKeys([...new Set(live.map(({ p }) => p.key).filter((k): k is string => !!k))])
     return live
       .map(({ n, p }) => ({

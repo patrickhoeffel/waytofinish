@@ -72,7 +72,7 @@ describe('meetings in the graph', () => {
     expect(await graph.getCommitment(taskId!)).toMatchObject({ status: 'done', completedAt: '2026-10-01T15:15:00.000Z' })
   })
 
-  it('never makes tasks from calendars other people share with you, and drops untouched ones', async () => {
+  it('never makes tasks from or shows calendars other people share with you, and drops untouched ones', async () => {
     const theirs = await graph.upsertEvent(ev({ key: 'dana|1', title: "Dana's dentist", start: '2026-10-12T15:00:00.000Z', end: '2026-10-12T16:00:00.000Z', owned: false }))
     expect(theirs.taskId).toBeNull()
     // Made before the rule existed, then seen again as someone else's
@@ -80,7 +80,8 @@ describe('meetings in the graph', () => {
     await graph.upsertEvent(ev({ key: 'sam|1', title: "Sam's 1:1", start: '2026-10-13T15:00:00.000Z', end: '2026-10-13T16:00:00.000Z', owned: false }))
     expect((await graph.getCommitment(legacy.taskId!))!.status).toBe('dropped')
     const strip = await graph.eventsBetween(new Date('2026-10-12T00:00:00Z'), new Date('2026-10-13T00:00:00Z'))
-    expect(strip.find((e) => e.title === "Dana's dentist")!.calendar.owned).toBe(false)
+    // Other people's calendars are not shown at all, even events stored before that rule
+    expect(strip.find((e) => e.title === "Dana's dentist")).toBeUndefined()
   })
 
   it('deletes a meeting with its subtasks and keeps it deleted across syncs', async () => {
