@@ -116,7 +116,8 @@ These are environment variables on the service and the sync job. `deploy.sh` set
 | `AI_DAILY_LIMIT_USD` | 1.00 | Each tester's AI allowance per UTC day |
 | `AI_DAILY_LIMIT_SUPERUSER_USD` | none | Superusers' allowance (unset: no limit) |
 | `AI_DAILY_LIMIT_TOTAL_USD` | none | A cap across everyone together |
-| `MODEL_TRIAGE`, `MODEL_MODERATION`, `MODEL_EXTRACTION` | `claude-haiku-5-5` | Background classification, chat safety checks, reading mail into tasks |
+| `MODEL_TRIAGE`, `MODEL_MODERATION` | `claude-haiku-5-5` | Background classification and chat safety checks |
+| `MODEL_EXTRACTION` | `claude-sonnet-5-5` | Reading mail and chat into tasks |
 | `MODEL_PREP`, `MODEL_FOLLOWUPS` | `claude-sonnet-5-5` | Meeting prep, follow-ups from notes |
 | `MODEL_DRAFT`, `MODEL_CHAT` | `claude-opus-5-5` | Reply drafts, the chat assistant |
 

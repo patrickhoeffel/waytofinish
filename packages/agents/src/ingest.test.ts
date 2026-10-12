@@ -35,11 +35,11 @@ describe('CommitmentExtractor', () => {
     await new CommitmentExtractor({ client }).extract({ user, source: 'gmail', observedAt: '2026-10-04T12:00:00Z', text: 'hi' })
     const req = calls[0]
     expect(req.tools).toBeUndefined()
-    expect(req.model).toBe('claude-haiku-5-5')
+    expect(req.model).toBe('claude-sonnet-5-5')
     expect(req.output_config.effort).toBe('medium')
     // Haiku 5.5 does not take the server-side fallback beta, so none is sent
-    expect(req.fallbacks).toBeUndefined()
-    expect(req.betas).toBeUndefined()
+    expect(req.fallbacks).toBe('default') // Sonnet 5.5 supports server-side fallback; Haiku 5.5 does not
+    expect(req.betas).toContain('server-side-fallback-2026-07-01')
     expect(req.temperature).toBeUndefined()
     expect(req.tool_choice).toBeUndefined()
     expect(req.system[0].text).toBe(EXTRACTION_SYSTEM)

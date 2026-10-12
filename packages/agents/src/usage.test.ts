@@ -40,7 +40,7 @@ describe('pricing', () => {
 describe('models per role', () => {
   it('uses the defaults, MODEL_<ROLE> overrides, and the legacy extraction variable', () => {
     expect(modelFor('triage', {})).toBe('claude-haiku-5-5')
-    expect(modelFor('extraction', {})).toBe('claude-haiku-5-5')
+    expect(modelFor('extraction', {})).toBe('claude-sonnet-5-5')
     expect(modelFor('prep', {})).toBe('claude-sonnet-5-5')
     expect(modelFor('chat', {})).toBe('claude-opus-5-5')
     expect(modelFor('chat', { MODEL_CHAT: 'claude-sonnet-5-5' })).toBe('claude-sonnet-5-5')
@@ -182,7 +182,7 @@ describe('metering and limits', () => {
     const again = await runWithAi({ db, userId }, () => ingestItem.run({ userId, user: { name: 'Tess', email: null, timezone: 'UTC' }, graph, extractor }, item))
     expect(again).toMatchObject({ status: 'proposed' })
     expect(await graph.hasIngested(null, 'thr-9:msg-1')).toBe(true)
-    expect((await rows()).at(-1)).toMatchObject({ agent: 'extraction', model: 'claude-haiku-5-5', userId })
+    expect((await rows()).at(-1)).toMatchObject({ agent: 'extraction', model: 'claude-sonnet-5-5', userId })
   })
 
   it('chat refuses before saving anything, and meters chat and moderation separately', async () => {

@@ -318,7 +318,7 @@ needs judgment, runs on stronger ones. Any role can be changed with an environme
 | --- | --- | --- | --- | --- | --- |
 | triage | Sorting every new message: importance and tags, 20 per call | `claude-haiku-5-5` | low | `MODEL_TRIAGE` | Classification at volume |
 | moderation | The two chat safety checks per turn | `claude-haiku-5-5` (thinking off) | low | `MODEL_MODERATION` | A yes/no call; speed matters |
-| extraction | Reading each kept message into proposed tasks, and Find tasks | `claude-haiku-5-5` | medium | `MODEL_EXTRACTION` | Structured extraction at volume; output is a proposal the user reviews |
+| extraction | Reading each kept message into proposed tasks, and Find tasks | `claude-sonnet-5-5` | medium | `MODEL_EXTRACTION` | Haiku 5.5 missed real commitments in a side-by-side on real mail, while Sonnet 5.5 matched Opus 5.5 at under half the cost (`compare-models` job) |
 | prep | Proposing prep for each upcoming meeting | `claude-sonnet-5-5` | medium | `MODEL_PREP` | One call per meeting; needs judgment about what is worth preparing |
 | followups | Follow-ups from pasted meeting notes | `claude-sonnet-5-5` | medium | `MODEL_FOLLOWUPS` | Long, dense notes; the user reads every result |
 | draft | Reply drafts | `claude-opus-5-5` | medium | `MODEL_DRAFT` | Sent in the user's name; quality is the point |
@@ -539,7 +539,7 @@ The PKCE verifier and discovery results live in `oauth_flows` for the ten minute
 
 `CommitmentExtractor` in `packages/agents` makes one Claude call per ingested item.
 
-- **Model:** the extraction model, `claude-haiku-5-5` at `medium` effort by default; `MODEL_EXTRACTION` (or the older
+- **Model:** the extraction model, `claude-sonnet-5-5` at `medium` effort by default; `MODEL_EXTRACTION` (or the older
   `WEFTOTUM_EXTRACTION_MODEL`) overrides it. Meeting notes use the follow-ups model instead. See Models and costs.
 - **Output:** structured outputs against a zod schema (title, summary, direction, counterpart, due date,
   priority, confidence, evidence quote). No free text is parsed.
