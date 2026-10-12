@@ -1,0 +1,52 @@
+# Deploys main to Cloud Run once CI has passed on it. Google Cloud access is Workload Identity
+# Federation: a short-lived token Google trusts only for this repository's main branch, so no
+# Google key is stored in GitHub. App secrets stay in Secret Manager.
+name: Deploy
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+jobs:
+  deploy:
+    name: Build, migrate and roll out
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    # Add required reviewers to this environment in GitHub to approve each deploy
+    environment:
+      name: production
+      url: ${{ vars.PUBLIC_URL }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.DEPLOYER_SA }}
+      - uses: google-github-actions/setup-gcloud@v3
+      - name: Public web configuration
+        run: |
+          {
+            echo "FIREBASE_API_KEY=${{ vars.FIREBASE_API_KEY }}"
+            echo "FIREBASE_AUTH_DOMAIN=${{ vars.FIREBASE_AUTH_DOMAIN }}"
+            echo "FIREBASE_APP_ID=${{ vars.FIREBASE_APP_ID }}"
+            echo "GOOGLE_CLIENT_ID=${{ vars.GOOGLE_CLIENT_ID }}"
+          } > deploy/.env.deploy
+      - name: Deploy
+        run: ./deploy/deploy.sh
+        env:
+          PROJECT: ${{ vars.GCP_PROJECT }}
+          PUBLIC_URL: ${{ vars.PUBLIC_URL }}
+          GCLOUD_CONFIG: default

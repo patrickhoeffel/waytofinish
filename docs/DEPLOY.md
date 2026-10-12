@@ -51,15 +51,39 @@ deploy.sh ──► Cloud Run Job "waytofinish-migrate"                     (sch
 
 4. Deploy: `PROJECT=waytofinish ./deploy/deploy.sh`
 
-## Every release
+## Every release: merge to main
 
-`./deploy/deploy.sh` does the following:
-1. Builds the image in Cloud Build. No local Docker is needed.
-2. Runs migrations as a job.
-3. Rolls out the service and the sync job, and keeps the ten-minute schedule.
-4. Smoke-tests `/health` and checks that `/api/me` refuses unauthenticated requests.
+Releases run on GitHub Actions in `patrickhoeffel/waytofinish`, a private repo.
 
-The image is tagged with the git commit, plus `-dirty` when there are uncommitted changes.
+- **CI** (`.github/workflows/ci.yml`) runs on every pull request and every push to `main`: install,
+  typecheck, build, unit tests, and the Playwright suite in local mode. It needs no secrets.
+- **Deploy** (`.github/workflows/deploy.yml`) starts when CI passes on a push to `main`. It runs
+  `deploy/deploy.sh` as the `waytofinish-deployer` service account, which does the following:
+  1. Builds the image in Cloud Build, tagged with the commit.
+  2. Runs migrations as a job.
+  3. Rolls out the service and the sync job.
+  4. Smoke-tests the deployment.
+
+  You can also start it by hand from the Actions tab.
+- **No Google key is stored in GitHub.** GitHub signs in through Workload Identity Federation: pool
+  `github`, provider `github-oidc`. Google accepts the token only from this repository's `main`
+  branch. App secrets stay in Secret Manager. The repository variables hold only public settings: the
+  project, the public URL, the Firebase web config and the OAuth client ID.
+- **Approval:** add required reviewers to the `production` environment in the repository settings.
+  Each deploy then waits for approval.
+- **Rollback:** re-run Deploy for an earlier commit, or send traffic back to the previous Cloud Run
+  revision:
+
+  ```
+  gcloud run services update-traffic waytofinish --to-revisions=<revision>=100 --region us-central1 --project waytofinish
+  ```
+
+**Emergency deploy from your laptop.** The script refuses uncommitted changes unless you set
+`ALLOW_DIRTY=1`:
+
+```
+PROJECT=waytofinish PUBLIC_URL=https://waytofinish.com ./deploy/deploy.sh
+```
 
 ## Enrolling testers
 

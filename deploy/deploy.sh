@@ -9,7 +9,11 @@ set -a; source deploy/.env.deploy; set +a
 say() { printf '\n== %s\n' "$*"; }
 
 SHA=$(git rev-parse --short HEAD)
-[ -z "$(git status --porcelain)" ] || SHA="$SHA-dirty"
+# Releases come from GitHub Actions; a local deploy is the break-glass path and must be committed
+if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+  [ "${ALLOW_DIRTY:-}" = 1 ] || { echo "Uncommitted changes: commit them, or set ALLOW_DIRTY=1 for an emergency deploy"; exit 1; }
+  SHA="$SHA-dirty"
+fi
 VERSION=$(node -p "require('./package.json').version")
 IMAGE="$REGION-docker.pkg.dev/$PROJECT/$REPO/app:$SHA"
 
