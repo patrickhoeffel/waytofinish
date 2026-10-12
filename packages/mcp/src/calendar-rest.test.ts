@@ -52,3 +52,29 @@ describe('Calendar REST', () => {
     expect(out.map((e) => e.id)).toEqual(['b:1', 'b:2'])
   })
 })
+
+describe('calendarEvents reads only your own calendars', () => {
+  it('skips colleagues, shared and holiday calendars, even with owner rights on them', async () => {
+    const calls: string[] = []
+    const cal = (id: string, extra: Record<string, unknown> = {}) => ({ id, summary: id, selected: true, accessRole: 'reader', ...extra })
+    const fetchFn = (async (url: string) => {
+      calls.push(url)
+      if (url.includes('/calendarList')) return new Response(JSON.stringify({ items: [
+        cal('pat@example.com', { primary: true, accessRole: 'owner' }),
+        cal('abc@group.calendar.google.com', { accessRole: 'owner', dataOwner: 'Pat@Example.com', summary: 'Family (mine)' }),
+        cal('dana@example.com', { accessRole: 'owner' }),
+        cal('team@group.calendar.google.com', { accessRole: 'writer', dataOwner: 'boss@example.com' }),
+        cal('en.usa#holiday@group.v.calendar.google.com'),
+        cal('hidden@group.calendar.google.com', { accessRole: 'owner', dataOwner: 'pat@example.com', hidden: true }),
+      ] }))
+      const id = decodeURIComponent(url.split('/calendars/')[1]!.split('/events')[0]!)
+      return new Response(JSON.stringify({ items: [{ id: 'e1', summary: `on ${id}`, start: { dateTime: '2026-10-12T15:00:00Z' }, end: { dateTime: '2026-10-12T16:00:00Z' } }] }))
+    }) as unknown as typeof fetch
+    const events = await calendarEvents({ token: 't', account: 'pat@example.com', from: new Date('2026-10-12T00:00:00Z'), to: new Date('2026-10-13T00:00:00Z'), fetchFn })
+    expect(events.map((e) => e.calendar.id).sort()).toEqual(['abc@group.calendar.google.com', 'pat@example.com'])
+    expect(events.every((e) => e.calendar.owned)).toBe(true)
+    // Other people's calendars are never even fetched
+    expect(calls.filter((u) => u.includes('/events')).length).toBe(2)
+    expect(calls.some((u) => u.includes(encodeURIComponent('dana@example.com') + '/events'))).toBe(false)
+  })
+})

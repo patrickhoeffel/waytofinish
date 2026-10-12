@@ -10,6 +10,7 @@ node_modules/.bin/esbuild \
   server=apps/api/src/server.ts \
   migrate=packages/db/src/migrate.ts \
   sync-all=apps/api/src/jobs/sync-all.ts \
+  compare-models=apps/api/src/jobs/compare-models.ts \
   --bundle --platform=node --target=node24 --format=esm --sourcemap \
   --outdir="$OUT" --out-extension:.js=.mjs \
   --external:pg-native --external:firebase-admin --external:'firebase-admin/*' \

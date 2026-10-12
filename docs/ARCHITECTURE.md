@@ -556,6 +556,14 @@ The PKCE verifier and discovery results live in `oauth_flows` for the ten minute
 
 ## Google connectors
 
+**Calendars: only your own.** A calendar is read only if it is your primary calendar, or Google lists
+your account as its owner (`dataOwner`, which covers secondary calendars you created). Calendars you only
+view are skipped and never fetched: colleagues', shared team or family calendars, and holidays. The owner
+role on a calendar is not enough, because Google gives it to people a colleague lets "make changes and
+manage sharing". Meetings other people invite you to still arrive, because invitations land on your own
+calendar. Events stored from other people's calendars before this rule are hidden from the strip, and the
+next sync retires them.
+
 Gmail and Google Chat use Google's official MCP servers (see `docs/GOOGLE_SETUP.md`). Google does not
 support dynamic client registration, so Weftotum runs Google sign-in itself with its own OAuth client
 and PKCE, stores one refresh token per Google account in the vault, and mints a short-lived access
