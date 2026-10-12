@@ -45,7 +45,7 @@ function App() {
         <PreferencesProvider>
         <div className="app">
           <nav className="topbar">
-            <h1>{APP_NAME}</h1>
+            <h1 className="brand"><img className="brand-logo" src={`${import.meta.env.BASE_URL}logo.png`} alt="" width={30} height={26} /><span className="brand-name">{APP_NAME}</span></h1>
             <NavLink to="/">Tasks</NavLink>
             <NavLink to="/settings">Settings</NavLink>
             <AvatarMenu />

@@ -20,7 +20,7 @@ function App() {
       {({ signOut }) => (
         <div className="shell">
           <nav>
-            <h1>{APP_NAME} Admin</h1>
+            <h1 className="brand"><img className="brand-logo" src={`${import.meta.env.BASE_URL}logo.png`} alt="" width={30} height={26} /><span className="brand-name">{APP_NAME} Admin</span></h1>
             <NavLink to="/">Users</NavLink>
             <NavLink to="/testers">Testers</NavLink>
             <NavLink to="/activity">Activity</NavLink>
