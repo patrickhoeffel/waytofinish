@@ -6,7 +6,8 @@
  *   role        default            effort  why
  *   triage      claude-haiku-5-5   low     classification of every new message, in batches; volume
  *   moderation  claude-haiku-5-5   low     yes/no safety check on each chat message and reply
- *   extraction  claude-haiku-5-5   medium  structured extraction from every message triage keeps
+ *   extraction  claude-sonnet-5-5  medium  structured extraction from every message triage keeps (Haiku 5.5 missed
+ *                                          real commitments in a side-by-side on the owner's mail; Sonnet matched Opus)
  *   prep        claude-sonnet-5-5  medium  one call per upcoming meeting; needs judgment
  *   followups   claude-sonnet-5-5  medium  meeting notes are long and dense; the user reads the result
  *   draft       claude-opus-5-5    medium  replies sent in the user's name; quality is the point
@@ -19,7 +20,7 @@ export type AiRole = 'triage' | 'moderation' | 'extraction' | 'prep' | 'followup
 export const ROLE_DEFAULTS: Record<AiRole, { model: string; effort: Effort }> = {
   triage: { model: 'claude-haiku-5-5', effort: 'low' },
   moderation: { model: 'claude-haiku-5-5', effort: 'low' },
-  extraction: { model: 'claude-haiku-5-5', effort: 'medium' },
+  extraction: { model: 'claude-sonnet-5-5', effort: 'medium' },
   prep: { model: 'claude-sonnet-5-5', effort: 'medium' },
   followups: { model: 'claude-sonnet-5-5', effort: 'medium' },
   draft: { model: 'claude-opus-5-5', effort: 'medium' },
