@@ -1,0 +1,12 @@
+{
+  "expo": {
+    "name": "Way To Finish",
+    "slug": "weftotum",
+    "version": "0.0.1",
+    "orientation": "default",
+    "scheme": "weftotum",
+    "userInterfaceStyle": "automatic",
+    "ios": { "supportsTablet": true, "bundleIdentifier": "ai.weftotum.app" },
+    "android": { "package": "ai.weftotum.app" }
+  }
+}

@@ -1,0 +1,13 @@
+**/node_modules
+**/dist
+deploy/dist
+.pglite*
+**/.pglite*
+.env
+.env.*
+!.env.example
+test-results
+e2e
+.git
+**/*.log
+deploy/.env.deploy

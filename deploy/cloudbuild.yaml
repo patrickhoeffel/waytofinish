@@ -1,0 +1,21 @@
+# gcloud builds submit --config deploy/cloudbuild.yaml --substitutions=... (see deploy/deploy.sh)
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - -f
+      - deploy/Dockerfile
+      - -t
+      - ${_IMAGE}
+      - --build-arg=VITE_FIREBASE_API_KEY=${_FIREBASE_API_KEY}
+      - --build-arg=VITE_FIREBASE_AUTH_DOMAIN=${_FIREBASE_AUTH_DOMAIN}
+      - --build-arg=VITE_FIREBASE_PROJECT_ID=${PROJECT_ID}
+      - --build-arg=VITE_FIREBASE_APP_ID=${_FIREBASE_APP_ID}
+      - --build-arg=VITE_APP_VERSION=${_APP_VERSION}
+      - --build-arg=VITE_BUILD_SHA=${_BUILD_SHA}
+      - .
+images:
+  - ${_IMAGE}
+options:
+  machineType: E2_HIGHCPU_8
+timeout: 1800s

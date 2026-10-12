@@ -1,0 +1,25 @@
+{
+  "name": "@weftotum/agents",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.131.0",
+    "@weftotum/graph": "workspace:*",
+    "@weftotum/mcp": "workspace:*",
+    "@weftotum/schema": "workspace:*",
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.4",
+    "@weftotum/db": "workspace:*",
+    "vitest": "^5.0.3"
+  }
+}

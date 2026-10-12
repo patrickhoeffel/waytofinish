@@ -1,0 +1,40 @@
+{
+  "name": "weftotum",
+  "private": true,
+  "version": "0.0.1",
+  "description": "Weave the whole: an agentic task manager over a knowledge graph of your life.",
+  "packageManager": "pnpm@11.9.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "turbo run dev --parallel",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "lint": "turbo run lint",
+    "test": "turbo run test",
+    "test:unit": "pnpm -r --no-bail exec vitest run --passWithNoTests",
+    "e2e": "playwright test -c e2e/playwright.config.ts",
+    "db:generate": "pnpm -C packages/db generate",
+    "db:migrate": "pnpm -C packages/db migrate",
+    "format": "prettier --write ."
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.63.0",
+    "@types/node": "^26.6.4",
+    "@types/pg": "^8.23.1",
+    "drizzle-kit": "^0.31.11",
+    "esbuild": "0.28.2",
+    "prettier": "^3.9.9",
+    "tsx": "^4.23.15",
+    "turbo": "^2.11.7",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.3"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.5.8",
+    "@electric-sql/pglite-pgvector": "^0.0.9",
+    "drizzle-orm": "^0.45.3",
+    "pg": "^8.23.1"
+  }
+}
