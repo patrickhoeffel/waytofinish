@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { MeUsage } from '@weftotum/schema'
 import { ApiError } from '@weftotum/ui-core'
 import { deleteSignInAccount, friendly } from '@weftotum/ui-web'
@@ -13,6 +13,7 @@ const errText = (e: unknown) => (e instanceof ApiError ? e.detail : friendly(e))
  */
 export function AccountSection() {
   const { me, reload, signOut } = useAccount()
+  const [deleting, setDeleting] = useState(false)
   const [name, setName] = useState(me?.displayName ?? '')
   const [note, setNote] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -45,11 +46,19 @@ export function AccountSection() {
           </dl>
           {note && <p className="muted small" role="status">{note}</p>}
           {error && <p className="alert small" role="alert">{error}</p>}
-          {!local && signOut && <div className="row"><button onClick={() => void signOut()}>Sign out</button></div>}
+          {!local && (
+            // Sign out on the left; the rarely used Delete account sits quietly at the lower right
+            <div className="account-actions">
+              {signOut ? <button onClick={() => void signOut()}>Sign out</button> : <span />}
+              {!deleting && (
+                <button className="danger-outline small" aria-expanded={false} aria-controls="delete-account-panel" onClick={() => setDeleting(true)}>Delete account…</button>
+              )}
+            </div>
+          )}
+          {!local && deleting && <DeleteAccount onCancel={() => setDeleting(false)} />}
           {local && <p className="muted small">Local mode keeps one built-in account on this computer. There is nothing to sign out of or delete.</p>}
         </div>
       )}
-      {me && !local && <DeleteAccount />}
     </div>
   )
 }
@@ -70,10 +79,12 @@ export function AiUsageLine() {
   return <span className={over ? 'alert' : undefined} data-testid="ai-usage">{text}{over ? '. Today\'s allowance is used up.' : ''}</span>
 }
 
-function DeleteAccount() {
+/** Opened from the Delete account… button: what it removes, then a typed confirmation. */
+function DeleteAccount({ onCancel }: { onCancel: () => void }) {
   const { signOut } = useAccount()
-  const [open, setOpen] = useState(false)
   const [typed, setTyped] = useState('')
+  const confirmRef = useRef<HTMLInputElement>(null)
+  useEffect(() => { confirmRef.current?.focus() }, [])
   const [password, setPassword] = useState('')
   const [stage, setStage] = useState<'confirm' | 'needs-password' | 'sign-in-again' | 'busy'>('confirm')
   const [error, setError] = useState<string | null>(null)
@@ -94,15 +105,15 @@ function DeleteAccount() {
   }
 
   return (
-    <div className="card danger-zone" role="group" aria-labelledby="delete-account-heading">
+    <div className="delete-panel" id="delete-account-panel" role="group" aria-labelledby="delete-account-heading">
       <h3 id="delete-account-heading">Delete account</h3>
       <p className="small">Removes everything: your tasks, projects and tags, the copies of mail and chat the app keeps, your connections and their credentials, your preferences and your activity log. This cannot be undone.</p>
-      {!open && <button className="danger-outline" onClick={() => setOpen(true)}>Delete account…</button>}
-      {open && stage !== 'needs-password' && stage !== 'sign-in-again' && (
-        <div className="row wrap">
+      {stage !== 'needs-password' && stage !== 'sign-in-again' && (
+        <div className="row wrap delete-confirm-row">
           <label className="small" htmlFor="delete-confirm">Type <strong>delete</strong> to confirm</label>
-          <input id="delete-confirm" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" />
-          <button onClick={() => { setOpen(false); setTyped('') }}>Cancel</button>
+          <input id="delete-confirm" ref={confirmRef} value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" onKeyDown={(e) => { if (e.key === 'Escape') onCancel() }} />
+          <span className="spacer" />
+          <button onClick={onCancel} disabled={stage === 'busy'}>Cancel</button>
           <button className="danger-outline" disabled={typed.trim().toLowerCase() !== 'delete' || stage === 'busy'} onClick={() => void run()}>
             {stage === 'busy' ? 'Deleting…' : 'Delete my account'}
           </button>
