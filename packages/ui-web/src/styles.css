@@ -7,6 +7,19 @@ a { color: var(--accent); }
 nav { display: flex; gap: 16px; align-items: center; margin-bottom: 24px; padding-bottom: 12px; border-bottom: 1px solid var(--rule); flex-wrap: wrap; }
 .app > nav.topbar { margin-bottom: 0; }
 nav h1 { font-size: 20px; margin: 0 auto 0 0; letter-spacing: 0.02em; }
+/* The logo sits before the name, sized to the text; decorative (the name is the label) */
+nav h1.brand { display: flex; align-items: center; gap: 8px; }
+.brand-logo { height: 26px; width: auto; flex: none; }
+/* Phone: keep the top bar to one line (logo, name, links, avatar) */
+@media (max-width: 480px) {
+  .app > nav.topbar { gap: 10px; flex-wrap: nowrap; }
+  .app > nav.topbar h1 { font-size: 16px; min-width: 0; white-space: nowrap; }
+  .brand-logo { height: 22px; }
+}
+/* The narrowest phones: the logo alone, the name kept for screen readers */
+@media (max-width: 360px) {
+  .brand-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}
 nav a.active { text-decoration-color: var(--rule); text-decoration-thickness: 2px; text-underline-offset: 4px; }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 12px; }
 .card.proposed { background: var(--highlight); }
