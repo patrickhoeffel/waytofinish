@@ -18,8 +18,18 @@ VERSION=$(node -p "require('./package.json').version")
 IMAGE="$REGION-docker.pkg.dev/$PROJECT/$REPO/app:$SHA"
 
 say "Build $IMAGE"
-gcloud builds submit --project "$PROJECT" --config deploy/cloudbuild.yaml \
-  --substitutions "_IMAGE=$IMAGE,_FIREBASE_API_KEY=$FIREBASE_API_KEY,_FIREBASE_AUTH_DOMAIN=$FIREBASE_AUTH_DOMAIN,_FIREBASE_APP_ID=$FIREBASE_APP_ID,_APP_VERSION=$VERSION,_BUILD_SHA=$SHA" .
+# Submitted without log streaming: streaming needs project-wide Viewer, and the deployer is narrower
+BUILD_ID=$(gcloud builds submit --project "$PROJECT" --config deploy/cloudbuild.yaml --async --format='value(id)' \
+  --substitutions "_IMAGE=$IMAGE,_FIREBASE_API_KEY=$FIREBASE_API_KEY,_FIREBASE_AUTH_DOMAIN=$FIREBASE_AUTH_DOMAIN,_FIREBASE_APP_ID=$FIREBASE_APP_ID,_APP_VERSION=$VERSION,_BUILD_SHA=$SHA" .)
+echo "Build $BUILD_ID: https://console.cloud.google.com/cloud-build/builds/$BUILD_ID?project=$PROJECT_NUMBER"
+while :; do
+  status=$(gcloud builds describe "$BUILD_ID" --project "$PROJECT" --format='value(status)')
+  case $status in
+    SUCCESS) echo "Build succeeded"; break ;;
+    FAILURE|INTERNAL_ERROR|TIMEOUT|CANCELLED|EXPIRED) echo "Build $status. Logs: the link above"; exit 1 ;;
+    *) sleep 15 ;;
+  esac
+done
 
 # Every secret that exists is mounted; optional ones (Anthropic, Google OAuth) may be missing
 SECRET_FLAGS=""
