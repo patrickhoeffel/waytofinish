@@ -446,6 +446,12 @@ body.resizing { cursor: col-resize; user-select: none; }
 .pref-row select { max-width: 100%; }
 .danger-zone { border-color: var(--danger); }
 .danger-zone h3 { color: var(--danger); }
+/* Account: Sign out at left, Delete account… quietly at the lower right; it opens in place */
+.account-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 10px; }
+.delete-panel { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.delete-panel h3 { margin: 0 0 4px; font-size: 14px; color: var(--danger); }
+.delete-panel p { margin: 0 0 8px; }
+.delete-confirm-row input { width: 140px; }
 .account-section input#account-name { min-width: 0; width: min(320px, 100%); }
 
 /* Chat in the Workspace column: the conversation scrolls, the composer stays at the bottom */

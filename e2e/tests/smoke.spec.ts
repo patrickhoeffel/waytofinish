@@ -131,7 +131,10 @@ test('calendar strip spans the top and shows task due markers', async ({ page })
   await page.getByRole('button', { name: `Move ${title} to later` }).click()
   await page.getByRole('menuitem', { name: 'In 3 hours' }).click()
   await strip.getByRole('radiogroup', { name: 'Calendar range' }).getByRole('radio', { name: 'Week' }).click()
-  await expect(strip.getByRole('button', { name: `Task due: ${title}` })).toBeAttached()
+  // "In 3 hours" late on a Sunday lands in next week (weeks start Monday): look there too
+  const marker = strip.getByRole('button', { name: `Task due: ${title}` })
+  if (!(await marker.count())) await strip.getByRole('button', { name: 'Next' }).click()
+  await expect(marker).toBeAttached()
 
   await strip.getByRole('button', { name: 'Hide calendar' }).click()
   await expect(strip.locator('.cal-scroll')).toHaveCount(0)
@@ -489,7 +492,7 @@ test('Settings is one page; the section nav jumps to each section and old addres
   for (const gone of ['Senders', 'Projects', 'Setup']) await expect(top.getByRole('link', { name: gone, exact: true })).toHaveCount(0)
   await top.getByRole('link', { name: 'Settings', exact: true }).click()
   const nav = page.getByRole('navigation', { name: 'Settings sections' })
-  const sections = ['Account', 'Senders', 'Tags', 'Projects', 'Chat', 'Preferences', 'Setup']
+  const sections = ['Account', 'Setup', 'Senders', 'Tags', 'Projects', 'Chat', 'Preferences']
   await expect(nav.getByRole('link')).toHaveText(sections.map((s) => new RegExp(`^${s}`)))
   for (const name of ['Setup', 'Tags', 'Chat', 'Preferences', 'Projects', 'Senders', 'Account']) {
     await nav.getByRole('link', { name: new RegExp(`^${name}`) }).click()
@@ -650,4 +653,37 @@ test('Settings › Chat has the memory switch and the memory list', async ({ pag
   await expect(page.getByRole('heading', { name: 'Chat', exact: true })).toBeVisible()
   await expect(page.getByRole('switch', { name: /Remember things across chats/ })).toBeChecked()
   await expect(page.getByText('Nothing remembered yet.')).toBeVisible()
+})
+
+test('Account: Delete account is a quiet button that opens in place, and Cancel closes it', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  // Local mode has nothing to delete, so present a signed-in cloud account; nothing is deleted here
+  const deletes: string[] = []
+  await page.route(/\/api\/me$/, async (route) => {
+    if (route.request().method() === 'DELETE') { deletes.push('me'); return route.fulfill({ status: 500, json: { error: 'not in tests' } }) }
+    if (route.request().method() !== 'GET') return route.continue()
+    await route.fulfill({ json: { id: '00000000-0000-4000-8000-000000000001', kind: 'email', contact: 'pat@example.com', displayName: 'Pat', role: 'user', mode: 'cloud', provider: 'password' } })
+  })
+  await page.goto('/settings#account')
+  const account = page.locator('#account')
+  const trigger = account.getByRole('button', { name: 'Delete account…' })
+  await expect(trigger).toBeVisible()
+  // One panel, no separate red card, and the explanation is hidden until asked for
+  await expect(account.locator('.danger-zone')).toHaveCount(0)
+  await expect(account.getByText(/This cannot be undone/)).toHaveCount(0)
+  // Lower right of the details panel, level with Sign out
+  const card = await account.locator('.card').first().boundingBox()
+  const t = await trigger.boundingBox()
+  expect(t!.x + t!.width).toBeGreaterThan(card!.x + card!.width - 40)
+  await trigger.click()
+  const panel = account.getByRole('group', { name: 'Delete account' })
+  await expect(panel).toContainText('This cannot be undone')
+  await expect(panel.getByLabel(/Type delete to confirm/)).toBeFocused()
+  await expect(panel.getByRole('button', { name: 'Delete my account' })).toBeDisabled()
+  await panel.getByLabel(/Type delete to confirm/).fill('delete')
+  await expect(panel.getByRole('button', { name: 'Delete my account' })).toBeEnabled()
+  await panel.getByRole('button', { name: 'Cancel' }).click()
+  await expect(panel).toHaveCount(0)
+  await expect(trigger).toBeVisible()
+  expect(deletes).toEqual([])
 })

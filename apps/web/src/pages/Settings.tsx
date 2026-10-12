@@ -13,12 +13,12 @@ import { ChatSettingsSection } from '../components/Chat'
 /** The sections, in order. Each has its own address: /settings#tags and so on. */
 export const SETTINGS_SECTIONS = [
   { id: 'account', label: 'Account', hint: 'Who you are' },
+  { id: 'setup', label: 'Setup', hint: 'Connections' },
   { id: 'senders', label: 'Senders', hint: 'Who matters' },
   { id: 'tags', label: 'Tags', hint: 'Folders the classifier fills' },
   { id: 'projects', label: 'Projects', hint: 'What your tasks belong to' },
   { id: 'chat', label: 'Chat', hint: 'The assistant and its memory' },
   { id: 'preferences', label: 'Preferences', hint: 'How the app behaves' },
-  { id: 'setup', label: 'Setup', hint: 'Connections' },
 ] as const
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]['id']
 
