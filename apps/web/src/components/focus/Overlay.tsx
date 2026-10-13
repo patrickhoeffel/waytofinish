@@ -23,11 +23,13 @@ export function FocusOverlay(p: {
   onClose: () => void
   /** The other Taskboards an item is on, for its "also on" note */
   otherBoards?: (i: FocusItem) => TaskboardView[]
+  /** Opened from the calendar strip for something in no lane: shown first in this lane until you switch */
+  pinned?: FocusItem | undefined
 }) {
   const [lane, setLane] = useState<Lane>(p.lane)
   const live = p.lanes.find((l) => l.lane === lane)?.items ?? []
   // The frozen list for this lane; refreshed only when you ask (the "+N new" pill) or switch lanes
-  const [frozen, setFrozen] = useState<FocusItem[]>(live)
+  const [frozen, setFrozen] = useState<FocusItem[]>(() => (p.pinned ? [p.pinned, ...live.filter((i) => i.id !== p.pinned!.id)] : live))
   const [selected, setSelected] = useState<string | null>(p.itemId ?? live[0]?.id ?? null)
   const listRef = useRef<HTMLOListElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
@@ -63,6 +65,9 @@ export function FocusOverlay(p: {
 
   const meta = LANES[laneIdx]!
   return (
+    <>
+    {/* The page stays visible, dimmed, around the sheet; clicking it closes Focus like Esc */}
+    <div className="focus-backdrop" aria-hidden="true" onClick={p.onClose} />
     <div className="focus-overlay" role="dialog" aria-modal="true" aria-label={`Focus: ${meta.label}`}>
       <button className="focus-nav prev" aria-label={prevLane ? `Previous lane: ${prevLane.label}` : 'No previous lane'} disabled={!prevLane} onClick={() => prevLane && switchLane(prevLane.id)}>‹</button>
       <div className="focus-sheet">
@@ -108,5 +113,6 @@ export function FocusOverlay(p: {
       </div>
       <button className="focus-nav next" aria-label={nextLane ? `Next lane: ${nextLane.label}` : 'No next lane'} disabled={!nextLane} onClick={() => nextLane && switchLane(nextLane.id)}>›</button>
     </div>
+    </>
   )
 }

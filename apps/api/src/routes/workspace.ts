@@ -3,7 +3,7 @@ import { Hono } from 'hono'
 import { zValidator } from '@hono/zod-validator'
 import { z } from 'zod'
 import { AddLinkedTask, AddMessageTask, FollowupsFromNotes, ImportThread, type MailSearchHit, SendReply, SourceGrouping, mcpServers, users, type Conversation, type FollowupsResult } from '@weftotum/schema'
-import { catalogEntry, chatConversation, gmailAttachment, gmailConversation, gmailThreadItem, googleAccessToken, loadGoogleTokens, searchGmail, sendChatReply, sendGmailReply } from '@weftotum/mcp'
+import { catalogEntry, chatConversation, gmailAttachment, gmailConversation, gmailThreadItem, googleAccessToken, isReauthError, loadGoogleTokens, markNeedsSignIn, searchGmail, sendChatReply, sendGmailReply } from '@weftotum/mcp'
 import { CommitmentExtractor, MIN_CONFIDENCE, PRIORITY_VALUE, ReplyDrafter, proposeFollowups } from '@weftotum/agents'
 import { selfAddress } from '@weftotum/graph'
 import type { Deps } from '../deps'
@@ -24,9 +24,17 @@ export function workspaceRoutes(deps: Deps) {
     const serverId = message.props.serverId
     const [server] = serverId ? await deps.db.select().from(mcpServers).where(eq(mcpServers.id, serverId)).limit(1) : []
     if (!server || server.userId !== userId) return { error: 'the connection for this message was removed' as const, status: 404 as const }
-    const token = await googleAccessToken(deps.vault, userId, server.id)
+    let token: string | null
+    try {
+      token = await googleAccessToken(deps.vault, userId, server.id)
+    } catch (err) {
+      // Revoked, expired or issued to another OAuth client: only signing in again fixes it
+      if (!isReauthError(err)) throw err
+      await markNeedsSignIn(deps.db, server.id)
+      token = null
+    }
     const account = (await loadGoogleTokens(deps.vault, userId, server.id))?.email
-    if (!token || !account) return { error: 'this connection needs to sign in again' as const, status: 409 as const }
+    if (!token || !account) return { error: 'this connection needs to sign in again' as const, status: 409 as const, stored: { message, server } }
     return { message, server, token, account }
   }
 
@@ -95,6 +103,21 @@ export function workspaceRoutes(deps: Deps) {
     })
     .get('/messages/:id/conversation', async (c) => {
       const r = await resolve(c.get('user').id, c.req.param('id'))
+      // Can't reach the source: show the saved copy rather than an error, and say how to fix it
+      if ('error' in r && 'stored' in r && r.stored) {
+        const { message, server } = r.stored
+        const p = message.props as { from?: string; observedAt?: string; snippet?: string }
+        const view: Conversation = {
+          system: { slug: server.catalogSlug ?? 'custom', label: server.label },
+          title: message.title,
+          url: message.props.url ?? null,
+          entries: [{ id: message.id, from: p.from ?? server.label, at: p.observedAt ?? new Date().toISOString(), body: p.snippet?.trim() || 'Only the subject is saved. Reconnect this account to read the full message.', mine: false }],
+          replyTo: null,
+          warning: `${server.label} needs to sign in again, so this is the saved preview. Reconnect it in Settings › Setup to read the full conversation and reply.`,
+          documents: await deps.graphFor(c.get('user').id).documentsForMessage(message.id),
+        }
+        return c.json(view)
+      }
       if ('error' in r) return c.json({ error: r.error }, r.status)
       try {
         const view = await conversation(r)

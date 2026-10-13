@@ -6,6 +6,8 @@ import { api } from '../api'
 import { Segmented } from '../components/Segmented'
 import { fmtWhen } from '../components/time'
 import { FocusOverlay } from '../components/focus/Overlay'
+import { CalendarStrip } from '../components/CalendarStrip'
+import type { Zoom } from '../components/period'
 import { BoardEditor, BoardSwitcher, StarterBoards, tokenColor, type STARTERS } from '../components/focus/Boards'
 import { GROUPINGS, LANES, LANE_LABEL, arcPath, colorsFor, lanesOf, layoutRing, linkPath, type Dot, type Lane, type Squelch } from '../components/focus/model'
 
@@ -52,7 +54,10 @@ export function FocusPage() {
   const board = boards.find((b) => b.id === lens) ?? null
   const grouping: FocusGrouping = board ? board.settings.grouping : looseGrouping
   const squelch: Squelch = board ? { importance: board.settings.importance, urgency: board.settings.urgency } : looseSquelch
-  const [overlay, setOverlay] = useState<{ lane: Lane; itemId: string | null } | null>(null)
+  const [overlay, setOverlay] = useState<{ lane: Lane; itemId: string | null; pinned?: FocusItem } | null>(null)
+  // The day's meetings across the top, like the classic view; clicking one opens it in Focus
+  const [calZoom, setCalZoom] = useState<Zoom>('day')
+  const [calAnchor, setCalAnchor] = useState(() => new Date())
   const [zoom, setZoom] = useState<string | null>(null)
   const [hoverItem, setHoverItem] = useState<string | null>(null)
   const [hoverQueue, setHoverQueue] = useState<string | null>(null)
@@ -164,6 +169,14 @@ export function FocusPage() {
   const zoomed = zoom ? ring?.queues.find((q) => q.id === zoom) ?? null : null
   const hovered = hoverQueue ? dotById.get(hoverQueue) : undefined
   const openItem = (i: FocusItem) => { if (i.lane !== 'skip') setOverlay({ lane: i.lane, itemId: i.id }) }
+  /** From the calendar strip: the meeting (or a task's due marker) in its lane, or pinned atop Do if it's in none */
+  const openTask = (taskId: string) => {
+    const all = view?.items ?? []
+    const it = all.find((i) => i.refs.taskId === taskId)
+    if (!it) return
+    if (it.lane !== 'skip' && lanes.some((l) => l.lane === it.lane && l.items.some((x) => x.id === it.id))) setOverlay({ lane: it.lane, itemId: it.id })
+    else setOverlay({ lane: 'do', itemId: it.id, pinned: it })
+  }
   const total = lanes.reduce((n, l) => n + l.items.length, 0)
 
   return (
@@ -176,6 +189,7 @@ export function FocusPage() {
         {view && <span className="muted small" title="Refreshes every minute">{total} in focus · updated {fmtWhen(view.generatedAt)}</span>}
         <Link to="/" className="small">Classic view</Link>
       </div>
+      <CalendarStrip tasks={tasks} onSelectTask={openTask} onOpenMeeting={openTask} version={version} zoom={calZoom} anchor={calAnchor} onZoom={setCalZoom} onAnchor={setCalAnchor} />
       {boardsLoaded && boards.length === 0 && <StarterBoards onStart={(st) => void createBoard(st)} />}
       {board && (
         <form className="board-add" onSubmit={(e) => { e.preventDefault(); void addTask() }}>
@@ -269,7 +283,7 @@ export function FocusPage() {
       )}
 
       {overlay && (
-        <FocusOverlay otherBoards={otherBoards} lanes={lanes} lane={overlay.lane} itemId={overlay.itemId} grouping={grouping} colors={colors} tasks={tasks}
+        <FocusOverlay otherBoards={otherBoards} lanes={lanes} lane={overlay.lane} itemId={overlay.itemId} pinned={overlay.pinned} grouping={grouping} colors={colors} tasks={tasks}
           version={version} onChanged={reload} onClose={() => { setOverlay(null); reload() }} />
       )}
     </div>
