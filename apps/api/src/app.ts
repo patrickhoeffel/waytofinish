@@ -11,6 +11,7 @@ import { workspaceRoutes } from './routes/workspace'
 import { calendarRoutes } from './routes/calendar'
 import { triageRoutes } from './routes/triage'
 import { projectRoutes } from './routes/projects'
+import { taskboardRoutes } from './routes/taskboards'
 import { meRoutes } from './routes/me'
 import { chatRoutes } from './routes/chat'
 import { makeDeps, type BaseDeps } from './deps'
@@ -47,7 +48,14 @@ export function createApp(base: BaseDeps, opts: { corsOrigins?: string[] } = {})
   authed.route('/triage', triageRoutes(deps))
   authed.route('/projects', projectRoutes(deps))
   // Filter and Focus (prototype): the source rings and every item scored into action lanes
-  authed.get('/focus', async (c) => c.json(await deps.graphFor(c.get('user').id).focusView()))
+  // ?board=all (default) | unsorted | <taskboard id>: the lens over the graph
+  authed.get('/focus', async (c) => {
+    const graph = deps.graphFor(c.get('user').id)
+    const board = c.req.query('board') ?? 'all'
+    if (board !== 'all' && board !== 'unsorted' && !(await graph.taskboards.get(board).catch(() => null))) return c.json({ error: 'not found' }, 404)
+    return c.json(await graph.focusView(undefined, { board }))
+  })
+  authed.route('/taskboards', taskboardRoutes(deps))
   authed.route('/chat', chatRoutes(deps))
   authed.route('/admin', adminRoutes(deps))
   app.route('/api', authed)

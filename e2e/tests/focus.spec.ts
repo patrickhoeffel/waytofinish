@@ -17,7 +17,8 @@ const person = { groups: [{ key: 'dom:work.test', label: 'work.test' }], queues:
 const empty = { groups: [], queues: [] }
 const item = (id: string, title: string, lane: string, sys: string, reasons: string[], extra: Record<string, unknown> = {}) => ({
   id, type: 'message', title, from: 'Dana Ruiz', at: iso(-2), due: null, lane, importance: 0.8, urgency: lane === 'now' ? 0.9 : 0.4, reasons,
-  queues: { system: sys, person: 'person:dana', project: null, tag: null }, refs: { messageId: '00000000-0000-4000-8000-0000000000aa' }, ...extra,
+  queues: { system: sys, person: 'person:dana', project: null, tag: null }, refs: { messageId: '00000000-0000-4000-8000-0000000000aa' },
+  keys: { sources: [sys], tags: [], projects: [], people: ['dana'] }, boards: [], ...extra,
 })
 const VIEW = {
   generatedAt: iso(0),
@@ -31,11 +32,14 @@ const VIEW = {
     item('m:4', 'Weekly digest', 'glance', 'mail:w', ['Automated'], { importance: 0.25, urgency: 0.15 }),
     item('m:5', 'Your receipt from Porkbun', 'skip', 'mail:w', ['Automated']),
   ],
+  board: 'all',
+  boards: [],
+  counts: { all: 5, unsorted: 5 },
 }
 
 async function open(page: Page, width = 1440) {
   await page.setViewportSize({ width, height: 900 })
-  await page.route(/\/api\/focus$/, (r) => r.fulfill({ json: VIEW }))
+  await page.route(/\/api\/focus(\?.*)?$/, (r) => r.fulfill({ json: VIEW }))
   await page.addInitScript(() => { localStorage.removeItem('weftotum.focus.squelch'); localStorage.setItem('weftotum.focus.grouping', '"system"') })
   await page.goto('/focus')
 }
@@ -128,4 +132,86 @@ test('Color strength is a preference: Vivid sets the page attribute and stronger
   } finally {
     await page.request.patch('/api/me/preferences', { data: { colorStrength: 'subtle' } })
   }
+})
+
+// ---- Taskboards, against the real API (local mode) ----
+
+test('Taskboards: start one, give it a rule, switch lenses; Unsorted and the multi-board badge', async ({ page, request }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  // Clean slate for boards; two projects with a task each, and one loose task
+  for (const b of (await (await request.get('/api/taskboards')).json()) as { id: string }[]) await request.delete(`/api/taskboards/${b.id}`)
+  const stamp = Date.now()
+  const mk = async (name: string) => ((await (await request.post('/api/projects', { data: { name: `${name} ${stamp}` } })).json()) as { id: string }).id
+  const school = await mk('School'), house = await mk('House')
+  const task = async (title: string, projectId?: string, urgent = false) => {
+    // Other tests leave tasks behind on Unsorted; an urgent one always ranks inside the visible top of its lane
+    const extra = urgent ? { priority: 1, dueAt: new Date(Date.now() + 2 * 3_600_000).toISOString() } : { priority: 0 }
+    const t = (await (await request.post('/api/commitments', { data: { title, ...extra } })).json()) as { id: string }
+    if (projectId) await request.patch(`/api/commitments/${t.id}`, { data: { projectId } })
+  }
+  await task(`Field-trip form ${stamp}`, school)
+  await task(`Fix the gutter ${stamp}`, house)
+  await task(`Loose end ${stamp}`, undefined, true)
+
+  await page.addInitScript(() => { localStorage.removeItem('weftotum.focus.board') })
+  await page.goto('/focus')
+  // First run: starters, and All stays
+  const starters = page.getByRole('group', { name: 'Start a taskboard' })
+  await expect(starters).toBeVisible()
+  await expect(page.getByRole('button', { name: /^Taskboard: All/ })).toBeVisible()
+  await starters.getByRole('button', { name: 'PTA' }).click()
+
+  // The editor opens on the new, empty board; include the School project and see the live count
+  const editor = page.getByRole('dialog', { name: 'Edit board PTA' })
+  await expect(editor).toBeVisible()
+  await expect(editor).toContainText('would show nothing yet')
+  await editor.getByRole('tab', { name: 'Projects' }).click()
+  await editor.getByLabel('Search projects').fill(`School ${stamp}`)
+  await editor.getByRole('radiogroup', { name: `School ${stamp}` }).getByRole('radio', { name: 'Include' }).click()
+  await expect(editor).toContainText('would show 1 item')
+  await editor.getByRole('button', { name: 'Save' }).click()
+  await expect(editor).toHaveCount(0)
+
+  // The lens: only the board's items
+  await expect(page.getByRole('button', { name: /^Taskboard: PTA/ })).toBeVisible()
+  await expect(page.locator('.focus-item', { hasText: `Field-trip form ${stamp}` })).toHaveCount(1)
+  await expect(page.locator('.focus-item', { hasText: `Fix the gutter ${stamp}` })).toHaveCount(0)
+
+  // A second board that also takes School: the item shows it is on both
+  await page.getByRole('button', { name: /^Taskboard:/ }).click()
+  await page.getByRole('menuitem', { name: 'New board…' }).click()
+  const second = page.getByRole('dialog', { name: 'Edit board New board' })
+  await second.getByLabel('Name').fill('Home')
+  await second.getByRole('tab', { name: 'Projects' }).click()
+  await second.getByLabel('Search projects').fill(`${stamp}`)
+  await second.getByRole('radiogroup', { name: `House ${stamp}` }).getByRole('radio', { name: 'Include' }).click()
+  await second.getByRole('radiogroup', { name: `School ${stamp}` }).getByRole('radio', { name: 'Include' }).click()
+  await second.getByRole('button', { name: 'Save' }).click()
+  await expect(page.locator('.focus-item', { hasText: `Fix the gutter ${stamp}` })).toHaveCount(1)
+  await expect(page.locator('.focus-item', { hasText: `Field-trip form ${stamp}` }).locator('.focus-also')).toContainText('PTA')
+
+  // Unsorted: what no board claims
+  await page.getByRole('button', { name: /^Taskboard:/ }).click()
+  await page.getByRole('menuitemradio', { name: /^Unsorted/ }).click()
+  await expect(page.locator('.focus-item', { hasText: `Loose end ${stamp}` })).toHaveCount(1)
+  await expect(page.locator('.focus-item', { hasText: `Field-trip form ${stamp}` })).toHaveCount(0)
+
+  // Each board keeps its own squelch: raise it on Home, PTA is unaffected
+  await page.getByRole('button', { name: /^Taskboard:/ }).click()
+  await page.getByRole('menuitemradio', { name: /^Home/ }).click()
+  await expect(page.getByRole('button', { name: /^Taskboard: Home/ })).toBeVisible()
+  await expect(page.locator('.focus-item', { hasText: `Fix the gutter ${stamp}` })).toHaveCount(1)
+  await page.getByLabel('Importance squelch').fill('0.9')
+  await expect(page.locator('.focus-item', { hasText: `Fix the gutter ${stamp}` })).toHaveCount(0)
+  await page.getByRole('button', { name: /^Taskboard:/ }).click()
+  await page.getByRole('menuitemradio', { name: /^PTA/ }).click()
+  await expect(page.locator('.focus-item', { hasText: `Field-trip form ${stamp}` })).toHaveCount(1)
+  await expect(page.getByLabel('Importance squelch')).toHaveValue('0')
+
+  // A task typed on a board joins it through the board's project
+  await page.getByLabel('Add a task to PTA').fill(`Bake sale ${stamp}`)
+  await page.getByLabel('Add a task to PTA').press('Enter')
+  await expect(page.locator('.focus-item', { hasText: `Bake sale ${stamp}` })).toHaveCount(1)
+
+  for (const b of (await (await request.get('/api/taskboards')).json()) as { id: string }[]) await request.delete(`/api/taskboards/${b.id}`)
 })

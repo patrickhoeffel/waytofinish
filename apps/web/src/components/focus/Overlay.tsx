@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { CommitmentView, FocusGrouping, FocusItem } from '@weftotum/schema'
+import type { CommitmentView, FocusGrouping, FocusItem, TaskboardView } from '@weftotum/schema'
 import { TaskView } from '../Workspace'
 import { fmtWhen } from '../time'
 import { LANES, type Lane, type LaneView, type colorsFor } from './model'
@@ -21,6 +21,8 @@ export function FocusOverlay(p: {
   version: number
   onChanged: () => void
   onClose: () => void
+  /** The other Taskboards an item is on, for its "also on" note */
+  otherBoards?: (i: FocusItem) => TaskboardView[]
 }) {
   const [lane, setLane] = useState<Lane>(p.lane)
   const live = p.lanes.find((l) => l.lane === lane)?.items ?? []
@@ -85,6 +87,7 @@ export function FocusOverlay(p: {
                     <span className="focus-row-meta">
                       {origin && <span className="origin"><span className="swatch-dot" aria-hidden="true" />{origin}</span>}
                       {i.reasons[0] && <span>{i.reasons[0]}</span>}
+                      {(p.otherBoards?.(i).length ?? 0) > 0 && <span>Also on {p.otherBoards!(i).map((b) => b.name).join(', ')}</span>}
                       <span className="muted">{gone ? 'Done' : fmtWhen(i.due ?? i.at)}</span>
                     </span>
                   </button>

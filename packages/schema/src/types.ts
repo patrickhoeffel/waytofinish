@@ -754,6 +754,10 @@ export const FocusItem = z.object({
   /** The queue this item belongs to under each grouping (null when it has none there) */
   queues: z.object({ system: z.string().nullable(), person: z.string().nullable(), project: z.string().nullable(), tag: z.string().nullable() }),
   refs: z.object({ messageId: z.string().optional(), taskId: z.string().optional(), meetingId: z.string().optional() }),
+  /** Everything a Taskboard rule can match on: its sources (the connection and the queue), tags, projects, people */
+  keys: z.object({ sources: z.array(z.string()), tags: z.array(z.string()), projects: z.array(z.string()), people: z.array(z.string()) }),
+  /** The Taskboards this item is on (an item can be on several; none means Unsorted) */
+  boards: z.array(z.string()),
 })
 export type FocusItem = z.infer<typeof FocusItem>
 
@@ -763,5 +767,65 @@ export const FocusView = z.object({
   sources: z.array(FocusQueue),
   rings: z.object({ system: FocusRing, person: FocusRing, project: FocusRing, tag: FocusRing }),
   items: z.array(FocusItem),
+  /** The lens: "all", "unsorted", or a Taskboard id */
+  board: z.string(),
+  /** Every board with how many items it holds now, so the switcher can show counts */
+  boards: z.array(z.object({ id: z.string(), name: z.string(), colorToken: z.string(), count: z.number().int() })),
+  counts: z.object({ all: z.number().int(), unsorted: z.number().int() }),
 })
 export type FocusView = z.infer<typeof FocusView>
+
+// ---- Taskboards ----
+
+/** Ids a rule matches on. Sources are a whole connection ("conn:<id>") or one queue ("mail:<id>", "chat:<id>:<space>", "cal:<id>", "chatdm:<id>", "manual") */
+export const TaskboardRuleSet = z.object({
+  sourceIds: z.array(z.string().max(200)).max(200).default([]),
+  tagIds: z.array(z.string().max(80)).max(200).default([]),
+  projectIds: z.array(z.string().max(80)).max(200).default([]),
+  personIds: z.array(z.string().max(80)).max(500).default([]),
+})
+export type TaskboardRuleSet = z.infer<typeof TaskboardRuleSet>
+export const TaskboardRules = z.object({ include: TaskboardRuleSet.default({ sourceIds: [], tagIds: [], projectIds: [], personIds: [] }), exclude: TaskboardRuleSet.default({ sourceIds: [], tagIds: [], projectIds: [], personIds: [] }) })
+export type TaskboardRules = z.infer<typeof TaskboardRules>
+export const TaskboardSettings = z.object({
+  importance: z.number().min(0).max(1).default(0),
+  urgency: z.number().min(0).max(1).default(0),
+  grouping: FocusGrouping.default('system'),
+})
+export type TaskboardSettings = z.infer<typeof TaskboardSettings>
+export const COLOR_TOKENS = ['group-0', 'group-1', 'group-2', 'group-3', 'group-4', 'group-5', 'group-6', 'group-7', 'group-8', 'group-9'] as const
+export const ColorToken = z.enum(COLOR_TOKENS)
+
+export const TaskboardView = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  colorToken: z.string(),
+  position: z.number().int(),
+  rules: TaskboardRules,
+  settings: TaskboardSettings,
+})
+export type TaskboardView = z.infer<typeof TaskboardView>
+export const CreateTaskboard = z.object({
+  name: z.string().trim().min(1).max(60),
+  colorToken: ColorToken.optional(),
+  rules: TaskboardRules.optional(),
+  settings: TaskboardSettings.partial().optional(),
+})
+export type CreateTaskboard = z.infer<typeof CreateTaskboard>
+export const UpdateTaskboard = z.object({
+  name: z.string().trim().min(1).max(60).optional(),
+  colorToken: ColorToken.optional(),
+  position: z.number().int().min(0).max(1000).optional(),
+  rules: TaskboardRules.optional(),
+  settings: TaskboardSettings.partial().optional(),
+})
+export type UpdateTaskboard = z.infer<typeof UpdateTaskboard>
+/** What a board's editor can pick from */
+export const TaskboardOptions = z.object({
+  sources: z.array(z.object({ id: z.string(), label: z.string(), group: z.string() })),
+  tags: z.array(z.object({ id: z.string(), label: z.string() })),
+  projects: z.array(z.object({ id: z.string(), label: z.string() })),
+  people: z.array(z.object({ id: z.string(), label: z.string(), detail: z.string().nullable() })),
+})
+export type TaskboardOptions = z.infer<typeof TaskboardOptions>
+

@@ -4,6 +4,7 @@ import { asGoogleAccount, catalogEntry, classify, isJoinProvider } from '@weftot
 import { Materials, type JoinProvider } from './materials'
 import { Projects } from './projects'
 import { Focus } from './focus'
+import { Taskboards } from './taskboards'
 import { selfAddress } from './self'
 import { AUTO_LINK, SUGGEST, isCalendarNotice, scoreLink, words as contextWords, type ScoreEvent, type ScoreMessage, type ScoreOptions } from './context'
 import {
@@ -127,7 +128,9 @@ export class Graph {
   private _projects?: Projects
   get projects(): Projects { return (this._projects ??= new Projects(this.db, this.userId)) }
   /** Filter and Focus: every thread, task and near meeting scored into action lanes, plus the source rings */
-  focusView(now?: Date) { return new Focus(this.db, this.userId, this).view(now) }
+  focusView(now?: Date, o?: Parameters<Focus['view']>[1]) { return new Focus(this.db, this.userId, this).view(now, o) }
+  /** Taskboards: named lenses over this graph */
+  get taskboards(): Taskboards { return new Taskboards(this.db, this.userId, this) }
 
   // ---- commitments (the task list) ----
 
@@ -1331,5 +1334,7 @@ export * from './materials'
 export * from './projects'
 export * from './focus'
 export * from './focus-lanes'
+export * from './taskboard-rules'
+export * from './taskboards'
 export * from './context'
 export * from './self'

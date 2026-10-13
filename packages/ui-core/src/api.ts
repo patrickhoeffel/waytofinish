@@ -1,7 +1,7 @@
 import type { z } from 'zod'
 import {
   AddMcpServer, AdminUserView, AuditEventView, AuthorizeResult, CatalogEntry, CommitmentView, ConnectorHealth,
-  CreateCommitment, McpServerView, SetCredential, SetToolPolicy, SyncResult, UpdateCommitment, UserPreferences, type UpdatePreferences, MeView, MeUsage, AdminUsageView, InviteView, AccessCode, ChatThreadView, ChatMessageView, ChatMemoryView, type ChatEvent, ProjectView, type CreateProject, type UpdateProject, FocusView,
+  CreateCommitment, McpServerView, SetCredential, SetToolPolicy, SyncResult, UpdateCommitment, UserPreferences, type UpdatePreferences, MeView, MeUsage, AdminUsageView, InviteView, AccessCode, ChatThreadView, ChatMessageView, ChatMemoryView, type ChatEvent, ProjectView, type CreateProject, type UpdateProject, FocusView, TaskboardView, TaskboardOptions, type CreateTaskboard, type UpdateTaskboard, type TaskboardRules,
   CalendarWindow, Conversation, DocumentView, DraftReply, FollowupsResult, MailSearchResult, MeetingMessages, MessageMeetings, SenderView, TagView, TriageRunResult, type Tier, SourceGroup, TargetGroup, TaskContext, type SourceGrouping,
 } from '@weftotum/schema'
 
@@ -86,7 +86,19 @@ export class ApiClient {
 
   focus = {
     /** Filter and Focus prototype: rings of sources and items in Now, Reply, Do, Read, Glance */
-    view: () => this.call(FocusView, 'GET', '/api/focus'),
+    view: (board = 'all') => this.call(FocusView, 'GET', `/api/focus?board=${encodeURIComponent(board)}`),
+  }
+
+  taskboards = {
+    list: () => this.call(TaskboardView.array(), 'GET', '/api/taskboards'),
+    options: () => this.call(TaskboardOptions, 'GET', '/api/taskboards/options'),
+    create: (input: CreateTaskboard) => this.call(TaskboardView, 'POST', '/api/taskboards', input),
+    update: (id: string, patch: UpdateTaskboard) => this.call(TaskboardView, 'PATCH', `/api/taskboards/${id}`, patch),
+    remove: (id: string) => this.call(OkSchema, 'DELETE', `/api/taskboards/${id}`),
+    /** How many items (in a lane) these rules would show */
+    preview: (rules: TaskboardRules) => this.call(zod.object({ count: zod.number() }), 'POST', '/api/taskboards/preview', { rules }),
+    /** A task typed on a board joins it through the board's first project or tag */
+    addTask: (id: string, title: string) => this.call(zod.object({ taskId: zod.string(), joinedBy: zod.enum(['project', 'tag']).nullable() }), 'POST', `/api/taskboards/${id}/tasks`, { title }),
   }
 
   projects = {

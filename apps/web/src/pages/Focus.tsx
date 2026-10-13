@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
-import type { CommitmentView, FocusGrouping, FocusItem, FocusQueue, FocusView } from '@weftotum/schema'
+import type { CommitmentView, FocusGrouping, FocusItem, FocusQueue, FocusView, TaskboardView } from '@weftotum/schema'
+import { ApiError } from '@weftotum/ui-core'
 import { api } from '../api'
 import { Segmented } from '../components/Segmented'
 import { fmtWhen } from '../components/time'
 import { FocusOverlay } from '../components/focus/Overlay'
+import { BoardEditor, BoardSwitcher, StarterBoards, tokenColor, type STARTERS } from '../components/focus/Boards'
 import { GROUPINGS, LANES, LANE_LABEL, arcPath, colorsFor, lanesOf, layoutRing, linkPath, type Dot, type Lane, type Squelch } from '../components/focus/model'
 
 const SQUELCH_KEY = 'weftotum.focus.squelch'
 const GROUPING_KEY = 'weftotum.focus.grouping'
+const BOARD_KEY = 'weftotum.focus.board'
 const load = <T,>(key: string, fallback: T): T => { try { const v = localStorage.getItem(key); return v ? (JSON.parse(v) as T) : fallback } catch { return fallback } }
 const save = (key: string, v: unknown) => { try { localStorage.setItem(key, JSON.stringify(v)) } catch { /* a convenience only */ } }
 const PER_LANE = 8
@@ -39,8 +42,16 @@ export function FocusPage() {
   const [tasks, setTasks] = useState<CommitmentView[]>([])
   const [error, setError] = useState<string | null>(null)
   const [version, setVersion] = useState(0)
-  const [grouping, setGroupingState] = useState<FocusGrouping>(() => load(GROUPING_KEY, 'system'))
-  const [squelch, setSquelchState] = useState<Squelch>(() => load(SQUELCH_KEY, { importance: 0, urgency: 0 }))
+  const [lens, setLensState] = useState<string>(() => load(BOARD_KEY, 'all'))
+  const [boards, setBoards] = useState<TaskboardView[]>([])
+  const [boardsLoaded, setBoardsLoaded] = useState(false)
+  const [editing, setEditing] = useState<TaskboardView | null>(null)
+  // All and Unsorted keep their squelch and grouping in this browser; each board keeps its own
+  const [looseGrouping, setLooseGrouping] = useState<FocusGrouping>(() => load(GROUPING_KEY, 'system'))
+  const [looseSquelch, setLooseSquelch] = useState<Squelch>(() => load(SQUELCH_KEY, { importance: 0, urgency: 0 }))
+  const board = boards.find((b) => b.id === lens) ?? null
+  const grouping: FocusGrouping = board ? board.settings.grouping : looseGrouping
+  const squelch: Squelch = board ? { importance: board.settings.importance, urgency: board.settings.urgency } : looseSquelch
   const [overlay, setOverlay] = useState<{ lane: Lane; itemId: string | null } | null>(null)
   const [zoom, setZoom] = useState<string | null>(null)
   const [hoverItem, setHoverItem] = useState<string | null>(null)
@@ -50,11 +61,32 @@ export function FocusPage() {
   const stageRef = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ w: 1100, h: 640 })
 
-  const setGrouping = (g: FocusGrouping) => { setGroupingState(g); save(GROUPING_KEY, g); setZoom(null) }
-  const setSquelch = (s: Squelch) => { setSquelchState(s); save(SQUELCH_KEY, s) }
+  const settingsTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // While a board's settings are being saved, a reload must not put the old ones back
+  const settingsPending = useRef(false)
+  const saveBoardSettings = (b: TaskboardView, settings: Partial<TaskboardView['settings']>) => {
+    const next = { ...b, settings: { ...b.settings, ...settings } }
+    setBoards((bs) => bs.map((x) => (x.id === b.id ? next : x)))
+    settingsPending.current = true
+    if (settingsTimer.current) clearTimeout(settingsTimer.current)
+    settingsTimer.current = setTimeout(() => {
+      void api.taskboards.update(b.id, { settings: next.settings }).catch(() => {}).finally(() => { settingsPending.current = false })
+    }, 400)
+  }
+  const setGrouping = (g: FocusGrouping) => {
+    setZoom(null)
+    if (board) saveBoardSettings(board, { grouping: g })
+    else { setLooseGrouping(g); save(GROUPING_KEY, g) }
+  }
+  const setSquelch = (s: Squelch) => {
+    if (board) saveBoardSettings(board, { importance: s.importance, urgency: s.urgency })
+    else { setLooseSquelch(s); save(SQUELCH_KEY, s) }
+  }
+  const setLens = (id: string) => { setLensState(id); save(BOARD_KEY, id); setZoom(null); setOverlay(null); seen.current = null }
 
   const reload = useCallback(() => {
-    Promise.all([api.focus.view(), api.commitments.list()]).then(([v, t]) => {
+    Promise.all([api.focus.view(lens), api.commitments.list(), api.taskboards.list()]).then(([v, t, b]) => {
+      setBoards((prev) => (settingsPending.current ? prev : b)); setBoardsLoaded(true)
       const ids = new Set(v.items.map((i) => i.id))
       if (seen.current) {
         const added = new Set([...ids].filter((id) => !seen.current!.has(id)))
@@ -62,8 +94,11 @@ export function FocusPage() {
       }
       seen.current = ids
       setView(v); setTasks(t); setError(null); setVersion((n) => n + 1)
-    }, (e) => setError(e instanceof Error ? e.message : String(e)))
-  }, [])
+    }, (e) => {
+      if (e instanceof ApiError && e.status === 404 && lens !== 'all') { setLens('all'); return }
+      setError(e instanceof Error ? e.message : String(e))
+    })
+  }, [lens])
   useEffect(reload, [reload])
   // Live: refresh every minute, but never while you are working in the overlay
   useEffect(() => {
@@ -106,6 +141,26 @@ export function FocusPage() {
     setLink({ d: linkPath(x, y, dot.x, dot.y, cx, cy), color: colors.itemColor(item, grouping) })
   }, [hoverItem, view, grouping, colors, dotById, desktop, cx, cy])
 
+  const boardName = useMemo(() => new Map(boards.map((b) => [b.id, b])), [boards])
+  const otherBoards = (i: FocusItem) => i.boards.filter((id) => id !== lens).map((id) => boardName.get(id)).filter((b): b is TaskboardView => !!b)
+  const createBoard = async (s: { name: string; colorToken?: (typeof STARTERS)[number]['colorToken'] }) => {
+    try {
+      const b = await api.taskboards.create({ name: s.name, ...(s.colorToken ? { colorToken: s.colorToken } : {}) })
+      setBoards((bs) => [...bs, b]); setLens(b.id); setEditing(b)
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
+  }
+  const [newTask, setNewTask] = useState('')
+  const [taskNote, setTaskNote] = useState<string | null>(null)
+  const addTask = async () => {
+    if (!board || !newTask.trim()) return
+    try {
+      const r = await api.taskboards.addTask(board.id, newTask.trim())
+      setNewTask('')
+      setTaskNote(r.joinedBy ? null : `Saved to Unsorted: give ${board.name} a project or tag so typed tasks join it.`)
+      reload()
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
+  }
+
   const zoomed = zoom ? ring?.queues.find((q) => q.id === zoom) ?? null : null
   const hovered = hoverQueue ? dotById.get(hoverQueue) : undefined
   const openItem = (i: FocusItem) => { if (i.lane !== 'skip') setOverlay({ lane: i.lane, itemId: i.id }) }
@@ -114,12 +169,20 @@ export function FocusPage() {
   return (
     <div className="focus-page">
       <div className="focus-toolbar">
+        <BoardSwitcher lens={lens} boards={boards} view={view} onLens={setLens} onNew={() => void createBoard({ name: 'New board' })} onEdit={setEditing} />
         <Segmented<FocusGrouping> label="Group sources by" value={grouping} options={GROUPINGS} onChange={setGrouping} />
         <Squelcher squelch={squelch} onChange={setSquelch} />
         <span className="spacer" />
         {view && <span className="muted small" title="Refreshes every minute">{total} in focus · updated {fmtWhen(view.generatedAt)}</span>}
         <Link to="/" className="small">Classic view</Link>
       </div>
+      {boardsLoaded && boards.length === 0 && <StarterBoards onStart={(st) => void createBoard(st)} />}
+      {board && (
+        <form className="board-add" onSubmit={(e) => { e.preventDefault(); void addTask() }}>
+          <input aria-label={`Add a task to ${board.name}`} placeholder={`Add a task to ${board.name}…`} value={newTask} maxLength={500} onChange={(e) => setNewTask(e.target.value)} />
+          {taskNote && <span className="muted small" role="status">{taskNote}</span>}
+        </form>
+      )}
       {error && <p className="alert small focus-error" role="alert">{error}</p>}
       {desktop && ring && ring.groups.length > 0 && (
         <ul className="focus-legend" aria-label="Group colours">
@@ -166,7 +229,14 @@ export function FocusPage() {
                         onMouseEnter={() => setHoverItem(i.id)} onMouseLeave={() => setHoverItem(null)} onFocus={() => setHoverItem(i.id)} onBlur={() => setHoverItem(null)}
                         onClick={() => openItem(i)}>
                         <span className="focus-item-title">{i.title}</span>
-                        {i.reasons[0] && <span className="focus-item-reason">{i.reasons[0]}</span>}
+                        <span className="focus-item-meta">
+                          {i.reasons[0] && <span className="focus-item-reason">{i.reasons[0]}</span>}
+                          {otherBoards(i).length > 0 && (
+                            <span className="focus-also" title={`Also on ${otherBoards(i).map((b) => b.name).join(', ')}`}>
+                              {otherBoards(i).map((b) => <span key={b.id}><span className="swatch-dot" style={{ ['--g' as string]: tokenColor(b.colorToken) }} aria-hidden="true" />{b.name}</span>)}
+                            </span>
+                          )}
+                        </span>
                       </button>
                     </li>
                   ))}
@@ -192,8 +262,14 @@ export function FocusPage() {
         <p className="muted small focus-empty-note">Connect a mail, chat or calendar account in <Link to="/settings#setup">Settings › Setup</Link> to fill the ring.</p>
       )}
 
+      {editing && (
+        <BoardEditor key={editing.id} board={editing} onClose={() => setEditing(null)}
+          onSaved={(b) => { setBoards((bs) => bs.map((x) => (x.id === b.id ? b : x))); setEditing(null); reload() }}
+          onDeleted={(id) => { setBoards((bs) => bs.filter((x) => x.id !== id)); setEditing(null); if (lens === id) setLens('all'); else reload() }} />
+      )}
+
       {overlay && (
-        <FocusOverlay lanes={lanes} lane={overlay.lane} itemId={overlay.itemId} grouping={grouping} colors={colors} tasks={tasks}
+        <FocusOverlay otherBoards={otherBoards} lanes={lanes} lane={overlay.lane} itemId={overlay.itemId} grouping={grouping} colors={colors} tasks={tasks}
           version={version} onChanged={reload} onClose={() => { setOverlay(null); reload() }} />
       )}
     </div>

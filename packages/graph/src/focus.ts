@@ -1,10 +1,11 @@
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import type { Db } from '@weftotum/db'
-import { edges, mcpServers, nodes, type CommitmentView, type FocusGrouping, type FocusItem, type FocusQueue, type FocusRing, type FocusView } from '@weftotum/schema'
+import { edges, mcpServers, nodes, taskboards, type CommitmentView, type FocusGrouping, type FocusItem, type FocusQueue, type FocusRing, type FocusView, type TaskboardRules } from '@weftotum/schema'
 import type { Graph } from './index'
 import { Triage } from './triage'
 import { FOCUS_LANES, laneOrder, looksLikeAsk, looksTransactional, score, type FocusFacts, type Tier } from './focus-lanes'
 import { isCalendarNotice } from './context'
+import { boardsForItem, matchesBoard, normalizeRules, onLens, type ItemKeys } from './taskboard-rules'
 
 const DAY = 86_400_000
 const LANE_RANK: Record<string, number> = { ...Object.fromEntries(FOCUS_LANES.map((l, i) => [l, i])), skip: FOCUS_LANES.length }
@@ -34,7 +35,7 @@ function channelOf(p: MsgProps): { id: string; name: string | null; type: 'space
   return named && named !== id ? { id, name: named, type: 'space' } : { id, name: null, type: 'group' }
 }
 
-type Draft = Omit<FocusItem, 'queues'> & { queues: Record<FocusGrouping, string | null> }
+type Draft = Omit<FocusItem, 'queues' | 'boards'> & { queues: Record<FocusGrouping, string | null>; boards: string[] }
 type QueueAcc = { id: string; label: string; kind: string; groupKey: string; volume7d: number; signal7d: number; lastAt: string | null; lastCheckedAt: string | null }
 
 /**
@@ -45,10 +46,14 @@ type QueueAcc = { id: string; label: string; kind: string; groupKey: string; vol
 export class Focus {
   constructor(private readonly db: Db, private readonly userId: string, private readonly graph: Graph) {}
 
-  async view(now = new Date()): Promise<FocusView> {
+  /**
+   * @param o.board the lens: "all" (default), "unsorted", or a Taskboard id
+   * @param o.previewRules rules to try out (the board editor's live count); the lens becomes "preview"
+   */
+  async view(now = new Date(), o: { board?: string; previewRules?: TaskboardRules } = {}): Promise<FocusView> {
     const t = now.getTime()
     const since = new Date(t - 14 * DAY).toISOString()
-    const [messages, people, tags, projects, servers, tasks, me] = await Promise.all([
+    const [messages, people, tags, projects, servers, tasks, me, boardRows] = await Promise.all([
       this.db.select().from(nodes).where(and(eq(nodes.userId, this.userId), eq(nodes.kind, 'message'), sql`${nodes.props}->>'observedAt' >= ${since}`)),
       this.db.select().from(nodes).where(and(eq(nodes.userId, this.userId), eq(nodes.kind, 'person'))),
       this.db.select().from(nodes).where(and(eq(nodes.userId, this.userId), eq(nodes.kind, 'tag'))),
@@ -56,6 +61,7 @@ export class Focus {
       this.db.select().from(mcpServers).where(eq(mcpServers.userId, this.userId)),
       this.graph.listCommitments({ status: ['proposed', 'open', 'in_progress', 'waiting'], limit: 1000 }),
       new Triage(this.db, this.userId).selfIdentity(),
+      this.db.select().from(taskboards).where(eq(taskboards.userId, this.userId)).orderBy(taskboards.position, taskboards.createdAt),
     ])
     const msgIds = messages.map((m) => m.id)
     const taskIds = tasks.map((x) => x.id)
@@ -63,8 +69,8 @@ export class Focus {
     const [msgEdges, taskEdges, taskNodes, events] = await Promise.all([
       msgIds.length ? this.db.select({ from: edges.fromId, to: edges.toId, rel: edges.relation }).from(edges)
         .where(and(eq(edges.userId, this.userId), inArray(edges.fromId, msgIds), inArray(edges.relation, ['sent_by', 'tagged']))) : Promise.resolve([]),
-      taskIds.length ? this.db.select({ from: edges.fromId, to: edges.toId }).from(edges)
-        .where(and(eq(edges.userId, this.userId), inArray(edges.fromId, taskIds), eq(edges.relation, 'mentioned_in'))) : Promise.resolve([]),
+      taskIds.length ? this.db.select({ from: edges.fromId, to: edges.toId, rel: edges.relation }).from(edges)
+        .where(and(eq(edges.userId, this.userId), inArray(edges.fromId, taskIds), inArray(edges.relation, ['mentioned_in', 'tagged', 'owed_to', 'assigned_to']))) : Promise.resolve([]),
       taskIds.length ? this.db.select({ id: nodes.id, props: nodes.props }).from(nodes).where(inArray(nodes.id, taskIds)) : Promise.resolve([]),
       meetingIds.length ? this.db.select({ id: nodes.id, props: nodes.props }).from(nodes).where(inArray(nodes.id, meetingIds)) : Promise.resolve([]),
     ])
@@ -77,8 +83,13 @@ export class Focus {
       if (e.rel === 'sent_by' && !senderOf.has(e.from)) senderOf.set(e.from, e.to)
       if (e.rel === 'tagged' && tagById.has(e.to)) tagsOf.set(e.from, [...(tagsOf.get(e.from) ?? []), e.to])
     }
-    const openTasksOf = new Map<string, string[]>()
-    for (const e of taskEdges) openTasksOf.set(e.to, [...(openTasksOf.get(e.to) ?? []), e.from])
+    const openTasksOf = new Map<string, string[]>(), taskTags = new Map<string, string[]>(), taskPeople = new Map<string, string[]>()
+    for (const e of taskEdges) {
+      if (e.rel === 'mentioned_in') openTasksOf.set(e.to, [...(openTasksOf.get(e.to) ?? []), e.from])
+      else if (e.rel === 'tagged' && tagById.has(e.to)) taskTags.set(e.from, [...(taskTags.get(e.from) ?? []), e.to])
+      else if (e.rel === 'owed_to' || e.rel === 'assigned_to') taskPeople.set(e.from, [...(taskPeople.get(e.from) ?? []), e.to])
+    }
+    const projectsOfMessage = (id: string) => [...new Set((openTasksOf.get(id) ?? []).map((tid) => taskById.get(tid)?.projectId).filter((p): p is string => !!p))]
     const taskById = new Map(tasks.map((x) => [x.id, x]))
     const projectOfMessage = (id: string) => (openTasksOf.get(id) ?? []).map((tid) => taskById.get(tid)?.projectId).find((p): p is string => !!p) ?? null
     const directionOf = new Map(taskNodes.map((n) => [n.id, (n.props as { direction?: string }).direction ?? null]))
@@ -143,6 +154,8 @@ export class Focus {
         from: displayName(p.from), at: p.observedAt, due: null, ...s,
         queues: { system: system.id, person: personId ? `person:${personId}` : null, project: projectOfMessage(m.id) ? `project:${projectOfMessage(m.id)}` : null, tag: tagIds[0] ? `tag:${tagIds[0]}` : null },
         refs: { messageId: m.id },
+        keys: { sources: [system.id, ...(p.serverId ? [`conn:${p.serverId}`] : [])], tags: tagIds, projects: projectsOfMessage(m.id), people: personId ? [personId] : [] },
+        boards: [],
       })
     }
 
@@ -161,25 +174,48 @@ export class Focus {
         const srv = sid ? serverById.get(sid) : undefined
         systemId = srv ? (srv.catalogSlug === 'google-calendar' ? `cal:${sid}` : `mail:${sid}`) : 'manual'
       }
+      const serverId = via?.system.serverId ?? serverOfTask(x)
+      const keys: ItemKeys = {
+        sources: [systemId, ...(serverId ? [`conn:${serverId}`] : [])],
+        tags: [...new Set([...(via?.tagIds ?? []), ...(taskTags.get(x.id) ?? [])])],
+        projects: x.projectId ? [x.projectId] : [],
+        people: [...new Set([...(via?.personId ? [via.personId] : []), ...(taskPeople.get(x.id) ?? [])])],
+      }
       const queues = {
         system: systemId,
         person: via?.personId ? `person:${via.personId}` : null,
         project: x.projectId ? `project:${x.projectId}` : null,
-        tag: via?.tagIds[0] ? `tag:${via.tagIds[0]}` : null,
+        tag: keys.tags[0] ? `tag:${keys.tags[0]}` : null,
       }
       if (x.kind === 'meeting') {
         if (!x.startsAt || !x.endsAt) continue
         const attendees = x.meetingId ? Number(eventProps.get(x.meetingId)?.attendees ?? 0) : 0
         const s = score({ kind: 'meeting', start: x.startsAt, end: x.endsAt, attendees }, t)
-        drafts.push({ id: `t:${x.id}`, type: 'meeting', title: x.title, from: null, at: x.startsAt, due: x.startsAt, ...s, queues, refs: { taskId: x.id, ...(x.meetingId ? { meetingId: x.meetingId } : {}) } })
+        drafts.push({ id: `t:${x.id}`, type: 'meeting', title: x.title, from: null, at: x.startsAt, due: x.startsAt, ...s, queues, refs: { taskId: x.id, ...(x.meetingId ? { meetingId: x.meetingId } : {}) }, keys, boards: [] })
         continue
       }
       const s = score({
         kind: 'task', status: x.status as 'proposed' | 'open' | 'in_progress' | 'waiting', priority: x.priority,
         role: x.kind === 'prep' || x.kind === 'followup' ? x.kind : 'task', due: x.dueAt, inProject: !!x.projectId, iOwe: directionOf.get(x.id) === 'i_owe',
       }, t)
-      drafts.push({ id: `t:${x.id}`, type: 'task', title: x.title, from: null, at: x.dueAt ?? x.updatedAt, due: x.dueAt, ...s, queues, refs: { taskId: x.id, ...(x.meetingId ? { meetingId: x.meetingId } : {}) } })
+      drafts.push({ id: `t:${x.id}`, type: 'task', title: x.title, from: null, at: x.dueAt ?? x.updatedAt, due: x.dueAt, ...s, queues, refs: { taskId: x.id, ...(x.meetingId ? { meetingId: x.meetingId } : {}) }, keys, boards: [] })
     }
+
+    // ---- Taskboards: which boards each item is on, then the lens ----
+    const boards = boardRows.map((b) => ({ id: b.id, name: b.name, colorToken: b.colorToken, rules: normalizeRules(b.rules) }))
+    for (const d of drafts) d.boards = boardsForItem(d.keys, boards)
+    const lens = o.previewRules ? 'preview' : o.board ?? 'all'
+    const lensRules = o.previewRules ?? boards.find((b) => b.id === lens)?.rules ?? null
+    const inLens = (d: Draft) => (lens === 'preview' ? matchesBoard(d.keys, o.previewRules!) : onLens(d.boards, lens))
+    const live = (d: Draft) => d.lane !== 'skip'
+    const counts = { all: drafts.filter(live).length, unsorted: drafts.filter((d) => live(d) && d.boards.length === 0).length }
+    const boardSummaries = boards.map((b) => ({ id: b.id, name: b.name, colorToken: b.colorToken, count: drafts.filter((d) => live(d) && d.boards.includes(b.id)).length }))
+    const shown = drafts.filter(inLens)
+    drafts.length = 0
+    drafts.push(...shown)
+    // On a board, a quiet connection shows on the ring only if the board names it
+    const boardNames = (queueId: string, serverId: string) => !lensRules || lensRules.include.sourceIds.includes(`conn:${serverId}`) || lensRules.include.sourceIds.includes(queueId)
+    const quietAllowed = (queueId: string, serverId: string) => lens === 'all' || (lens !== 'unsorted' && boardNames(queueId, serverId))
 
     // ---- rings ----
     const weekAgo = new Date(t - 7 * DAY).toISOString()
@@ -199,8 +235,8 @@ export class Focus {
       // Connected sources show on the system ring even when quiet
       if (grouping === 'system') {
         for (const s of servers) {
-          if (s.catalogSlug === 'google-calendar' && !acc.has(`cal:${s.id}`)) acc.set(`cal:${s.id}`, { ...describe(`cal:${s.id}`)!, volume7d: 0, signal7d: 0, lastAt: null })
-          if (s.catalogSlug === 'gmail' && !acc.has(`mail:${s.id}`)) acc.set(`mail:${s.id}`, { ...describe(`mail:${s.id}`)!, volume7d: 0, signal7d: 0, lastAt: null })
+          if (s.catalogSlug === 'google-calendar' && !acc.has(`cal:${s.id}`) && quietAllowed(`cal:${s.id}`, s.id)) acc.set(`cal:${s.id}`, { ...describe(`cal:${s.id}`)!, volume7d: 0, signal7d: 0, lastAt: null })
+          if (s.catalogSlug === 'gmail' && !acc.has(`mail:${s.id}`) && quietAllowed(`mail:${s.id}`, s.id)) acc.set(`mail:${s.id}`, { ...describe(`mail:${s.id}`)!, volume7d: 0, signal7d: 0, lastAt: null })
         }
       }
       let list = [...acc.values()].sort((a, b) => b.volume7d - a.volume7d || a.label.localeCompare(b.label))
@@ -266,7 +302,7 @@ export class Focus {
     const items: FocusItem[] = drafts
       .map((d) => ({ ...d, reasons: d.reasons.slice(0, 3) }))
       .sort((a, b) => (LANE_RANK[a.lane] ?? 9) - (LANE_RANK[b.lane] ?? 9) || laneOrder(a, b))
-    return { generatedAt: now.toISOString(), sources: rings.system.queues, rings, items }
+    return { generatedAt: now.toISOString(), sources: rings.system.queues, rings, items, board: lens, boards: boardSummaries, counts }
   }
 }
 

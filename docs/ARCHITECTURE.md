@@ -220,7 +220,40 @@ only the ring. The lanes and their contents are the same under every grouping.
   receipt, payment, security or sign-in notice, or a code.
 
 **Squelch.** Two dials, Importance and Urgency, hide lane items below either floor. The lanes count
-what's hidden, and nothing is deleted. The prototype keeps the dials in this browser.
+what's hidden, and nothing is deleted. Each Taskboard keeps its own dials and ring grouping. All and
+Unsorted keep theirs in this browser.
+
+**Taskboards** are lenses over the one graph, not silos. One Gmail account or calendar often feeds
+several boards.
+- **What a board holds:** a name, a colour (a group palette slot, so Color strength applies), an order,
+  its own squelch and grouping, and rules.
+  - **Include rules:** sources, either a whole connection (`conn:<id>`) or a single queue (a mail account,
+    a chat space, a calendar, direct messages, "Typed by you"), plus tags, projects and people.
+  - **Exclude rules:** the same kinds, for example Home excludes work senders.
+- **Matching:** an item is on a board if it matches any include and no exclude
+  (`packages/graph/src/taskboard-rules.ts`, unit-tested). A board with no includes shows nothing yet.
+  Matching uses everything about the item, not just its primary queue:
+  - **Sources:** its connection and queue.
+  - **Tags:** its thread's tags, or the task's own tags.
+  - **Projects:** the task's project, or the projects of a thread's tasks.
+  - **People:** the sender, or the person a task is owed to or by.
+- **Several boards:** an item can be on more than one. It shows a small "also on" badge naming the
+  others. Disposing of it anywhere clears it everywhere, because it's the same item.
+- **Unsorted:** items on no board go to the built-in Unsorted lens, which can't be deleted. It's a
+  nudge to add a rule.
+- **Typed tasks:** a task typed on a board joins it through the board's first included project, else its
+  first included tag. Without either, it lands on Unsorted, and the board says so.
+- **Storage and API:** boards are stored in `taskboards` (migration 0007), with `rules` and `settings`
+  as jsonb.
+  - **Routes:** `GET/POST /api/taskboards`, `PATCH/DELETE /api/taskboards/:id`, `GET /api/taskboards/options`
+    (what the editor can pick), `POST /api/taskboards/preview` (the editor's live count) and
+    `POST /api/taskboards/:id/tasks`.
+  - **The lens:** `GET /api/focus?board=all|unsorted|<id>`. The response carries each item's board ids,
+    each board's current count, and the counts for All and Unsorted.
+- **Interface:** a switcher at the left of the Focus header. On first run it offers one-click Work, PTA
+  and Home starters, each created empty with the editor open, and All stays available. The editor is a
+  drawer with the name, colour swatches and four searchable pickers. Each row is off, Include or Exclude,
+  with a live count. The last board you used is remembered in this browser.
 
 **Focus Overlay.** Click a lane to open it full size. Its order is frozen while open, and new arrivals
 wait behind a "+N new" pill. The right side reuses the Workspace task view. ‹ › and ← → switch lanes,

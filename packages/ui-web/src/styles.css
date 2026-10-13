@@ -639,3 +639,40 @@ body.resizing { cursor: col-resize; user-select: none; }
   .focus-item.fresh { animation: none; }
   .focus-dot .dot { transition: none; }
 }
+
+/* Taskboards: the lens switcher, starters, the quick add, the "also on" badge and the editor */
+.board-switcher { position: relative; }
+.board-current { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 8px; font-size: 13.5px; }
+.board-current .caret { font-size: 10px; color: var(--muted); }
+.board-menu { top: 36px; left: 0; min-width: 220px; z-index: 40; padding: 4px; }
+.board-row { display: flex; align-items: center; gap: 6px; width: 100%; text-align: left; border: 0; background: transparent; padding: 6px 8px; border-radius: 6px; color: var(--ink); cursor: pointer; font-size: 13.5px; }
+.board-row:hover, .board-row:focus-visible { background: var(--highlight); outline: none; }
+.board-row.on { font-weight: 600; }
+.board-row-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board-starters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 10px; margin: 2px 0 4px; border: 1px dashed var(--line); border-radius: 10px; background: var(--surface); }
+.board-starters button { display: inline-flex; align-items: center; }
+.board-add { display: flex; align-items: center; gap: 10px; margin: 2px 0 4px; }
+.board-add input { width: min(420px, 100%); padding: 4px 10px; font-size: 13px; }
+.focus-item-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+.focus-also { display: inline-flex; gap: 6px; font-size: 10.5px; color: var(--muted); }
+.focus-also > span { display: inline-flex; align-items: center; }
+.focus-also .swatch-dot { width: 7px; height: 7px; margin-right: 3px; }
+.board-editor { position: fixed; top: var(--topbar-h, 58px); right: 0; bottom: 0; width: min(440px, 100vw); z-index: 55; display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; background: var(--surface); border-left: 1px solid var(--line); box-shadow: -12px 0 30px rgba(0, 0, 0, 0.12); }
+.board-editor h2 { margin: 0; font-size: 16px; }
+.board-field { display: flex; flex-direction: column; gap: 4px; }
+.board-field input { width: 100%; }
+.board-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); }
+.board-tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; padding: 6px 10px; font-size: 13px; display: inline-flex; gap: 6px; align-items: center; }
+.board-tabs button.on { border-bottom-color: var(--accent); font-weight: 600; }
+.board-search { width: 100%; }
+.board-picks { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; min-height: 120px; display: flex; flex-direction: column; gap: 2px; }
+.board-pick { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 6px; }
+.board-pick.include { background: var(--highlight); }
+.board-pick.exclude .board-pick-text { text-decoration: line-through; color: var(--muted); }
+.board-pick-text { display: flex; flex-direction: column; flex: 1; min-width: 0; font-size: 13px; }
+.segmented.tiny button { padding: 2px 7px; font-size: 11.5px; }
+/* Off is the quiet default; only Include and Exclude stand out */
+.board-pick.off .segmented.tiny button.on { background: transparent; color: var(--muted); box-shadow: none; }
+.board-pick.exclude .segmented.tiny button.on { background: var(--surface); color: var(--danger); box-shadow: inset 0 0 0 1px var(--danger); }
+.board-count { margin: 0; }
+.board-editor footer { padding-top: 6px; border-top: 1px solid var(--line); }
