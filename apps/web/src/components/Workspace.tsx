@@ -130,7 +130,7 @@ function Targets({ grouping, tasks, onSelectTask, version }: { grouping: SourceG
   )
 }
 
-function TaskView(p: Parameters<typeof Workspace>[0]) {
+export function TaskView(p: Parameters<typeof Workspace>[0]) {
   const [ctx, setCtx] = useState<TaskContext | null>(null)
   const [activeMessage, setActiveMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)

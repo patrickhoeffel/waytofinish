@@ -173,6 +173,69 @@ list searches every day, not just the strip's period. Matches are grouped as Ove
 today on, and No date, and completed tasks from any day match too. Clearing the filter returns to the
 period. The API returns up to 1000 open and 1000 completed tasks, so the search runs in the browser.
 
+## Filter and Focus (prototype)
+
+`/focus` is a prototype of the next home screen. The three-column view stays at `/`, and the top bar
+links both. `GET /api/focus` (`Graph.focusView`, `packages/graph/src/focus.ts`) gathers, in one pass, every
+thread from the last 14 days, every open task and the meetings. Each one is scored into an action lane
+by deterministic rules in `focus-lanes.ts`, with no model calls.
+
+**The ring.** Around the outside sit the input queues under the chosen grouping. The grouping changes
+only the ring. The lanes and their contents are the same under every grouping.
+
+| Grouping | Dots | Arcs (and colours) |
+| --- | --- | --- |
+| Source | Each account's Mail and Calendar, each chat space, its direct messages, and "Typed by you" | One per account |
+| Person | Senders | One per email domain |
+| Project | Projects | One per project |
+| Tag | Tags | One per tag |
+
+- **Dots:** a dot's size follows its traffic over the last 7 days, on a log scale. It dims when the source
+  wasn't checked in the last 45 minutes and has nothing new in a day. A thin ring around it shows how much
+  of its traffic made a lane. The busiest 12 are labelled, the rest on hover. Past 40 dots, the quietest
+  fold into one "N more" dot at the end.
+- **Colours:** each group's colour comes from a hash of its key into the ten-colour palette. Collisions
+  among the visible groups move to the next free slot, so a group keeps its colour across reloads.
+  Regrouping gives the new groups their own colours. An item can belong to several people, projects or
+  tags, but under each grouping it has one primary queue, the one its dot is drawn under. Its colour
+  and its hover line follow that queue.
+
+**Lanes,** from the most important on the left. Every item lands in exactly one lane, or in Skip:
+
+| Lane | What goes there |
+| --- | --- |
+| Now | Importance 0.7 or more and urgency 0.7 or more. That covers overdue or due-within-a-day tasks that are high priority or yours to deliver, meetings in progress or starting within 2 hours, and important people waiting more than a day for a reply |
+| Reply | A person asking you something: a question, a request put to you, or a direct chat. Not automated, not your own last word, and no more than 14 days old |
+| Do | Open, in-progress and suggested tasks, prep and follow-ups, and meetings later today |
+| Read | Threads from important or sometimes senders with nothing to do, no more than 7 days old |
+| Glance | Kept but low-signal mail: automated notices from kept senders, unknown senders |
+| Skip | Ignored senders, threads triaged as ignore, calendar notices, threads covered by their own tasks, threads you wrote last, read or old threads. Kept in the source zoom, dimmed, with the reason |
+
+- **Importance (0 to 1):** sender tier, or the thread's own triage. Raised for direct chats, projects,
+  and things you owe. Lowered for automated mail and suggestions.
+- **Urgency (0 to 1):** due or overdue, meeting proximity, how long someone has waited, how recent it is.
+- **One item per thread:** for chat DMs, one per conversation.
+- **Automated:** mailing-list headers, no-reply addresses, Gmail's Promotions, Social, Updates or Forums
+  categories, the Newsletters, Promotions or Notifications tags, or a transactional subject such as a
+  receipt, payment, security or sign-in notice, or a code.
+
+**Squelch.** Two dials, Importance and Urgency, hide lane items below either floor. The lanes count
+what's hidden, and nothing is deleted. The prototype keeps the dials in this browser.
+
+**Focus Overlay.** Click a lane to open it full size. Its order is frozen while open, and new arrivals
+wait behind a "+N new" pill. The right side reuses the Workspace task view. ‹ › and ← → switch lanes,
+↑ ↓ or j k move between items, and Esc closes. The page refreshes every minute, but not while the
+overlay is open. On phones the ring is hidden, and the lanes become swipeable columns.
+
+**Not built yet:**
+- **Mark read in Gmail:** disposing of a message in the overlay doesn't change Gmail. That needs the
+  `gmail.modify` scope.
+- **AI scoring:** no model scores the uncertain items, such as whether a thread needs a reply. Haiku would
+  be the candidate.
+- **Account-wide squelch:** the dials should follow your account.
+- **More sources:** Slack, Teams and RSS.
+- **Catch-up KPI:** time to clear each lane.
+
 ## Projects
 
 A project is a `project` node, and tasks join it with `part_of`. A task belongs to at most one project.
@@ -230,6 +293,7 @@ edits them.
 | `confirmDelete` | on | Off: the trash button deletes on the first click, with no "Delete this task?" step |
 | `agentProjects` | on | Off: agents file tasks only into projects that already exist and never start new ones |
 | `chatMemory` | on | Off: the chat assistant gets no memory tools and sees no saved memories |
+| `colorStrength` | subtle | `vivid` makes the source group colours on the Focus ring and lanes stronger, in any theme. Applied as `data-color-strength="vivid"` on `<html>` |
 
 To add one, give it a field and a default in `UserPreferences` and `DEFAULT_PREFERENCES`, then add a
 row to Settings › Preferences.
@@ -395,6 +459,20 @@ Users pick System, Light, Dark or Muted; System follows the OS between light and
   washes, gold is the highlight fill and the decorative rule, gray is secondary text. Terracotta appears only as `danger`.
   Gold is never text on white because it fails contrast.
 - `tokens.test.ts` checks every text pairing in every theme against WCAG AA (4.5:1).
+- **Group colours** (`GROUP_PALETTES`) give each group on the Focus ring its own muted hue. Each theme
+  has ten in each of two strengths, `subtle` (default) and `vivid`, emitted as `--group-0` to `--group-9`.
+  The same ten hue families appear in every set: slate blue, ochre, teal, plum, sage, copper, indigo,
+  olive, steel gray and rose-taupe. None is a saturated red or green.
+
+  | Theme | Subtle | Vivid |
+  | --- | --- | --- |
+  | Light | Soft pastels | Same hues, clearly stronger, at least 3.3:1 |
+  | Muted | Grayscale with gentle tan, gold, navy and sage | Dusty navy, ochre, teal-gray and so on, at least 4.3:1 |
+  | Dark | Deeper, slightly desaturated, at least 4.8:1 | Lighter and stronger, at least 7.4:1 |
+
+  The subtle pastels on light pages sit below 3:1 by design. The ring gives each dot a hairline in a
+  deeper shade of its hue there, and colour is never the only cue. Colour strength changes only these
+  accent colours, never text or backgrounds.
 
 ## Hosting
 

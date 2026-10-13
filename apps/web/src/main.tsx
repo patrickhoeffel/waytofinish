@@ -10,6 +10,7 @@ import { AccountProvider, ZONE_CHANGED } from './components/account'
 import { AvatarMenu } from './components/AvatarMenu'
 import { api } from './api'
 import { SettingsPage } from './pages/Settings'
+import { FocusPage } from './pages/Focus'
 import { PreferencesProvider } from './components/preferences'
 import './api'
 
@@ -46,12 +47,14 @@ function App() {
         <div className="app">
           <nav className="topbar">
             <h1 className="brand"><img className="brand-logo" src={`${import.meta.env.BASE_URL}logo.png`} alt="" width={30} height={26} /><span className="brand-name">{APP_NAME}</span></h1>
-            <NavLink to="/">Tasks</NavLink>
+            <NavLink to="/focus">Focus</NavLink>
+            <NavLink to="/" end>Tasks</NavLink>
             <NavLink to="/settings">Settings</NavLink>
             <AvatarMenu />
           </nav>
           <Routes key={z}>
             <Route path="/" element={<HomePage />} />
+            <Route path="/focus" element={<FocusPage />} />
             <Route path="/settings" element={<div className="shell wide"><SettingsPage /></div>} />
             {/* Old addresses, kept working: bookmarks, and sign-in returns that carry ?connected= */}
             <Route path="/triage" element={<ToSettings section="senders" />} />

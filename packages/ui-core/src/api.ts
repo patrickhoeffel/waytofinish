@@ -1,7 +1,7 @@
 import type { z } from 'zod'
 import {
   AddMcpServer, AdminUserView, AuditEventView, AuthorizeResult, CatalogEntry, CommitmentView, ConnectorHealth,
-  CreateCommitment, McpServerView, SetCredential, SetToolPolicy, SyncResult, UpdateCommitment, UserPreferences, type UpdatePreferences, MeView, MeUsage, AdminUsageView, InviteView, AccessCode, ChatThreadView, ChatMessageView, ChatMemoryView, type ChatEvent, ProjectView, type CreateProject, type UpdateProject,
+  CreateCommitment, McpServerView, SetCredential, SetToolPolicy, SyncResult, UpdateCommitment, UserPreferences, type UpdatePreferences, MeView, MeUsage, AdminUsageView, InviteView, AccessCode, ChatThreadView, ChatMessageView, ChatMemoryView, type ChatEvent, ProjectView, type CreateProject, type UpdateProject, FocusView,
   CalendarWindow, Conversation, DocumentView, DraftReply, FollowupsResult, MailSearchResult, MeetingMessages, MessageMeetings, SenderView, TagView, TriageRunResult, type Tier, SourceGroup, TargetGroup, TaskContext, type SourceGrouping,
 } from '@weftotum/schema'
 
@@ -82,6 +82,11 @@ export class ApiClient {
         }
       }
     },
+  }
+
+  focus = {
+    /** Filter and Focus prototype: rings of sources and items in Now, Reply, Do, Read, Glance */
+    view: () => this.call(FocusView, 'GET', '/api/focus'),
   }
 
   projects = {

@@ -46,6 +46,8 @@ export function createApp(base: BaseDeps, opts: { corsOrigins?: string[] } = {})
   authed.route('/calendar', calendarRoutes(deps))
   authed.route('/triage', triageRoutes(deps))
   authed.route('/projects', projectRoutes(deps))
+  // Filter and Focus (prototype): the source rings and every item scored into action lanes
+  authed.get('/focus', async (c) => c.json(await deps.graphFor(c.get('user').id).focusView()))
   authed.route('/chat', chatRoutes(deps))
   authed.route('/admin', adminRoutes(deps))
   app.route('/api', authed)

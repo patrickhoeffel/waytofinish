@@ -535,9 +535,11 @@ export const UserPreferences = z.object({
   agentProjects: z.boolean(),
   /** The chat assistant may save things to remember across chats (Settings › Chat lists them). */
   chatMemory: z.boolean(),
+  /** How strong accent colours are (group colours on the Focus ring and its lanes), independent of theme */
+  colorStrength: z.enum(['subtle', 'vivid']),
 })
 export type UserPreferences = z.infer<typeof UserPreferences>
-export const DEFAULT_PREFERENCES: UserPreferences = { confirmDelete: true, agentProjects: true, chatMemory: true }
+export const DEFAULT_PREFERENCES: UserPreferences = { confirmDelete: true, agentProjects: true, chatMemory: true, colorStrength: 'subtle' }
 /** A change to one or more preferences; unknown keys are rejected */
 export const UpdatePreferences = UserPreferences.partial().strict()
 export type UpdatePreferences = z.infer<typeof UpdatePreferences>
@@ -708,3 +710,58 @@ export const AdminUsageView = z.object({
   defaults: z.object({ userUsd: z.number().nullable(), superuserUsd: z.number().nullable(), totalUsd: z.number().nullable() }),
 })
 export type AdminUsageView = z.infer<typeof AdminUsageView>
+
+// ---- Filter and Focus (prototype) ----
+
+export const FocusLane = z.enum(['now', 'reply', 'do', 'read', 'glance', 'skip'])
+export type FocusLane = z.infer<typeof FocusLane>
+export const FocusGrouping = z.enum(['system', 'person', 'project', 'tag'])
+export type FocusGrouping = z.infer<typeof FocusGrouping>
+
+/** One input queue on the ring: an account's mail, a chat space, a calendar, a person, a project, a tag */
+export const FocusQueue = z.object({
+  id: z.string(),
+  label: z.string(),
+  /** mail, chat, calendar, person, project, tag, manual */
+  kind: z.string(),
+  /** The arc it sits in, which also picks its colour */
+  groupKey: z.string(),
+  volume7d: z.number().int(),
+  /** Of that volume, how much made it into Now, Reply, Do or Read */
+  signal7d: z.number().int(),
+  lastAt: z.string().nullable(),
+  /** When the app last synced this source (system queues only) */
+  lastCheckedAt: z.string().nullable(),
+})
+export type FocusQueue = z.infer<typeof FocusQueue>
+export const FocusRing = z.object({
+  groups: z.array(z.object({ key: z.string(), label: z.string() })),
+  queues: z.array(FocusQueue),
+})
+export type FocusRing = z.infer<typeof FocusRing>
+
+export const FocusItem = z.object({
+  id: z.string(),
+  type: z.enum(['message', 'task', 'meeting']),
+  title: z.string(),
+  from: z.string().nullable(),
+  at: z.string(),
+  due: z.string().nullable(),
+  lane: FocusLane,
+  importance: z.number(),
+  urgency: z.number(),
+  reasons: z.array(z.string()),
+  /** The queue this item belongs to under each grouping (null when it has none there) */
+  queues: z.object({ system: z.string().nullable(), person: z.string().nullable(), project: z.string().nullable(), tag: z.string().nullable() }),
+  refs: z.object({ messageId: z.string().optional(), taskId: z.string().optional(), meetingId: z.string().optional() }),
+})
+export type FocusItem = z.infer<typeof FocusItem>
+
+export const FocusView = z.object({
+  generatedAt: z.string(),
+  /** The system ring's queues: accounts, chat spaces and calendars */
+  sources: z.array(FocusQueue),
+  rings: z.object({ system: FocusRing, person: FocusRing, project: FocusRing, tag: FocusRing }),
+  items: z.array(FocusItem),
+})
+export type FocusView = z.infer<typeof FocusView>
