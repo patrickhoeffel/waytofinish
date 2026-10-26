@@ -127,6 +127,19 @@ describe('to-do: meetings', () => {
     expect(attend.refs.prepTaskIds?.sort()).toEqual([light.refs.taskId, review.refs.taskId].sort())
     expect(items.filter((i) => i.verb === 'prepare').map((i) => i.title)).toEqual(['Draft the Q3 deck'])
   })
+  it('prep for a meeting that is over is a missed loop, not a to-do', () => {
+    const past = meeting(hoursAgo(30), hoursAgo(29))
+    const pid = past.extra!.task!.meetingId!
+    const mine = task({ title: 'Talk to Sanjay about the talk track', kind: 'prep', meetingId: pid, dueAt: hoursAgo(31) })
+    const deck = task({ title: 'Draft the Q3 deck', kind: 'prep', meetingId: pid, dueAt: hoursAgo(31) }, { extractedBy: 'meeting-prep' })
+    // Gone from the calendar entirely, and a day past due
+    const orphan = task({ title: 'Prep the board pack', kind: 'prep', meetingId: uuid(), dueAt: hoursAgo(30) })
+    // Gone from the calendar but due later today: still a to-do
+    const pending = task({ title: 'Prep the agenda', kind: 'prep', meetingId: uuid(), dueAt: inHours(2) })
+    const items = build([past, mine, deck, orphan, pending])
+    expect(items.filter((i) => i.verb === 'prepare').map((i) => i.title)).toEqual(['Prep the agenda'])
+  })
+
   it('prep you typed yourself is never folded away', () => {
     const m = meeting(inHours(5), inHours(6))
     const typed = task({ title: 'Review my notes', kind: 'prep', meetingId: m.refs.meetingId! })

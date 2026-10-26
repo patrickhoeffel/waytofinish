@@ -51,6 +51,9 @@ export function buildTodo(drafts: TodoSource[], o: { now: Date; tz: string }): T
   }
   const attending = new Map(drafts.filter((d) => d.type === 'meeting' && attendWindow(d)).map((d) => [meetingKey(d), d]))
   const folded = new Map<string, string[]>() // meeting -> light prep task ids
+  // When each meeting ends: prep for a meeting that is over is a missed loop, not a to-do
+  const meetingEnds = new Map<string, number>()
+  for (const d of drafts) if (d.type === 'meeting' && d.extra?.task?.endsAt) meetingEnds.set(meetingKey(d), new Date(d.extra.task.endsAt).getTime())
 
   for (const d of drafts) {
     const e = d.extra ?? {}
@@ -103,6 +106,9 @@ export function buildTodo(drafts: TodoSource[], o: { now: Date; tz: string }): T
     }
     const suggested = task.status === 'proposed'
     if (task.kind === 'prep' && task.meetingId) {
+      const ends = meetingEnds.get(task.meetingId)
+      // The meeting is over (or gone from the calendar and the prep is a day past due): drop it
+      if (ends !== undefined ? ends <= t : !!due && new Date(due).getTime() < t - 24 * HOUR) continue
       const light = LIGHT_PREP.test(task.title) || (task.checklist?.length ?? 0) > 0
       const userTyped = !suggested && !e.extractedBy && !(task.checklist?.length)
       if (light && !userTyped && attending.has(task.meetingId)) {

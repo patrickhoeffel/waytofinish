@@ -185,6 +185,7 @@ export function TodoList(p: {
     const selected = p.selectedId === i.id
     const when = i.verb === 'attend' ? fmtWhen(i.at) : i.due ? fmtWhen(i.due) : null
     const overdue = !!i.due && i.verb !== 'attend' && new Date(i.due).getTime() < Date.now()
+    // The time line already says overdue; don't repeat it as a reason chip
     const quick = i.verb === 'read' ? 'Done reading' : i.verb === 'reply' ? null : i.suggested ? null : 'Done'
     return (
       <li key={i.id} data-todo-id={i.id} className={`todo-row${selected ? ' selected' : ''}${i.suggested ? ' suggested' : ''}`}
@@ -194,7 +195,7 @@ export function TodoList(p: {
           <span className="todo-title">{i.title}</span>
           <span className="todo-meta small">
             {when && <span className={overdue ? 'alert' : 'muted'}>{overdue ? `overdue · ${when}` : when}</span>}
-            {i.why.map((w) => <span key={w} className="why">{w}</span>)}
+            {i.why.filter((w) => !(overdue && /^Overdue\b/.test(w))).map((w) => <span key={w} className="why">{w}</span>)}
           </span>
         </button>
         <span className="todo-rail" aria-label={`Actions for ${i.title}`}>
