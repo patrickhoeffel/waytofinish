@@ -11,10 +11,9 @@ export function taskboardRoutes(deps: Deps) {
   return new Hono<AppEnv>()
     .get('/', async (c) => c.json(await boards(c.get('user').id).list()))
     .get('/options', async (c) => c.json(await boards(c.get('user').id).options()))
-    /** The editor's live count: how many items (in a lane) these rules would show */
+    /** The editor's live count: how many to-do items these rules would show */
     .post('/preview', zValidator('json', z.object({ rules: TaskboardRules })), async (c) => {
-      const view = await deps.graphFor(c.get('user').id).focusView(undefined, { previewRules: c.req.valid('json').rules })
-      return c.json({ count: view.items.filter((i) => i.lane !== 'skip').length })
+      return c.json({ count: await deps.graphFor(c.get('user').id).todo.previewCount(c.req.valid('json').rules) })
     })
     .post('/', zValidator('json', CreateTaskboard), async (c) => {
       const user = c.get('user')

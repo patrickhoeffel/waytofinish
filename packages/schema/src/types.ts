@@ -775,6 +775,61 @@ export const FocusView = z.object({
 })
 export type FocusView = z.infer<typeof FocusView>
 
+// ---- The to-do list ----
+
+/** What a task asks of you; the verb also says what "done" means */
+export const TodoVerb = z.enum(['read', 'reply', 'do', 'prepare', 'attend', 'nudge'])
+export type TodoVerb = z.infer<typeof TodoVerb>
+export const TodoGroup = z.enum(['now', 'today', 'later', 'waiting'])
+export type TodoGroup = z.infer<typeof TodoGroup>
+/** One row of the to-do list: zero or one per thread, task or meeting */
+export const TodoItem = z.object({
+  /** thread:MESSAGE_NODE_ID, task:COMMITMENT_ID or meeting:EVENT_ID */
+  id: z.string(),
+  verb: TodoVerb,
+  /** A verb phrase: "Reply to Carter: service account" */
+  title: z.string(),
+  group: TodoGroup,
+  /** Short reasons: "Carter is waiting 2 days", "Due in 3h" */
+  why: z.array(z.string()),
+  /** The system queue it came from (mail account, chat space, calendar, or "manual") */
+  sourceId: z.string().nullable(),
+  /** The account group, which picks the row's colour */
+  groupKey: z.string().nullable(),
+  at: z.string(),
+  due: z.string().nullable(),
+  importance: z.number(),
+  urgency: z.number(),
+  size: z.enum(['quick', 'short', 'long']).nullable(),
+  refs: z.object({ messageId: z.string().optional(), taskId: z.string().optional(), meetingId: z.string().optional(), prepTaskIds: z.array(z.string()).optional() }),
+  combined: z.enum(['read+reply', 'prep+attend']).optional(),
+  /** Agent-suggested and not yet accepted */
+  suggested: z.boolean().optional(),
+  joinUrl: z.string().nullable().optional(),
+})
+export type TodoItem = z.infer<typeof TodoItem>
+export const TodoView = z.object({
+  generatedAt: z.string(),
+  groups: z.array(z.object({ key: TodoGroup, items: z.array(TodoItem) })),
+  /** The catch-up measure: is the inbox finished, and how fast it got that way today */
+  finished: z.object({
+    inboxFinished: z.boolean(),
+    readLeft: z.number().int(),
+    replyLeft: z.number().int(),
+    clearedToday: z.number().int(),
+    medianWaitTodayMinutes: z.number().nullable(),
+  }),
+  /** The lens: "all", "unsorted", or a Taskboard id */
+  board: z.string(),
+  boards: z.array(z.object({ id: z.string(), name: z.string(), colorToken: z.string(), count: z.number().int() })),
+  counts: z.object({ all: z.number().int(), unsorted: z.number().int() }),
+  /** On a board: every message and task in the lens, handled or not, so Sources can show the same lens */
+  lens: z.object({ messageIds: z.array(z.string()), taskIds: z.array(z.string()) }).nullable(),
+})
+export type TodoView = z.infer<typeof TodoView>
+export const HandleTodo = z.object({ as: z.enum(['read', 'no_reply', 'done']) })
+export type HandleTodo = z.infer<typeof HandleTodo>
+
 // ---- Taskboards ----
 
 /** Ids a rule matches on. Sources are a whole connection ("conn:<id>") or one queue ("mail:<id>", "chat:<id>:<space>", "cal:<id>", "chatdm:<id>", "manual") */

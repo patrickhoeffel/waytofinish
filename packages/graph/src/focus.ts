@@ -35,7 +35,18 @@ function channelOf(p: MsgProps): { id: string; name: string | null; type: 'space
   return named && named !== id ? { id, name: named, type: 'space' } : { id, name: null, type: 'group' }
 }
 
-type Draft = Omit<FocusItem, 'queues' | 'boards'> & { queues: Record<FocusGrouping, string | null>; boards: string[] }
+/** What the to-do list needs beyond a Focus item: the facts it was scored from, and a few details */
+export type DraftExtra = {
+  /** The thread's representative (newest) message node */
+  subject?: string; senderName?: string | null; chat?: boolean; snippet?: string | null; observedAt?: string
+  handledAt?: string | null; handledAs?: string | null; openTaskTitles?: string[]
+  task?: CommitmentView; direction?: string | null; extractedBy?: string | null; counterpart?: string | null
+  joinUrl?: string | null
+  /** The account group (for the row's colour) */
+  groupKey?: string
+}
+export type FocusDraft = Omit<FocusItem, 'queues' | 'boards'> & { queues: Record<FocusGrouping, string | null>; boards: string[]; facts?: FocusFacts; extra?: DraftExtra }
+type Draft = FocusDraft
 type QueueAcc = { id: string; label: string; kind: string; groupKey: string; volume7d: number; signal7d: number; lastAt: string | null; lastCheckedAt: string | null }
 
 /**
@@ -51,6 +62,19 @@ export class Focus {
    * @param o.previewRules rules to try out (the board editor's live count); the lens becomes "preview"
    */
   async view(now = new Date(), o: { board?: string; previewRules?: TaskboardRules } = {}): Promise<FocusView> {
+    return (await this.build(now, o)).view
+  }
+
+  /**
+   * Every scored item with the facts it was scored from (lens applied, skipped items included), for
+   * the to-do list; plus the board counts and the items outside the lens.
+   */
+  async collect(now = new Date(), o: { board?: string } = {}) {
+    const b = await this.build(now, o)
+    return { drafts: b.shown, everything: b.everything, boards: b.view.boards, lens: b.view.board }
+  }
+
+  private async build(now: Date, o: { board?: string; previewRules?: TaskboardRules }): Promise<{ view: FocusView; shown: Draft[]; everything: Draft[] }> {
     const t = now.getTime()
     const since = new Date(t - 14 * DAY).toISOString()
     const [messages, people, tags, projects, servers, tasks, me, boardRows] = await Promise.all([
@@ -93,7 +117,8 @@ export class Focus {
     const taskById = new Map(tasks.map((x) => [x.id, x]))
     const projectOfMessage = (id: string) => (openTasksOf.get(id) ?? []).map((tid) => taskById.get(tid)?.projectId).find((p): p is string => !!p) ?? null
     const directionOf = new Map(taskNodes.map((n) => [n.id, (n.props as { direction?: string }).direction ?? null]))
-    const eventProps = new Map(events.map((e) => [e.id, e.props as { serverId?: string; attendees?: number }]))
+    const extractedByOf = new Map(taskNodes.map((n) => [n.id, (n.props as { extractedBy?: string }).extractedBy ?? null]))
+    const eventProps = new Map(events.map((e) => [e.id, e.props as { serverId?: string; attendees?: number; meetUrl?: string | null; joinUrl?: string | null }]))
 
     // ---- queues under each grouping ----
     const systemQueueOf = (p: MsgProps): { id: string; label: string; kind: string; serverId: string | null } => {
@@ -156,6 +181,13 @@ export class Focus {
         refs: { messageId: m.id },
         keys: { sources: [system.id, ...(p.serverId ? [`conn:${p.serverId}`] : [])], tags: tagIds, projects: projectsOfMessage(m.id), people: personId ? [personId] : [] },
         boards: [],
+        facts,
+        extra: {
+          subject: m.title, senderName: displayName(p.from), chat: !!ch, snippet: p.snippet ?? null, observedAt: p.observedAt,
+          handledAt: (p as { handledAt?: string }).handledAt ?? null, handledAs: (p as { handledAs?: string }).handledAs ?? null,
+          openTaskTitles: (openTasksOf.get(m.id) ?? []).map((tid) => taskById.get(tid)?.title ?? '').filter(Boolean),
+          groupKey: accountKey(p.serverId).key,
+        },
       })
     }
 
@@ -191,14 +223,18 @@ export class Focus {
         if (!x.startsAt || !x.endsAt) continue
         const attendees = x.meetingId ? Number(eventProps.get(x.meetingId)?.attendees ?? 0) : 0
         const s = score({ kind: 'meeting', start: x.startsAt, end: x.endsAt, attendees }, t)
-        drafts.push({ id: `t:${x.id}`, type: 'meeting', title: x.title, from: null, at: x.startsAt, due: x.startsAt, ...s, queues, refs: { taskId: x.id, ...(x.meetingId ? { meetingId: x.meetingId } : {}) }, keys, boards: [] })
+        const ep = x.meetingId ? eventProps.get(x.meetingId) : undefined
+        drafts.push({ id: `t:${x.id}`, type: 'meeting', title: x.title, from: null, at: x.startsAt, due: x.startsAt, ...s, queues, refs: { taskId: x.id, ...(x.meetingId ? { meetingId: x.meetingId } : {}) }, keys, boards: [],
+          extra: { task: x, joinUrl: ep?.meetUrl ?? ep?.joinUrl ?? null, groupKey: accountKey(serverId).key } })
         continue
       }
       const s = score({
         kind: 'task', status: x.status as 'proposed' | 'open' | 'in_progress' | 'waiting', priority: x.priority,
         role: x.kind === 'prep' || x.kind === 'followup' ? x.kind : 'task', due: x.dueAt, inProject: !!x.projectId, iOwe: directionOf.get(x.id) === 'i_owe',
       }, t)
-      drafts.push({ id: `t:${x.id}`, type: 'task', title: x.title, from: null, at: x.dueAt ?? x.updatedAt, due: x.dueAt, ...s, queues, refs: { taskId: x.id, ...(x.meetingId ? { meetingId: x.meetingId } : {}) }, keys, boards: [] })
+      const who = (taskPeople.get(x.id) ?? []).map((pid) => personById.get(pid)?.title).find((n): n is string => !!n) ?? null
+      drafts.push({ id: `t:${x.id}`, type: 'task', title: x.title, from: null, at: x.dueAt ?? x.updatedAt, due: x.dueAt, ...s, queues, refs: { taskId: x.id, ...(x.meetingId ? { meetingId: x.meetingId } : {}) }, keys, boards: [],
+        extra: { task: x, direction: directionOf.get(x.id) ?? null, extractedBy: extractedByOf.get(x.id) ?? null, counterpart: who, groupKey: x.meetingId || via || serverId ? accountKey(serverId).key : 'acct:you' } })
     }
 
     // ---- Taskboards: which boards each item is on, then the lens ----
@@ -210,6 +246,7 @@ export class Focus {
     const live = (d: Draft) => d.lane !== 'skip'
     const counts = { all: drafts.filter(live).length, unsorted: drafts.filter((d) => live(d) && d.boards.length === 0).length }
     const boardSummaries = boards.map((b) => ({ id: b.id, name: b.name, colorToken: b.colorToken, count: drafts.filter((d) => live(d) && d.boards.includes(b.id)).length }))
+    const everything = [...drafts]
     const shown = drafts.filter(inLens)
     drafts.length = 0
     drafts.push(...shown)
@@ -300,9 +337,9 @@ export class Focus {
     }
 
     const items: FocusItem[] = drafts
-      .map((d) => ({ ...d, reasons: d.reasons.slice(0, 3) }))
+      .map(({ facts: _f, extra: _e, ...d }) => ({ ...d, reasons: d.reasons.slice(0, 3) }))
       .sort((a, b) => (LANE_RANK[a.lane] ?? 9) - (LANE_RANK[b.lane] ?? 9) || laneOrder(a, b))
-    return { generatedAt: now.toISOString(), sources: rings.system.queues, rings, items, board: lens, boards: boardSummaries, counts }
+    return { view: { generatedAt: now.toISOString(), sources: rings.system.queues, rings, items, board: lens, boards: boardSummaries, counts }, shown: [...drafts], everything }
   }
 }
 

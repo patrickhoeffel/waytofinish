@@ -536,110 +536,23 @@ body.resizing { cursor: col-resize; user-select: none; }
 /* ---- Filter and Focus (prototype) ----
    Colour carries only "where it came from": dots, arcs, the 3px rule on items and the hover line.
    Text stays in normal ink. Group colours are --group-0…9 per theme (ui-core tokens). */
-.focus-page { display: flex; flex-direction: column; height: calc(100vh - var(--topbar-h, 58px)); padding: 6px 16px 10px; box-sizing: border-box; }
-.focus-toolbar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 4px 0; }
-.focus-toolbar .segmented button { padding: 3px 10px; font-size: 13px; }
 .squelches { display: inline-flex; gap: 14px; align-items: center; }
 .squelch { display: inline-flex; align-items: center; gap: 6px; }
 .squelch input[type='range'] { width: 92px; accent-color: var(--accent); padding: 0; border: 0; background: transparent; }
 .squelch-value { min-width: 34px; font-variant-numeric: tabular-nums; }
-.focus-legend { list-style: none; margin: 0 0 2px; padding: 0; display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 12px; color: var(--muted); }
-.focus-legend li { display: inline-flex; align-items: center; }
 .swatch-dot { display: inline-block; flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--g, var(--group-none)); margin-right: 6px; }
-.focus-stage { position: relative; flex: 1; min-height: 520px; }
-.focus-ring, .focus-links { position: absolute; inset: 0; overflow: visible; }
-.focus-links { pointer-events: none; z-index: 3; }
-.focus-links path { fill: none; stroke-width: 2; stroke-linecap: round; opacity: 0.9; }
-.focus-ellipse { fill: none; stroke: var(--line); stroke-width: 1; stroke-dasharray: 2 5; }
-.focus-arc path { fill: none; stroke-width: 3; stroke-linecap: round; opacity: 0.75; }
-.focus-arc-label { font-size: 11px; fill: var(--muted); letter-spacing: 0.02em; }
-.focus-dot { cursor: pointer; outline: none; }
-.focus-dot .dot { fill: var(--g); transition: r 0.15s ease; }
-.focus-dot.stale .dot { opacity: 0.45; }
-.focus-dot .signal { fill: none; stroke: var(--g); stroke-width: 1.6; opacity: 0.9; }
 /* Subtle pastels sit close to the page colour: a hairline in a deeper shade of the same hue keeps
    each dot's shape clear (vivid colours stand on their own) */
-:root:not([data-color-strength='vivid']) .focus-dot .dot { stroke: color-mix(in srgb, var(--g) 60%, var(--ink)); stroke-width: 1; }
-:root:not([data-color-strength='vivid']) .focus-arc path { opacity: 1; }
-.focus-dot.active .dot, .focus-dot:focus-visible .dot { stroke: var(--ink); stroke-width: 2; }
-.focus-dot-label { font-size: 11px; fill: var(--ink); paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
-.focus-dot-label .n { fill: var(--muted); }
-.focus-tip text { font-size: 12px; fill: var(--ink); paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round; }
-.focus-tip text.strong { font-weight: 600; }
-.focus-lanes { position: absolute; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; z-index: 2; }
-.focus-lane { display: flex; flex-direction: column; min-height: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 6px 6px 4px; }
-.focus-lane.lane-now { border-top: 2px solid var(--accent); }
-.focus-lane-head { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; border: 0; background: transparent; padding: 2px 4px 6px; font-size: 12.5px; color: var(--ink); cursor: pointer; border-radius: 6px; }
-.focus-lane-head:hover { background: var(--highlight); }
-.focus-lane-head .count { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.focus-lane-items { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 3px; }
-.focus-item { display: flex; flex-direction: column; gap: 1px; width: 100%; text-align: left; padding: 3px 6px 3px 7px; border: 0; border-left: 3px solid var(--g, var(--group-none)); border-radius: 4px; background: transparent; font-size: 11.5px; line-height: 1.3; color: var(--ink); cursor: pointer; }
-.focus-item:hover, .focus-item:focus-visible, .focus-item.from-hovered { background: var(--highlight); outline: none; }
-.focus-item-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-.focus-item-reason { font-size: 10.5px; color: var(--muted); }
-.focus-item.fresh { animation: focus-fresh 1.6s ease-out; }
 @keyframes focus-fresh { from { background: var(--highlight); opacity: 0.2; } to { background: transparent; opacity: 1; } }
-.focus-more { align-self: flex-start; margin: 4px 0 0 6px; font-size: 11.5px; }
-.focus-below { display: block; margin: 4px 6px 0; font-size: 11px; }
-.focus-error, .focus-empty-note { margin: 4px 0; }
-.focus-zoom { position: absolute; top: 0; right: 0; bottom: 0; width: min(380px, 42%); z-index: 6; overflow-y: auto; background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--g); border-radius: 10px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.12); padding: 10px 12px; }
-.focus-zoom header { display: flex; align-items: flex-start; gap: 6px; margin-bottom: 8px; }
-.focus-zoom header .swatch-dot { margin-top: 6px; }
-.focus-zoom-title { display: flex; flex-direction: column; flex: 1; min-width: 0; }
-.focus-zoom ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
-.focus-zoom li button { display: flex; gap: 8px; width: 100%; text-align: left; border: 0; background: transparent; padding: 5px 4px; border-radius: 6px; color: var(--ink); cursor: pointer; }
-.focus-zoom li.signal button:hover { background: var(--highlight); }
-.focus-zoom li.filtered { opacity: 0.55; }
-.focus-zoom li.filtered button { cursor: default; }
-.focus-zoom-lane { flex: none; width: 70px; font-size: 11px; color: var(--muted); padding-top: 2px; }
-.focus-zoom li.signal .focus-zoom-lane { color: var(--ink); font-weight: 600; }
-.focus-zoom-text { display: flex; flex-direction: column; min-width: 0; font-size: 13px; }
 
 /* The Focus Overlay: one lane, full size */
-.focus-backdrop { position: fixed; inset: 0; z-index: 59; background: rgba(0, 0, 0, 0.32); }
 /* 95% of the screen: the board stays in view around it, so you keep your bearings */
-.focus-overlay { position: fixed; inset: 2.5vh 2.5vw; z-index: 60; background: var(--bg); display: grid; grid-template-columns: 56px minmax(0, 1fr) 56px; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 18px 60px rgba(0, 0, 0, 0.28); overflow: hidden; }
-.focus-nav { border: 0; background: transparent; color: var(--muted); font-size: 44px; line-height: 1; cursor: pointer; }
-.focus-nav:hover:not(:disabled) { color: var(--ink); background: var(--highlight); }
-.focus-nav:disabled { opacity: 0.18; cursor: default; }
-.focus-sheet { display: flex; flex-direction: column; min-height: 0; padding: 10px 0 12px; }
-.focus-sheet-head { display: flex; align-items: center; gap: 12px; padding: 0 2px 10px; }
-.focus-sheet-head h2 { margin: 0; font-size: 18px; }
-.focus-new { cursor: pointer; }
-.focus-lane-dots { display: inline-flex; gap: 5px; }
-.focus-lane-dots span { width: 7px; height: 7px; border-radius: 50%; background: var(--line); }
-.focus-lane-dots span.on { background: var(--accent); }
-.focus-sheet-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(240px, 340px) minmax(0, 1fr); gap: 14px; }
-.focus-list { list-style: none; margin: 0; padding: 0 8px 0 0; overflow-y: auto; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 3px; }
-.focus-row { display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left; padding: 7px 8px 7px 9px; border: 0; border-left: 3px solid var(--g, var(--group-none)); border-radius: 5px; background: transparent; color: var(--ink); cursor: pointer; }
-.focus-row:hover { background: var(--highlight); }
-.focus-row[aria-current='true'] { background: var(--highlight); box-shadow: inset 0 0 0 1px var(--line); }
-.focus-row-title { font-size: 13.5px; line-height: 1.35; overflow-wrap: anywhere; }
-.focus-row.gone .focus-row-title { text-decoration: line-through; color: var(--muted); }
-.focus-row-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 11.5px; color: var(--muted); }
-.focus-row-meta .origin { display: inline-flex; align-items: center; }
-.focus-row-meta > * { font-size: inherit; }
-.focus-empty { padding: 8px; }
-.focus-work { min-height: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
-.focus-work .panel-body { padding: 12px 16px 24px; }
 
 /* Phones: no ring; the lanes become a row of swipeable columns, and the overlay stacks */
 @media (max-width: 759px) {
-  .focus-page { height: auto; min-height: calc(100vh - var(--topbar-h, 58px)); padding: 6px 12px 12px; }
-  .focus-toolbar { gap: 8px; }
   .squelch input[type='range'] { width: 70px; }
-  .focus-stage.compact { min-height: 0; }
-  .focus-stage.compact .focus-lanes { position: static; display: flex; overflow-x: auto; scroll-snap-type: x mandatory; gap: 10px; padding-bottom: 6px; }
-  .focus-stage.compact .focus-lane { flex: 0 0 82vw; scroll-snap-align: start; max-height: calc(100vh - var(--topbar-h, 58px) - 130px); }
-  .focus-stage.compact .focus-item { font-size: 13px; padding: 6px 8px; }
-  .focus-overlay { inset: 0; border: 0; border-radius: 0; box-shadow: none; grid-template-columns: 34px minmax(0, 1fr) 34px; }
-  .focus-nav { font-size: 30px; }
-  .focus-sheet-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-  .focus-list { max-height: 32vh; border-right: 0; border-bottom: 1px solid var(--line); padding: 0 0 6px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .focus-item.fresh { animation: none; }
-  .focus-dot .dot { transition: none; }
 }
 
 /* Taskboards: the lens switcher, starters, the quick add, the "also on" badge and the editor */
@@ -655,10 +568,6 @@ body.resizing { cursor: col-resize; user-select: none; }
 .board-starters button { display: inline-flex; align-items: center; }
 .board-add { display: flex; align-items: center; gap: 10px; margin: 2px 0 4px; }
 .board-add input { width: min(420px, 100%); padding: 4px 10px; font-size: 13px; }
-.focus-item-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
-.focus-also { display: inline-flex; gap: 6px; font-size: 10.5px; color: var(--muted); }
-.focus-also > span { display: inline-flex; align-items: center; }
-.focus-also .swatch-dot { width: 7px; height: 7px; margin-right: 3px; }
 .board-editor { position: fixed; top: var(--topbar-h, 58px); right: 0; bottom: 0; width: min(440px, 100vw); z-index: 55; display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; background: var(--surface); border-left: 1px solid var(--line); box-shadow: -12px 0 30px rgba(0, 0, 0, 0.12); }
 .board-editor h2 { margin: 0; font-size: 16px; }
 .board-field { display: flex; flex-direction: column; gap: 4px; }
@@ -678,3 +587,40 @@ body.resizing { cursor: col-resize; user-select: none; }
 .board-pick.exclude .segmented.tiny button.on { background: var(--surface); color: var(--danger); box-shadow: inset 0 0 0 1px var(--danger); }
 .board-count { margin: 0; }
 .board-editor footer { padding-top: 6px; border-top: 1px solid var(--line); }
+
+/* ---- The to-do list: one row per thing to do, every row a verb ---- */
+.panel-body.todo { outline: none; }
+.todo-group { margin-bottom: 10px; }
+.todo-head { font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); margin: 10px 0 4px; }
+.todo-group.now .todo-head { color: var(--ink); }
+.todo-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.todo-row { display: flex; align-items: flex-start; gap: 6px; border-left: 3px solid var(--g, var(--line)); border-radius: 6px; background: var(--bg); padding: 2px 4px 2px 0; }
+.todo-row:hover { background: var(--highlight); }
+.todo-main.as-text:hover { text-decoration: none; }
+.todo-row.selected { background: var(--highlight); box-shadow: inset 0 0 0 1px var(--accent); }
+.todo-row.suggested .todo-title { color: var(--muted); }
+.todo-main { flex: 1; min-width: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; row-gap: 1px; align-items: baseline; text-align: left; padding: 5px 4px 5px 8px; cursor: pointer; }
+.todo-title { min-width: 0; overflow-wrap: anywhere; line-height: 1.3; }
+.todo-meta { grid-column: 2; display: flex; flex-wrap: wrap; gap: 4px 8px; }
+.todo-meta .why { color: var(--muted); }
+.todo-meta .why + .why::before { content: '· '; }
+.verb-tag { display: inline-block; min-width: 52px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.verb-tag.verb-reply, .verb-tag.verb-attend { color: var(--ink); }
+.todo-rail { display: flex; gap: 2px; padding-top: 4px; opacity: 0.55; }
+.todo-row:hover .todo-rail, .todo-row.selected .todo-rail, .todo-rail:focus-within { opacity: 1; }
+.todo-finished { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; margin: 6px 0 10px; border-radius: 8px; background: var(--highlight); border: 1px solid var(--line); }
+.todo-finished.all { align-items: center; text-align: center; padding: 48px 16px; margin-top: 24px; background: transparent; border: 0; }
+.todo-finished.all .strong { font-size: 18px; line-height: 1.4; max-width: 30ch; }
+.todo-group.waiting { opacity: 0.85; }
+/* Workspace with the item's actions pinned under it */
+.workspace-stack { display: flex; flex-direction: column; width: 100%; min-height: 0; }
+.workspace-stack > .panel { flex: 1; min-height: 0; }
+.todo-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 12px; border-top: 1px solid var(--line); background: var(--surface); }
+.todo-actions-title { min-width: 0; flex: 0 1 auto; max-width: 45%; font-size: 13px; }
+.undo-toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 70; display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 8px; background: var(--ink); color: var(--bg); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2); }
+.undo-toast button { color: inherit; border-color: currentColor; background: transparent; }
+.sources-boards { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+@media (max-width: 1024px) {
+  .workspace-stack { min-height: 70dvh; }
+  .todo-actions { position: sticky; bottom: 0; }
+}

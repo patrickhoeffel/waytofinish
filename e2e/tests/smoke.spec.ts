@@ -1,10 +1,10 @@
 import { expect, test } from '@playwright/test'
 
-test('three columns with the task list in the middle', async ({ page }) => {
+test('three columns with the to-do list in the middle', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
   await expect(page.getByRole('heading', { name: 'Sources' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Commitments' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'To do' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Workspace' })).toBeVisible()
   const width = await page.locator('.col-tasks').evaluate((el) => el.getBoundingClientRect().width / window.innerWidth)
   expect(width).toBeGreaterThan(0.39)
@@ -16,16 +16,19 @@ test('complete a task, find it under Completed, and uncomplete it', async ({ pag
   const title = `Call the weaver ${Date.now()}`
   await page.getByLabel('New commitment').fill(title)
   await page.getByRole('button', { name: 'Add' }).click()
-  await expect(page.locator('.tasks').getByText(title)).toBeVisible()
+  const row = page.locator('.todo-row', { hasText: title })
+  await expect(row).toBeVisible()
+  await expect(row.locator('.verb-tag')).toHaveText('Do')
 
-  await page.getByRole('button', { name: `Mark ${title} complete` }).click()
-  await expect(page.locator('.tasks:not(.done)').getByText(title)).toHaveCount(0)
-  await page.getByRole('button', { name: /Completed tasks/ }).click()
+  await page.getByRole('button', { name: `Done: ${title}` }).click()
+  await expect(row).toHaveCount(0)
+  await expect(page.locator('.undo-toast')).toContainText('Done')
+  await page.getByRole('button', { name: /Completed today/ }).click()
   const done = page.locator('.tasks.done li', { hasText: title })
   await expect(done).toContainText('Completed today')
 
   await page.getByRole('button', { name: `Uncomplete ${title}` }).click()
-  await expect(page.locator('.tasks:not(.done)').getByText(title)).toBeVisible()
+  await expect(page.locator('.todo-row', { hasText: title })).toBeVisible()
 })
 
 test('edit a task inline', async ({ page }) => {
@@ -38,72 +41,51 @@ test('edit a task inline', async ({ page }) => {
   await page.getByLabel('Title').fill(`${title} v2`)
   await page.getByLabel('Notes').fill('For the Thursday review')
   await page.getByLabel('Title').press('Enter')
-  const row = page.locator('.task', { hasText: `${title} v2` })
-  await expect(row).toContainText('For the Thursday review')
+  await expect(page.locator('.todo-row', { hasText: `${title} v2` })).toBeVisible()
 
-  await row.getByRole('button', { name: `${title} v2`, exact: true }).click()
+  await page.getByRole('button', { name: `Edit ${title} v2` }).click()
   await page.getByLabel('Title').fill('should not save')
   await page.getByLabel('Title').press('Escape')
-  await expect(page.locator('.task', { hasText: `${title} v2` })).toBeVisible()
+  await expect(page.locator('.todo-row', { hasText: `${title} v2` })).toBeVisible()
 })
 
-test('move to later sets a due date and the task follows the period', async ({ page }) => {
+test('Later in the Workspace moves a task to tomorrow morning', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
   const title = `Renew passport ${Date.now()}`
   await page.getByLabel('New commitment').fill(title)
   await page.getByRole('button', { name: 'Add' }).click()
-  await page.getByRole('button', { name: `Move ${title} to later` }).click()
-  await page.getByRole('menuitem', { name: 'Tomorrow morning' }).click()
-  // Today's view no longer shows it; tomorrow's does
-  await expect(page.locator('.task', { hasText: title })).toHaveCount(0)
-  await page.getByRole('region', { name: 'Calendar' }).getByRole('button', { name: 'Next' }).click()
-  await expect(page.locator('.day-head', { hasText: 'Tomorrow' })).toBeVisible()
-  await expect(page.locator('.task', { hasText: title })).toContainText('due tomorrow 9:00')
+  await page.locator('.todo-row', { hasText: title }).locator('.todo-main').click()
+  const bar = page.getByRole('group', { name: `Finish: ${title}` })
+  await bar.getByRole('button', { name: 'Later' }).click()
+  const later = page.locator('.todo-group.later')
+  await expect(later.locator('.todo-row', { hasText: title })).toContainText('tomorrow 9:00')
 })
 
-test('the feed has a header for today and a No date group', async ({ page }) => {
+test('groups: Today for what is due today, Later for the rest', async ({ page }) => {
   await page.goto('/')
-  await expect(page.locator('.day-head', { hasText: /^Today/ })).toBeVisible()
-  const title = `Someday idea ${Date.now()}`
-  await page.getByLabel('New commitment').fill(title)
-  await page.getByRole('button', { name: 'Add' }).click()
-  const noDate = page.locator('.day-section', { has: page.locator('.day-head', { hasText: 'No date' }) })
-  await expect(noDate.getByText(title)).toBeVisible()
+  const stamp = Date.now()
+  const soon = new Date(Date.now() + 30 * 60_000).toISOString()
+  await page.request.post('/api/commitments', { data: { title: `Due soon ${stamp}`, priority: 0, dueAt: soon } })
+  await page.request.post('/api/commitments', { data: { title: `Someday idea ${stamp}`, priority: 0 } })
+  await page.reload()
+  await expect(page.locator('.todo-group.today .todo-row', { hasText: `Due soon ${stamp}` })).toBeVisible()
+  await expect(page.locator('.todo-group.later .todo-row', { hasText: `Someday idea ${stamp}` })).toBeVisible()
+  await expect(page.locator('.todo-head', { hasText: 'Today' })).toBeVisible()
 })
 
-test('a task moved to next week is hidden until the strip shows that week', async ({ page }) => {
-  await page.goto('/')
-  const title = `Quarterly review ${Date.now()}`
-  await page.getByLabel('New commitment').fill(title)
-  await page.getByRole('button', { name: 'Add' }).click()
-  await page.getByRole('button', { name: `Move ${title} to later` }).click()
-  await page.getByRole('menuitem', { name: 'Next week' }).click()
-  await expect(page.locator('.task', { hasText: title })).toHaveCount(0)
-
-  const strip = page.getByRole('region', { name: 'Calendar' })
-  await strip.getByRole('radiogroup', { name: 'Calendar range' }).getByRole('radio', { name: 'Week' }).click()
-  await expect(page.locator('.task', { hasText: title })).toHaveCount(0)
-  await strip.getByRole('button', { name: 'Next' }).click()
-  await expect(page.locator('.task', { hasText: title })).toBeVisible()
-  await expect(page.locator('.day-head').first()).toContainText('Mon')
-  // No date and Overdue only appear when the period includes today
-  await expect(page.locator('.day-head', { hasText: 'No date' })).toHaveCount(0)
-  await strip.getByRole('button', { name: 'Today' }).click()
-  await expect(page.locator('.day-head', { hasText: 'No date' })).toBeVisible()
-})
-
-test('workspace shows the selected task and switches groupings', async ({ page }) => {
+test('the Workspace shows the selected item and is never a second list', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
   const title = `Plan offsite ${Date.now()}`
   await page.getByLabel('New commitment').fill(title)
   await page.getByRole('button', { name: 'Add' }).click()
-  await page.locator('.task', { hasText: title }).locator('.task-main').click()
+  await page.locator('.todo-row', { hasText: title }).locator('.todo-main').click()
   await expect(page.locator('.card.target')).toContainText(title)
   await expect(page.locator('.card.target')).toContainText('Added by you')
-
-  await page.getByRole('radiogroup', { name: 'Workspace view' }).getByRole('radio', { name: 'Project' }).click()
-  await expect(page.locator('.col-workspace')).toContainText('No project')
+  const views = page.getByRole('radiogroup', { name: 'Workspace view' }).getByRole('radio')
+  await expect(views).toHaveText(['Task', 'Chat'])
+  await expect(page.getByRole('group', { name: `Finish: ${title}` }).getByRole('button', { name: 'Done' })).toBeVisible()
   await page.getByRole('radiogroup', { name: 'Group sources by' }).getByRole('radio', { name: 'People' }).click()
   await expect(page.getByRole('radiogroup', { name: 'Group sources by' }).getByRole('radio', { name: 'People' })).toHaveAttribute('aria-checked', 'true')
 })
@@ -126,10 +108,8 @@ test('calendar strip spans the top and shows task due markers', async ({ page })
   await expect(strip.getByRole('link', { name: 'Connect Google Calendar' })).toBeVisible()
 
   const title = `Call dentist ${Date.now()}`
-  await page.getByLabel('New commitment').fill(title)
-  await page.getByRole('button', { name: 'Add' }).click()
-  await page.getByRole('button', { name: `Move ${title} to later` }).click()
-  await page.getByRole('menuitem', { name: 'In 3 hours' }).click()
+  await page.request.post('/api/commitments', { data: { title, priority: 0, dueAt: new Date(Date.now() + 3 * 3_600_000).toISOString() } })
+  await page.reload()
   await strip.getByRole('radiogroup', { name: 'Calendar range' }).getByRole('radio', { name: 'Week' }).click()
   // "In 3 hours" late on a Sunday lands in next week (weeks start Monday): look there too
   const marker = strip.getByRole('button', { name: `Task due: ${title}` })
@@ -150,12 +130,12 @@ test('delete a task after confirming', async ({ page }) => {
   const dialog = page.getByRole('dialog', { name: `Delete ${title}?` })
   await expect(dialog).toContainText('Delete this task?')
   await dialog.getByRole('button', { name: 'Cancel' }).click()
-  await expect(page.locator('.task', { hasText: title })).toBeVisible()
+  await expect(page.locator('.todo-row', { hasText: title })).toBeVisible()
   await page.getByRole('button', { name: `Delete ${title}`, exact: true }).click()
   await page.getByRole('dialog', { name: `Delete ${title}?` }).getByRole('button', { name: 'Delete' }).click()
-  await expect(page.locator('.task', { hasText: title })).toHaveCount(0)
+  await expect(page.locator('.todo-row', { hasText: title })).toHaveCount(0)
   await page.reload()
-  await expect(page.locator('.task', { hasText: title })).toHaveCount(0)
+  await expect(page.locator('.todo-row', { hasText: title })).toHaveCount(0)
 })
 
 test('column dividers resize, respect limits, remember, and reset', async ({ page }) => {
@@ -206,23 +186,6 @@ test('senders section offers review filters, Classify now and tags', async ({ pa
   await expect(page.getByRole('button', { name: 'Re-tag recent mail' })).toBeVisible()
 })
 
-test('workspace target groups are collapsible and remember their state', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 })
-  await page.goto('/')
-  const title = `Grouped task ${Date.now()}`
-  await page.getByLabel('New commitment').fill(title)
-  await page.getByRole('button', { name: 'Add' }).click()
-  await page.getByRole('radiogroup', { name: 'Workspace view' }).getByRole('radio', { name: 'Project' }).click()
-  const ws = page.locator('.col-workspace')
-  await expect(ws.getByRole('button', { name: 'Expand No project' })).toBeVisible()
-  await expect(ws.getByText(title)).toHaveCount(0)
-  await ws.getByRole('button', { name: 'Expand No project' }).click()
-  await expect(ws.getByText(title)).toBeVisible()
-  await page.reload()
-  await page.getByRole('radiogroup', { name: 'Workspace view' }).getByRole('radio', { name: 'Project' }).click()
-  await expect(page.locator('.col-workspace').getByText(title)).toBeVisible()
-})
-
 test('add a tag from the Tags view', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
@@ -241,8 +204,8 @@ test('meeting materials, a reading checklist and a Teams join link', async ({ pa
   const title = `Board review ${Date.now()}`
   await page.getByLabel('New commitment').fill(title)
   await page.getByRole('button', { name: 'Add' }).click()
-  const row = page.locator('.task', { hasText: title })
-  await row.locator('.task-main').click()
+  const row = page.locator('.todo-row', { hasText: title })
+  await row.locator('.todo-main').click()
   await expect(page.locator('.card.target')).toContainText(title)
   await expect(page.locator('.card.target .materials')).toHaveCount(0)
 
@@ -271,7 +234,7 @@ test('meeting materials, a reading checklist and a Teams join link', async ({ pa
     })
   })
   await page.reload()
-  await page.locator('.task', { hasText: title }).locator('.task-main').click()
+  await page.locator('.todo-row', { hasText: title }).locator('.todo-main').click()
 
   const card = page.locator('.meeting-card')
   await expect(card.getByRole('link', { name: 'Join on Microsoft Teams' })).toBeVisible()
@@ -294,7 +257,7 @@ test('meeting materials, a reading checklist and a Teams join link', async ({ pa
   expect(popups).toHaveLength(0)
 })
 
-test('the filter narrows the task list to matching terms', async ({ page }) => {
+test('the filter narrows the to-do list to matching terms', async ({ page }) => {
   await page.goto('/')
   const stamp = Date.now()
   const a = `Renew Café permit ${stamp}`
@@ -302,49 +265,31 @@ test('the filter narrows the task list to matching terms', async ({ page }) => {
   for (const t of [a, b]) {
     await page.getByLabel('New commitment').fill(t)
     await page.getByRole('button', { name: 'Add' }).click()
-    await expect(page.locator('.tasks').getByText(t)).toBeVisible()
+    await expect(page.locator('.todo-row', { hasText: t })).toBeVisible()
   }
-  const filter = page.getByLabel('Filter commitments')
-  // "/" focuses the filter; terms are all required, accent-insensitive and in any order
-  await page.locator('body').click({ position: { x: 5, y: 5 } })
-  await page.keyboard.press('/')
-  await expect(filter).toBeFocused()
+  const filter = page.getByLabel('Filter to-do list')
+  // Terms are all required, accent-insensitive and in any order
   await filter.fill(`permit cafe ${stamp}`)
-  await expect(page.locator('.tasks').getByText(a)).toBeVisible()
-  await expect(page.locator('.tasks').getByText(b)).toHaveCount(0)
-  await expect(page.locator('.task-filter')).toContainText('1 match')
+  await expect(page.locator('.todo-row', { hasText: a })).toBeVisible()
+  await expect(page.locator('.todo-row', { hasText: b })).toHaveCount(0)
   await filter.fill(`nothing-like-this-${stamp}`)
-  await expect(page.getByText(/No open commitments match/)).toBeVisible()
+  await expect(page.getByText(/Nothing matches/)).toBeVisible()
   await filter.press('Escape')
   await expect(filter).toHaveValue('')
-  await expect(page.locator('.tasks').getByText(b)).toBeVisible()
+  await expect(page.locator('.todo-row', { hasText: b })).toBeVisible()
 })
 
-test('the filter searches every day, not just the period on screen', async ({ page }) => {
+test('the list is not tied to a day: tasks due next week are in Later', async ({ page }) => {
   await page.goto('/')
   const title = `Board retreat booking ${Date.now()}`
-  await page.getByLabel('New commitment').fill(title)
-  await page.getByRole('button', { name: 'Add' }).click()
-  await page.getByRole('button', { name: `Move ${title} to later` }).click()
-  await page.getByRole('menuitem', { name: 'Next week' }).click()
-  await expect(page.locator('.task', { hasText: title })).toHaveCount(0)
-
-  const filter = page.getByLabel('Filter commitments')
-  await filter.fill(title)
-  await expect(page.locator('.task', { hasText: title })).toBeVisible()
-  await expect(page.locator('.task-filter')).toContainText('1 match')
-  // Clearing the filter returns to the period on screen
-  await filter.press('Escape')
-  await expect(page.locator('.task', { hasText: title })).toHaveCount(0)
-
-  // Completed tasks from any day match too
-  await filter.fill(title)
-  await page.getByRole('button', { name: `Mark ${title} complete` }).click()
-  await page.getByRole('button', { name: /Completed tasks matching/ }).click()
-  await expect(page.locator('.tasks.done', { hasText: title })).toBeVisible()
+  await page.request.post('/api/commitments', { data: { title, priority: 0, dueAt: new Date(Date.now() + 8 * 86_400_000).toISOString() } })
+  await page.reload()
+  await expect(page.locator('.todo-group.later .todo-row', { hasText: title })).toBeVisible()
+  await page.getByLabel('Filter to-do list').fill('retreat booking')
+  await expect(page.locator('.todo-row', { hasText: title })).toBeVisible()
 })
 
-test('clicking a meeting in the calendar strip opens it in the task list', async ({ page }) => {
+test('clicking a meeting in the calendar strip opens it in the Workspace', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
   const title = `Weekly sync ${Date.now()}`
@@ -362,17 +307,13 @@ test('clicking a meeting in the calendar strip opens it in the task list', async
       meetUrl: null, attendees: 4, response: 'accepted', calendar: { id: 'primary', name: 'Work', account: 'me@example.com', color: null, owned: true },
     }] },
   }))
-  // Hide the task behind a filter first: opening the meeting must clear it
-  await page.getByLabel('Filter commitments').fill('nothing-matches-this')
-  await expect(page.locator(`[data-task-id="${taskId}"]`)).toHaveCount(0)
-  await page.getByRole('button', { name: 'Next' }).click()
-  await page.getByRole('button', { name: 'Today' }).click()
+  const strip = page.getByRole('region', { name: 'Calendar' })
+  await strip.getByRole('button', { name: 'Next', exact: true }).click()
+  await strip.getByRole('button', { name: 'Today', exact: true }).click()
 
   await page.locator('.cal-event', { hasText: title }).click()
-  const row = page.locator(`.task[data-task-id="${taskId}"]`)
-  await expect(row).toBeVisible()
+  const row = page.locator(`.todo-row[data-todo-id="task:${taskId}"]`)
   await expect(row).toHaveClass(/selected/)
-  await expect(page.getByLabel('Filter commitments')).toHaveValue('')
   await expect(page.locator('.cal-pop')).toHaveCount(0)
   await expect(page.locator('.card.target')).toContainText(title)
 })
@@ -394,7 +335,7 @@ test('Settings can turn off the delete confirmation', async ({ page }) => {
     await page.getByRole('button', { name: 'Add' }).click()
     await page.getByRole('button', { name: `Delete ${title}` }).click()
     await expect(page.getByRole('dialog', { name: `Delete ${title}?` })).toHaveCount(0)
-    await expect(page.locator('.task', { hasText: title })).toHaveCount(0)
+    await expect(page.locator('.todo-row', { hasText: title })).toHaveCount(0)
   } finally {
     // Put it back so other tests see the default
     await page.request.patch('/api/me/preferences', { data: { confirmDelete: true } })
@@ -470,7 +411,8 @@ test('define a project, describe it, and put a task in it', async ({ page }) => 
   await page.getByRole('button', { name: `Edit ${title}` }).click()
   await page.getByLabel('Project').selectOption({ label: name })
   await page.getByRole('button', { name: 'Save' }).click()
-  await expect(page.locator('.task', { hasText: title }).locator('.badge.project')).toHaveText(name)
+  await page.locator('.todo-row', { hasText: title }).locator('.todo-main').click()
+  await expect(page.locator('.card.target')).toContainText(name)
 
   // It counts on the Projects page, and deleting the project keeps the task
   await page.goto('/settings#projects')
@@ -480,8 +422,9 @@ test('define a project, describe it, and put a task in it', async ({ page }) => 
   await row.getByRole('button', { name: 'Delete project' }).click()
   await expect(page.getByLabel(`Rename ${name}`)).toHaveCount(0)
   await page.getByRole('link', { name: 'Tasks', exact: true }).click()
-  await expect(page.locator('.task', { hasText: title })).toBeVisible()
-  await expect(page.locator('.task', { hasText: title }).locator('.badge.project')).toHaveCount(0)
+  await expect(page.locator('.todo-row', { hasText: title })).toBeVisible()
+  await page.locator('.todo-row', { hasText: title }).locator('.todo-main').click()
+  await expect(page.locator('.card.target')).not.toContainText(name)
 })
 
 test('Settings is one page; the section nav jumps to each section and old addresses redirect', async ({ page }) => {
@@ -641,7 +584,7 @@ test('chat in the Workspace column: streamed reply, memory with Undo, Stop, and 
   const title = `Chat side task ${Date.now()}`
   await page.getByLabel('New commitment').fill(title)
   await page.getByRole('button', { name: 'Add' }).click()
-  await page.locator('.task', { hasText: title }).locator('.task-main').click()
+  await page.locator('.todo-row', { hasText: title }).locator('.todo-main').click()
   await expect(page.getByLabel('Message the assistant')).toBeVisible()
   await page.getByRole('button', { name: new RegExp(`Back to task: ${title}`) }).click()
   await expect(page.locator('.card.target')).toContainText(title)

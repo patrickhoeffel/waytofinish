@@ -1,43 +1,55 @@
-import { useCallback, useEffect, useMemo, useState, useRef } from 'react'
-import type { CommitmentView, SourceGrouping } from '@weftotum/schema'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { CommitmentView, SourceGrouping, TaskboardView, TodoItem, TodoView } from '@weftotum/schema'
 import { api } from '../api'
 import { CalendarStrip } from '../components/CalendarStrip'
 import { ColumnSplitter, useColumnWidths } from '../components/ColumnSplitter'
-import { periodOf, type Zoom } from '../components/period'
+import type { Zoom } from '../components/period'
 import { SourcesPanel, type SourceFilter } from '../components/SourcesPanel'
-import { TaskList, type Disposition } from '../components/TaskList'
 import { Workspace, type Pomodoro, type WorkspaceMode } from '../components/Workspace'
+import { BoardEditor, BoardSwitcher, StarterBoards, type STARTERS } from '../components/boards/Boards'
+import { TodoList, flatItems } from '../components/todo/TodoList'
+import { TodoActions, UndoToast, type TodoAction } from '../components/todo/TodoActions'
+import { laterOptions } from '../components/time'
 
 const remembered = <T extends string>(key: string, fallback: T, allowed: readonly T[]): T => {
   try { const v = localStorage.getItem(key) as T | null; return v && allowed.includes(v) ? v : fallback } catch { return fallback }
 }
 const remember = (key: string, v: string) => { try { localStorage.setItem(key, v) } catch { /* convenience only */ } }
+const loadBoard = () => { try { return localStorage.getItem('wtf.board') ?? 'all' } catch { return 'all' } }
 
 /**
- * Three columns: sources (what the agents read), the task list (40%, the center of the app), and
- * the workspace (where a task is headed, its conversation, and a reply box). Narrow screens show
- * one column at a time with tabs.
+ * Three columns, each with one job. Sources (left): where things come from, with the Taskboard
+ * lens; picking one narrows the list. To do (center): the prioritized list, and only that: every
+ * row a verb. Workspace (right): everything needed to finish the selected item; finishing it moves
+ * on to the next. Narrow screens show one column at a time with tabs.
  */
 export function HomePage() {
   const [widths, setWidths] = useColumnWidths()
   const columnsRef = useRef<HTMLDivElement>(null)
   const [tasks, setTasks] = useState<CommitmentView[] | null>(null)
   const [completed, setCompleted] = useState<CommitmentView[]>([])
+  const [todo, setTodo] = useState<TodoView | null>(null)
+  const [todoError, setTodoError] = useState<string | null>(null)
   const [version, setVersion] = useState(0)
   const [sourceGrouping, setSourceGrouping] = useState<SourceGrouping>(() => remembered('weftotum.sources', 'system', ['system', 'sender', 'project', 'tag']))
-  const [mode, setMode] = useState<WorkspaceMode>(() => remembered('weftotum.workspace', 'task', ['task', 'system', 'sender', 'project', 'chat']))
+  const [mode, setMode] = useState<WorkspaceMode>(() => remembered('weftotum.workspace', 'task', ['task', 'chat']))
   const [filter, setFilter] = useState<SourceFilter>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
   const [taskId, setTaskId] = useState<string | null>(null)
   const [messageId, setMessageId] = useState<string | null>(null)
   const [intent, setIntent] = useState<{ kind: 'reply' | 'generate' | 'addTask'; nonce: number } | null>(null)
   const [pomodoro, setPomodoro] = useState<Pomodoro | null>(null)
   const [tab, setTab] = useState<'sources' | 'tasks' | 'workspace'>('tasks')
-  const [urls, setUrls] = useState<Record<string, string | null>>({})
-  // The strip's period drives the task list too. Always opens on today.
   const [zoom, setZoom] = useState<Zoom>('day')
   const [anchor, setAnchor] = useState(() => new Date())
-  const { from, to } = periodOf(zoom, anchor)
-  const period = useMemo(() => ({ from, to }), [from.getTime(), to.getTime()])
+  const [board, setBoardState] = useState<string>(loadBoard)
+  const [boards, setBoards] = useState<TaskboardView[]>([])
+  const [boardsLoaded, setBoardsLoaded] = useState(false)
+  const [editing, setEditing] = useState<TaskboardView | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [toast, setToast] = useState<{ text: string; id: string } | null>(null)
+  // Where the selection was, so it can move to the next row when its item is finished
+  const lastIndex = useRef(0)
 
   const reload = useCallback(() => {
     api.commitments.list().then(setTasks, () => setTasks([]))
@@ -45,6 +57,10 @@ export function HomePage() {
     setVersion((v) => v + 1)
   }, [])
   useEffect(reload, [reload])
+  useEffect(() => {
+    api.todo.view({ board }).then((v) => { setTodo(v); setTodoError(null) }, (e) => setTodoError(e instanceof Error ? e.message : String(e)))
+  }, [board, version])
+  useEffect(() => { api.taskboards.list().then((b) => { setBoards(b); setBoardsLoaded(true) }, () => setBoardsLoaded(true)) }, [version])
 
   // Calendar meetings become tasks: sync on load and every ten minutes (no model calls involved)
   useEffect(() => {
@@ -54,53 +70,99 @@ export function HomePage() {
     return () => clearInterval(t)
   }, [reload])
 
-  // Source links for the "Open in source app" disposition, from the task's first message
+  const items = flatItems(todo, filter)
+  const selected = items.find((i) => i.id === selectedId) ?? null
+  // The selected item was finished (here, by a sent reply, or elsewhere): move on to the next row
   useEffect(() => {
-    if (!tasks) return
-    const missing = tasks.filter((t) => t.source && !(t.id in urls))
-    if (missing.length === 0) return
-    Promise.all(missing.map((t) => api.workspace.task(t.id).then((c) => [t.id, c.messages[0]?.url ?? null] as const, () => [t.id, null] as const)))
-      .then((pairs) => setUrls((u) => ({ ...u, ...Object.fromEntries(pairs) })))
-  }, [tasks])
+    if (!todo || !selectedId) return
+    const idx = items.findIndex((i) => i.id === selectedId)
+    if (idx >= 0) { lastIndex.current = idx; return }
+    const next = items[Math.min(lastIndex.current, items.length - 1)]
+    if (next) open(next, { keepTab: true })
+    else { setSelectedId(null) }
+  }, [todo]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  /**
-   * Selecting a task shows it in the Workspace, except while you are chatting: then the chat stays and
-   * offers "Back to task". show: true always switches (actions that need the task view, like Reply).
-   */
-  const selectTask = (id: string, o: { show?: boolean } = {}) => {
-    setTaskId(id); setMessageId(null)
-    if (mode === 'chat' && !o.show) return
-    setMode('task'); remember('weftotum.workspace', 'task'); setTab('workspace')
-  }
-  // From the calendar strip: the meeting is selected (its card fills the Workspace) and brought into
-  // view in the task list, with its prep and follow-ups open, so more can be added from its rail
-  const [reveal, setReveal] = useState<{ id: string; nonce: number } | null>(null)
-  const openMeeting = (id: string) => {
-    if (filter && !filter.taskIds.includes(id)) setFilter(null)
-    setTaskId(id); setMessageId(null)
+  const setBoard = (id: string) => { setBoardState(id); remember('wtf.board', id); setFilter(null); setSelectedId(null) }
+
+  /** Opens an item in the Workspace: its thread, task or meeting */
+  function open(i: TodoItem, o: { keepTab?: boolean } = {}) {
+    setSelectedId(i.id)
+    if (i.refs.messageId && !i.refs.taskId) { setMessageId(i.refs.messageId); setTaskId(null) }
+    else if (i.refs.taskId) { setTaskId(i.refs.taskId); setMessageId(null) }
     if (mode !== 'chat') { setMode('task'); remember('weftotum.workspace', 'task') }
-    setTab('tasks')
-    setReveal({ id, nonce: Date.now() })
+    if (!o.keepTab) setTab('workspace')
   }
-  const selectMessage = (id: string) => { setMessageId(id); setTaskId(null); setMode('task'); setTab('workspace') }
+  const selectTask = (id: string) => {
+    const i = items.find((x) => x.refs.taskId === id || (x.refs.prepTaskIds ?? []).includes(id))
+    if (i) return open(i)
+    setSelectedId(null); setTaskId(id); setMessageId(null); setMode('task'); setTab('workspace')
+  }
+  const selectMessage = (id: string) => {
+    const i = items.find((x) => x.refs.messageId === id && !x.refs.taskId)
+    if (i) return open(i)
+    setSelectedId(null); setMessageId(id); setTaskId(null); setMode('task'); setTab('workspace')
+  }
 
-  const onDisposition = async (t: CommitmentView, d: Disposition) => {
-    selectTask(t.id, { show: true })
-    if (d === 'begin') {
-      if (t.status !== 'in_progress') await api.commitments.update(t.id, { status: 'in_progress' })
-      setPomodoro({ taskId: t.id, phase: 'focus', endsAt: Date.now() + 25 * 60_000, paused: null })
+  const finish = async (i: TodoItem, as: 'read' | 'no_reply' | 'done', label: string) => {
+    setBusy(true)
+    try {
+      await api.todo.handle(i.id, as)
+      setToast({ text: label, id: i.id })
+      // On a phone, back to the list; it has already moved to the next row
+      if (window.matchMedia?.('(max-width: 1024px)').matches) setTab('tasks')
       reload()
-    } else if (d === 'reply' || d === 'generate') {
-      setIntent({ kind: d, nonce: Date.now() })
+    } catch (e) { setTodoError(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
+  }
+  const onAction = async (i: TodoItem, a: TodoAction) => {
+    const taskIdOf = i.refs.taskId
+    switch (a) {
+      case 'read': return finish(i, 'read', 'Marked read')
+      case 'no_reply': return finish(i, 'no_reply', 'No reply needed')
+      case 'done': return finish(i, 'done', 'Done')
+      case 'later':
+        if (taskIdOf) { await api.commitments.update(taskIdOf, { dueAt: laterOptions()[1]!.iso }); setToast(null); reload() }
+        return
+      case 'accept': if (taskIdOf) { await api.commitments.update(taskIdOf, { status: 'open' }); reload() } return
+      case 'dismiss': if (taskIdOf) { await api.commitments.update(taskIdOf, { status: 'dropped' }); reload() } return
+      case 'make_task': setIntent({ kind: 'addTask', nonce: Date.now() }); return
+      case 'draft_nudge': setIntent({ kind: 'generate', nonce: Date.now() }); return
+      case 'join': if (i.joinUrl) window.open(i.joinUrl, '_blank', 'noopener'); return
     }
   }
+  const undo = async () => {
+    if (!toast) return
+    const id = toast.id
+    setToast(null)
+    await api.todo.undo(id).catch(() => {})
+    setSelectedId(id)
+    reload()
+  }
+  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 5000); return () => clearTimeout(t) }, [toast])
+
+  const addTask = async (title: string) => {
+    const b = boards.find((x) => x.id === board)
+    if (b) await api.taskboards.addTask(b.id, title)
+    else await api.commitments.create({ title, priority: 0 })
+    reload()
+  }
+  const createBoard = async (s: Pick<(typeof STARTERS)[number], 'name'> & { colorToken?: (typeof STARTERS)[number]['colorToken'] }) => {
+    const b = await api.taskboards.create({ name: s.name, ...(s.colorToken ? { colorToken: s.colorToken } : {}) })
+    setBoards((x) => [...x, b]); setBoard(b.id); setEditing(b)
+  }
+
+  const boardHeader = (
+    <div className="sources-boards">
+      <BoardSwitcher lens={board} boards={boards} view={todo} onLens={setBoard} onNew={() => void createBoard({ name: 'New board' })} onEdit={setEditing} />
+      {boardsLoaded && boards.length === 0 && <StarterBoards onStart={(s) => void createBoard(s)} />}
+    </div>
+  )
 
   return (
     <div className="home">
-      <CalendarStrip tasks={tasks ?? []} onSelectTask={selectTask} onOpenMeeting={openMeeting} version={version} zoom={zoom} anchor={anchor} onZoom={setZoom} onAnchor={setAnchor} />
+      <CalendarStrip tasks={tasks ?? []} onSelectTask={selectTask} onOpenMeeting={selectTask} version={version} zoom={zoom} anchor={anchor} onZoom={setZoom} onAnchor={setAnchor} />
       <div className="tabs" role="tablist" aria-label="Columns">
         {(['sources', 'tasks', 'workspace'] as const).map((t) => (
-          <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{t[0]!.toUpperCase() + t.slice(1)}</button>
+          <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{t === 'tasks' ? 'To do' : t[0]!.toUpperCase() + t.slice(1)}</button>
         ))}
       </div>
       <div className="columns" data-tab={tab} ref={columnsRef} style={{ gridTemplateColumns: `${widths[0]}% ${widths[1]}% ${widths[2]}%` }}>
@@ -117,40 +179,50 @@ export function HomePage() {
             onSelectTask={selectTask}
             onAddTask={(id) => { selectMessage(id); setIntent({ kind: 'addTask', nonce: Date.now() }) }}
             version={version}
+            lens={todo?.lens ?? null}
+            header={boardHeader}
           />
         </div>
         <div className="col col-tasks">
-          <TaskList
-            tasks={tasks}
+          <TodoList
+            view={todo}
+            tasks={tasks ?? []}
             completed={completed}
-            period={period}
             filter={filter}
             onClearFilter={() => setFilter(null)}
-            selectedId={taskId}
-            onSelect={selectTask}
-            onDisposition={(t, d) => void onDisposition(t, d)}
-            sourceUrl={(t) => urls[t.id] ?? null}
+            selectedId={selectedId}
+            onSelect={(i) => open(i)}
+            onQuickDone={(i) => void finish(i, i.verb === 'read' ? 'read' : 'done', i.verb === 'read' ? 'Marked read' : 'Done')}
+            onAdd={addTask}
             onChanged={reload}
-            onDeleted={(ids) => { if (taskId && ids.includes(taskId)) setTaskId(null) }}
-            reveal={reveal}
+            error={todoError}
           />
         </div>
         <div className="col col-workspace">
-          <Workspace
-            mode={mode}
-            onMode={(m) => { setMode(m); remember('weftotum.workspace', m) }}
-            taskId={taskId}
-            messageId={messageId}
-            onSelectTask={selectTask}
-            tasks={tasks ?? []}
-            intent={intent}
-            pomodoro={pomodoro}
-            onPomodoro={setPomodoro}
-            version={version}
-            onChanged={reload}
-          />
+          <div className="workspace-stack">
+            <Workspace
+              mode={mode}
+              onMode={(m) => { setMode(m); remember('weftotum.workspace', m) }}
+              taskId={taskId}
+              messageId={messageId}
+              onSelectTask={selectTask}
+              tasks={tasks ?? []}
+              intent={intent}
+              pomodoro={pomodoro}
+              onPomodoro={setPomodoro}
+              version={version}
+              onChanged={reload}
+            />
+            {selected && mode === 'task' && <TodoActions item={selected} busy={busy} onAction={(a) => void onAction(selected, a)} />}
+          </div>
         </div>
       </div>
+      {toast && <UndoToast text={toast.text} onUndo={() => void undo()} onClose={() => setToast(null)} />}
+      {editing && (
+        <BoardEditor board={editing} onClose={() => setEditing(null)}
+          onSaved={(b) => { setBoards((x) => x.map((y) => (y.id === b.id ? b : y))); setEditing(null); reload() }}
+          onDeleted={(id) => { setBoards((x) => x.filter((y) => y.id !== id)); setEditing(null); setBoard('all'); reload() }} />
+      )}
     </div>
   )
 }

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createDb, type Db } from '@weftotum/db'
 import { Graph } from '@weftotum/graph'
 import { MemoryVault } from '@weftotum/mcp'
-import { FocusView, TaskboardView, users } from '@weftotum/schema'
+import { TaskboardView, TodoView, users } from '@weftotum/schema'
 import { createApp } from './app'
 import { LocalVerifier } from './auth/verifier'
 
@@ -51,15 +51,14 @@ describe('/api/taskboards', () => {
     const pta = TaskboardView.parse(await json(call('POST', '/api/taskboards', { name: 'PTA', rules: rules({ projectIds: [school.id] }) })))
     const home = TaskboardView.parse(await json(call('POST', '/api/taskboards', { name: 'Home', rules: rules({ projectIds: [house.id, school.id] }) })))
 
-    const view = (board: string) => json(call('GET', `/api/focus?board=${board}`)).then((v) => FocusView.parse(v))
-    const titles = (v: FocusView) => v.items.map((i) => i.title).sort()
+    const view = (board: string) => json(call('GET', `/api/todo?board=${board}`)).then((v) => TodoView.parse(v))
+    const titles = (v: TodoView) => v.groups.flatMap((g) => g.items).map((i) => i.title).sort()
     expect(titles(await view(pta.id))).toEqual(['Sign the field-trip form'])
     expect(titles(await view(home.id))).toEqual(['Fix the gutter', 'Sign the field-trip form'])
     expect(titles(await view('unsorted'))).toEqual(['Loose end'])
     const all = await view('all')
     expect(titles(all)).toEqual(['Fix the gutter', 'Loose end', 'Sign the field-trip form'])
-    // The item knows every board it is on (for the "also on" badge), and the switcher gets counts
-    expect(all.items.find((i) => i.title === 'Sign the field-trip form')!.boards.sort()).toEqual([home.id, pta.id].sort())
+    // The switcher gets counts; an item on two boards counts on both
     expect(all.boards.map((x) => [x.name, x.count])).toEqual([['PTA', 1], ['Home', 2]])
     expect(all.counts).toEqual({ all: 3, unsorted: 1 })
 
@@ -84,10 +83,10 @@ describe('/api/taskboards', () => {
     expect(await json(call('POST', `/api/taskboards/${byProject.id}/tasks`, { title: 'Plant tulips' }))).toMatchObject({ joinedBy: 'project' })
     expect(await json(call('POST', `/api/taskboards/${byTag.id}/tasks`, { title: 'Call Mom' }))).toMatchObject({ joinedBy: 'tag' })
     expect(await json(call('POST', `/api/taskboards/${bySource.id}/tasks`, { title: 'Stray' }))).toMatchObject({ joinedBy: null })
-    const onTag = FocusView.parse(await json(call('GET', `/api/focus?board=${byTag.id}`)))
-    expect(onTag.items.map((i) => i.title)).toContain('Call Mom')
-    const unsorted = FocusView.parse(await json(call('GET', '/api/focus?board=unsorted')))
-    expect(unsorted.items.map((i) => i.title)).toContain('Stray')
+    const onTag = TodoView.parse(await json(call('GET', `/api/todo?board=${byTag.id}`)))
+    expect(onTag.groups.flatMap((g) => g.items).map((i) => i.title)).toContain('Call Mom')
+    const unsorted = TodoView.parse(await json(call('GET', '/api/todo?board=unsorted')))
+    expect(unsorted.groups.flatMap((g) => g.items).map((i) => i.title)).toContain('Stray')
   })
 
   it('boards are yours only', async () => {
@@ -96,8 +95,8 @@ describe('/api/taskboards', () => {
     expect((await json<TaskboardView[]>(call('GET', '/api/taskboards'))).some((b) => b.name === 'Secret')).toBe(false)
     expect((await call('PATCH', `/api/taskboards/${theirs.id}`, { name: 'Mine now' })).status).toBe(404)
     expect((await call('DELETE', `/api/taskboards/${theirs.id}`)).status).toBe(404)
-    expect((await call('GET', `/api/focus?board=${theirs.id}`)).status).toBe(404)
-    expect((await call('GET', '/api/focus?board=not-a-board')).status).toBe(404)
+    expect((await call('GET', `/api/todo?board=${theirs.id}`)).status).toBe(404)
+    expect((await call('GET', '/api/todo?board=not-a-board')).status).toBe(404)
     expect((await call('POST', `/api/taskboards/${theirs.id}/tasks`, { title: 'x' })).status).toBe(404)
   })
 })

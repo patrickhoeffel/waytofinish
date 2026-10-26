@@ -1,0 +1,134 @@
+import { expect, test, type Page } from '@playwright/test'
+
+/**
+ * The to-do list: every row a verb, the Workspace finishes the selected item and moves on, and the
+ * inbox reads "finished" when the last Read and Reply are done. Threads need mail, which local mode
+ * doesn't have, so these tests serve /api/todo from a small in-memory model with handle and undo.
+ */
+const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+type Item = { id: string; verb: string; title: string; group: string; why: string[]; sourceId: string | null; groupKey: string | null; at: string; due: string | null; importance: number; urgency: number; size: null; refs: Record<string, string> }
+const thread = (n: number, verb: 'read' | 'reply', title: string, group = 'today'): Item => ({
+  id: `thread:${id(n)}`, verb, title, group, why: verb === 'reply' ? ['Dana is waiting 2 days'] : ['Important sender'], sourceId: 'mail:acct', groupKey: 'acct:me',
+  at: new Date().toISOString(), due: null, importance: 0.8, urgency: 0.5, size: null, refs: { messageId: id(n) },
+})
+
+async function serveTodo(page: Page, items: Item[]) {
+  const handled = new Set<string>()
+  await page.route(/\/api\/todo\?/, async (route) => {
+    const live = items.filter((i) => !handled.has(i.id))
+    const groups = ['now', 'today', 'later', 'waiting'].map((key) => ({ key, items: live.filter((i) => i.group === key) }))
+    const readLeft = live.filter((i) => i.verb === 'read').length, replyLeft = live.filter((i) => i.verb === 'reply').length
+    await route.fulfill({ json: { generatedAt: new Date().toISOString(), groups, board: 'all', boards: [], counts: { all: live.length, unsorted: live.length }, lens: null,
+      finished: { inboxFinished: readLeft + replyLeft === 0, readLeft, replyLeft, clearedToday: handled.size, medianWaitTodayMinutes: handled.size ? 95 : null } } })
+  })
+  await page.route(/\/api\/todo\/items\/[^/]+\/(handle|undo)$/, async (route) => {
+    const [, itemId, op] = route.request().url().match(/\/items\/([^/]+)\/(handle|undo)$/)!
+    const key = decodeURIComponent(itemId!)
+    if (op === 'handle') handled.add(key); else handled.delete(key)
+    await route.fulfill({ json: { ok: true } })
+  })
+  // The threads' conversations, as the Workspace shows them
+  await page.route(/\/api\/workspace\/messages\/[0-9a-f-]+\/conversation$/, async (route) => {
+    const mid = route.request().url().split('/').at(-2)!
+    const it = items.find((i) => i.refs.messageId === mid)
+    await route.fulfill({ json: { system: { slug: 'gmail', label: 'me@example.com' }, title: it?.title ?? 'Thread', url: null, replyTo: 'Dana Ruiz', warning: null, documents: [],
+      entries: [{ id: mid, from: 'Dana Ruiz <dana@example.com>', at: new Date().toISOString(), body: 'Could you send the deck by Friday?', mine: false }] } })
+  })
+  return handled
+}
+
+test('the center shows only verb rows', async ({ page }) => {
+  await page.goto('/')
+  const title = `Water the plants ${Date.now()}`
+  await page.getByLabel('New commitment').fill(title)
+  await page.getByRole('button', { name: 'Add' }).click()
+  await expect(page.locator('.todo-row', { hasText: title })).toBeVisible()
+  const verbs = await page.locator('.col-tasks .todo-row .verb-tag').allTextContents()
+  expect(verbs.length).toBeGreaterThan(0)
+  for (const v of verbs) expect(['Read', 'Reply', 'Do', 'Prepare', 'Attend', 'Nudge']).toContain(v)
+  // No raw messages or events in the center
+  await expect(page.locator('.col-tasks .message')).toHaveCount(0)
+})
+
+test('Done reading clears a Read item, moves to the next, and Undo brings it back', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const items = [thread(1, 'read', 'Read: September reports'), thread(2, 'read', 'Read: Minutes from March'), thread(3, 'reply', 'Reply to Dana: Q3 deck')]
+  await serveTodo(page, items)
+  await page.goto('/')
+  await page.locator('.todo-row', { hasText: 'Read: September reports' }).locator('.todo-main').click()
+  await expect(page.locator('.col-workspace')).toContainText('Could you send the deck')
+  await page.getByRole('group', { name: 'Finish: Read: September reports' }).getByRole('button', { name: 'Done reading' }).click()
+  await expect(page.locator('.todo-row', { hasText: 'Read: September reports' })).toHaveCount(0)
+  // The next row is selected, and its actions are ready
+  await expect(page.locator('.todo-row.selected')).toContainText('Read: Minutes from March')
+  await expect(page.getByRole('group', { name: 'Finish: Read: Minutes from March' })).toBeVisible()
+  await page.locator('.undo-toast').getByRole('button', { name: 'Undo' }).click()
+  await expect(page.locator('.todo-row', { hasText: 'Read: September reports' })).toBeVisible()
+})
+
+test('No reply needed, and the inbox reads finished when the last Read and Reply are done', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await serveTodo(page, [thread(4, 'reply', 'Reply to Dana: Q3 deck'), thread(5, 'read', 'Read: Board pack')])
+  await page.goto('/')
+  await expect(page.getByText('Your inbox is finished.')).toHaveCount(0)
+  await page.locator('.todo-row', { hasText: 'Reply to Dana' }).locator('.todo-main').click()
+  const bar = page.getByRole('group', { name: 'Finish: Reply to Dana: Q3 deck' })
+  await expect(bar).toContainText('Send above when ready')
+  await bar.getByRole('button', { name: 'No reply needed' }).click()
+  await expect(page.locator('.todo-row', { hasText: 'Reply to Dana' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Done reading: Read: Board pack' }).click()
+  const done = page.getByRole('status').filter({ hasText: 'Your inbox is finished. Every reply is sent. Now you can relax.' })
+  await expect(done).toBeVisible()
+  await expect(done).toContainText('Cleared 2 today · median wait 2h')
+})
+
+test('picking a source narrows the list, with a chip to clear it', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await serveTodo(page, [thread(6, 'read', 'Read: From the board'), thread(7, 'reply', 'Reply to Sam: lunch')])
+  const msg = (n: number, title: string) => ({ id: id(n), title, from: 'Someone <s@example.com>', snippet: '', observedAt: new Date().toISOString(), url: null, system: { slug: 'gmail', label: 'me@example.com' }, taskIds: [] })
+  await page.route(/\/api\/workspace\/sources\?/, (route) => route.fulfill({ json: [
+    { key: 'board', label: 'Board mail', sublabel: null, slug: 'gmail', account: 'me@example.com', parent: null, messages: [msg(6, 'From the board')], taskIds: [] },
+    { key: 'other', label: 'Other mail', sublabel: null, slug: 'gmail', account: 'me@example.com', parent: null, messages: [msg(7, 'lunch')], taskIds: [] },
+  ] }))
+  await page.goto('/')
+  await page.locator('.col-sources').getByRole('button', { name: 'Board mail', exact: true }).click()
+  await expect(page.locator('.col-tasks .chip')).toContainText('Board mail')
+  await expect(page.locator('.todo-row', { hasText: 'Read: From the board' })).toBeVisible()
+  await expect(page.locator('.todo-row', { hasText: 'Reply to Sam' })).toHaveCount(0)
+  await page.getByRole('button', { name: /^Clear filter .*Board mail/ }).click()
+  await expect(page.locator('.todo-row', { hasText: 'Reply to Sam' })).toBeVisible()
+})
+
+test('a Taskboard narrows the list to its items', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const stamp = Date.now()
+  const proj = await (await page.request.post('/api/projects', { data: { name: `School ${stamp}` } })).json() as { id: string }
+  const inBoard = await (await page.request.post('/api/commitments', { data: { title: `Sign the form ${stamp}`, priority: 0 } })).json() as { id: string }
+  await page.request.post('/api/commitments', { data: { title: `Fix the gutter ${stamp}`, priority: 0 } })
+  await page.request.patch(`/api/commitments/${inBoard.id}`, { data: { projectId: proj.id } })
+  const rules = { include: { sourceIds: [], tagIds: [], projectIds: [proj.id], personIds: [] }, exclude: { sourceIds: [], tagIds: [], projectIds: [], personIds: [] } }
+  await page.request.post('/api/taskboards', { data: { name: `PTA ${stamp}`, rules } })
+  await page.goto('/')
+  await expect(page.locator('.todo-row', { hasText: `Fix the gutter ${stamp}` })).toBeVisible()
+  await page.getByRole('button', { name: /^Taskboard:/ }).click()
+  await page.getByRole('menuitemradio', { name: new RegExp(`PTA ${stamp}`) }).click()
+  await expect(page.locator('.todo-row', { hasText: `Sign the form ${stamp}` })).toBeVisible()
+  await expect(page.locator('.todo-row', { hasText: `Fix the gutter ${stamp}` })).toHaveCount(0)
+  await page.getByRole('button', { name: /^Taskboard:/ }).click()
+  await page.getByRole('menuitemradio', { name: /^All/ }).click()
+  await expect(page.locator('.todo-row', { hasText: `Fix the gutter ${stamp}` })).toBeVisible()
+})
+
+test('phone: tabs, the Workspace for the item, and back to the list after Done', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 })
+  await page.goto('/')
+  const title = `Phone task ${Date.now()}`
+  await page.getByLabel('New commitment').fill(title)
+  await page.getByRole('button', { name: 'Add' }).click()
+  await page.locator('.todo-row', { hasText: title }).locator('.todo-main').click()
+  await expect(page.getByRole('tab', { name: 'Workspace' })).toHaveAttribute('aria-selected', 'true')
+  await page.getByRole('group', { name: `Finish: ${title}` }).getByRole('button', { name: 'Done' }).click()
+  await expect(page.getByRole('tab', { name: 'To do' })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.locator('.todo-row', { hasText: title })).toHaveCount(0)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+})

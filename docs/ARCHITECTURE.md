@@ -79,8 +79,8 @@ raw payload for re-processing. Ingestion de-duplicates on (server, externalId) b
 | Column | Width | What it shows |
 | --- | --- | --- |
 | Sources | 30% | Everything the agents read, grouped by **system** (each connected account), **people** (senders), or **project**. Selecting a group filters the task list; selecting a message opens its conversation in the workspace. |
-| Commitments | 40% | The ordered task list: proposed by agents, then to do, then a collapsible **Completed tasks** list with completion times and Uncomplete. Tasks are edited inline. The right edge of each row is the disposition rail. |
-| Workspace | 30% | **Task** mode shows where the selected task is headed (who it is for, waiting on, project, channel), the evidence quote, the live source conversation, and a reply box. **System / People / Project** modes list open tasks grouped by destination. |
+| To do | 40% | The prioritized to-do list, one verb per row (see **The to-do list** below), then a collapsible **Completed today** list with Uncomplete. Tasks are edited inline from the row rail. |
+| Workspace | 30% | **Task** mode shows where the selected task is headed (who it is for, waiting on, project, channel), the evidence quote, the live source conversation, and a reply box. **Chat** mode talks with the agent. An action bar under the Workspace finishes the selected item. |
 
 Dispositions on the rail depend on the task: Accept and Dismiss for proposals; Mark complete;
 Move to later (in 3 hours, tomorrow morning, next week); Open in source app; Reply here; Generate
@@ -173,101 +173,102 @@ list searches every day, not just the strip's period. Matches are grouped as Ove
 today on, and No date, and completed tasks from any day match too. Clearing the filter returns to the
 period. The API returns up to 1000 open and 1000 completed tasks, so the search runs in the browser.
 
-## Filter and Focus (prototype)
+## The to-do list
 
-`/focus` is a prototype of the next home screen. The three-column view stays at `/`, and the top bar
-links both. `GET /api/focus` (`Graph.focusView`, `packages/graph/src/focus.ts`) gathers, in one pass, every
-thread from the last 14 days, every open task and the meetings. Each one is scored into an action lane
-by deterministic rules in `focus-lanes.ts`, with no model calls.
+The home screen (`/`) keeps three columns, and each column has one job:
 
-**The ring.** Around the outside sit the input queues under the chosen grouping. The grouping changes
-only the ring. The lanes and their contents are the same under every grouping.
-
-| Grouping | Dots | Arcs (and colours) |
-| --- | --- | --- |
-| Source | Each account's Mail and Calendar, each chat space, its direct messages, and "Typed by you" | One per account |
-| Person | Senders | One per email domain |
-| Project | Projects | One per project |
-| Tag | Tags | One per tag |
-
-- **Dots:** a dot's size follows its traffic over the last 7 days, on a log scale. It dims when the source
-  wasn't checked in the last 45 minutes and has nothing new in a day. A thin ring around it shows how much
-  of its traffic made a lane. The busiest 12 are labelled, the rest on hover. Past 40 dots, the quietest
-  fold into one "N more" dot at the end.
-- **Colours:** each group's colour comes from a hash of its key into the ten-colour palette. Collisions
-  among the visible groups move to the next free slot, so a group keeps its colour across reloads.
-  Regrouping gives the new groups their own colours. An item can belong to several people, projects or
-  tags, but under each grouping it has one primary queue, the one its dot is drawn under. Its colour
-  and its hover line follow that queue.
-
-**Lanes,** from the most important on the left. Every item lands in exactly one lane, or in Skip:
-
-| Lane | What goes there |
+| Column | Job |
 | --- | --- |
-| Now | Importance 0.7 or more and urgency 0.7 or more. That covers overdue or due-within-a-day tasks that are high priority or yours to deliver, meetings in progress or starting within 2 hours, and important people waiting more than a day for a reply |
-| Reply | A person asking you something: a question, a request put to you, or a direct chat. Not automated, not your own last word, and no more than 14 days old |
-| Do | Open, in-progress and suggested tasks, prep and follow-ups, and meetings later today |
-| Read | Threads from important or sometimes senders with nothing to do, no more than 7 days old |
-| Glance | Kept but low-signal mail: automated notices from kept senders, unknown senders |
-| Skip | Ignored senders, threads triaged as ignore, calendar notices, threads covered by their own tasks, threads you wrote last, read or old threads. Kept in the source zoom, dimmed, with the reason |
+| Sources (left) | Where things come from, with the Taskboard switcher at the top. Picking a source or a group filters the center, and a "From …" chip clears it. |
+| To do (center) | The prioritized to-do list, and only that. Every row is a verb. No raw messages or events appear here. |
+| Workspace (right) | The work surface for the selected item, never a list. An action bar under it finishes the item. Selection then moves to the next row, and an Undo toast appears. |
 
-- **Importance (0 to 1):** sender tier, or the thread's own triage. Raised for direct chats, projects,
-  and things you owe. Lowered for automated mail and suggestions.
-- **Urgency (0 to 1):** due or overdue, meeting proximity, how long someone has waited, how recent it is.
-- **One item per thread:** for chat DMs, one per conversation.
-- **Automated:** mailing-list headers, no-reply addresses, Gmail's Promotions, Social, Updates or Forums
-  categories, the Newsletters, Promotions or Notifications tags, or a transactional subject such as a
-  receipt, payment, security or sign-in notice, or a code.
+`GET /api/todo?board=…&source=…` (`Graph.todo`, `packages/graph/src/todo-view.ts`) collects the same
+facts the lane scorer uses (`focus.ts`, `focus-lanes.ts`). It then turns them into to-do items through
+pure rules in `packages/graph/src/todo.ts` (`buildTodo`, unit-tested). There are no model calls.
 
-**Squelch.** Two dials, Importance and Urgency, hide lane items below either floor. The lanes count
-what's hidden, and nothing is deleted. Each Taskboard keeps its own dials and ring grouping. All and
-Unsorted keep theirs in this browser.
+**Verbs:** Read, Reply, Do, Prepare, Attend and Nudge.
+
+**Rules**
+- **One item per thread, or none.** A thread that needs a reply is one Reply. That covers reading it
+  ("read+reply"), with the why "{name} is waiting {time}". A thread worth reading with nothing to answer is
+  one Read. Glance and skip threads make no item. If a thread already has open tasks, the tasks stand
+  for it. It also gets a Reply only when it still needs one and no task is already about replying.
+- **Tasks:**
+  - **Prepare or Do:** an open task is Prepare when it's prep, and Do otherwise.
+  - **Suggestions:** suggested tasks show a "Suggested" chip and sort after accepted ones. Their actions
+    are Accept and Dismiss.
+- **Meetings:** a meeting that hasn't ended and starts by tomorrow is Attend, with Join when it has a
+  link. Light prep folds into it as "Prep for and attend …" ("prep+attend"). Prep is light when it's
+  reading, reviewing or a checklist, and wasn't typed by you. Heavier prep stays its own Prepare row.
+- **Owed to you:** a task someone owes you is a Nudge when it's overdue (Today). Otherwise it's
+  "Waiting on {name}" under Waiting, which is collapsed.
+- **Groups and order:**
+  - **Now:** items in the Now lane, plus meetings in progress or within 2 hours.
+  - **Today:** due or overdue today, today's reads and today's meetings.
+  - **Later:** the rest.
+  - **Waiting:** things owed to you that aren't due yet.
+  - **Within a group:** accepted before suggested, then by urgency, importance and time.
+
+**Finishing an item.** The bar's buttons depend on the verb:
+
+| Verb | Buttons |
+| --- | --- |
+| Read | Done reading, Make a task |
+| Reply | Send in the composer, or No reply needed |
+| Attend | Join, Done |
+| Nudge | Draft a nudge, Done |
+| Do, Prepare | Done, Later |
+
+- **API:** `POST /api/todo/items/:id/handle` with `{ as: read | no_reply | done }`, and
+  `POST /api/todo/items/:id/undo`. Both are audited.
+- **Threads:** a handled thread stores `handledAt` and `handledAs` on its message node. Sending a reply
+  from the Workspace marks it `replied`. A newer message on the thread reopens it.
+- **Tasks and meetings:** these are set to done. The previous status is kept so Undo can restore it.
+- **Keyboard:** ↑ ↓ or j k move through the list, and Enter opens an item.
+- **Phones:** finishing an item returns to the list.
+
+**Finished.** When no Read, Reply or due Nudge is left in the current lens, the list says "Your inbox
+is finished. Every reply is sent. Now you can relax." It also shows the catch-up measure: threads
+cleared today and the median time they waited.
 
 **Taskboards** are lenses over the one graph, not silos. One Gmail account or calendar often feeds
 several boards.
-- **What a board holds:** a name, a colour (a group palette slot, so Color strength applies), an order,
-  its own squelch and grouping, and rules.
+- **What a board holds:** a name, a colour (a group palette slot, so Color strength applies), an order
+  and rules.
   - **Include rules:** sources, either a whole connection (`conn:<id>`) or a single queue (a mail account,
     a chat space, a calendar, direct messages, "Typed by you"), plus tags, projects and people.
   - **Exclude rules:** the same kinds, for example Home excludes work senders.
 - **Matching:** an item is on a board if it matches any include and no exclude
   (`packages/graph/src/taskboard-rules.ts`, unit-tested). A board with no includes shows nothing yet.
-  Matching uses everything about the item, not just its primary queue:
+  Matching uses everything about the item:
   - **Sources:** its connection and queue.
   - **Tags:** its thread's tags, or the task's own tags.
   - **Projects:** the task's project, or the projects of a thread's tasks.
   - **People:** the sender, or the person a task is owed to or by.
-- **Several boards:** an item can be on more than one. It shows a small "also on" badge naming the
-  others. Disposing of it anywhere clears it everywhere, because it's the same item.
-- **Unsorted:** items on no board go to the built-in Unsorted lens, which can't be deleted. It's a
-  nudge to add a rule.
+- **Unsorted:** items on no board go to the built-in Unsorted lens, which can't be deleted.
 - **Typed tasks:** a task typed on a board joins it through the board's first included project, else its
-  first included tag. Without either, it lands on Unsorted, and the board says so.
+  first included tag.
 - **Storage and API:** boards are stored in `taskboards` (migration 0007), with `rules` and `settings`
   as jsonb.
-  - **Routes:** `GET/POST /api/taskboards`, `PATCH/DELETE /api/taskboards/:id`, `GET /api/taskboards/options`
-    (what the editor can pick), `POST /api/taskboards/preview` (the editor's live count) and
-    `POST /api/taskboards/:id/tasks`.
-  - **The lens:** `GET /api/focus?board=all|unsorted|<id>`. The response carries each item's board ids,
-    each board's current count, and the counts for All and Unsorted.
-- **Interface:** a switcher at the left of the Focus header. On first run it offers one-click Work, PTA
-  and Home starters, each created empty with the editor open, and All stays available. The editor is a
-  drawer with the name, colour swatches and four searchable pickers. Each row is off, Include or Exclude,
-  with a live count. The last board you used is remembered in this browser.
+  - **Routes:** `GET/POST /api/taskboards`, `PATCH/DELETE /api/taskboards/:id`,
+    `GET /api/taskboards/options`, `POST /api/taskboards/preview` (the editor's live count of to-do items)
+    and `POST /api/taskboards/:id/tasks`.
+  - **The lens:** `GET /api/todo?board=all|unsorted|<id>` returns the board counts and, on a board, the
+    message and task ids in the lens. The Sources column uses those ids to narrow itself to match.
+- **Interface:** the switcher sits at the top of the Sources column. On first run it offers Work, PTA and
+  Home starters. The editor is a drawer. The last board used is remembered in this browser.
 
-**Focus Overlay.** Click a lane to open it full size. Its order is frozen while open, and new arrivals
-wait behind a "+N new" pill. The right side reuses the Workspace task view. ‹ › and ← → switch lanes,
-↑ ↓ or j k move between items, and Esc closes. The page refreshes every minute, but not while the
-overlay is open. On phones the ring is hidden, and the lanes become swipeable columns.
+The earlier `/focus` prototype (the source ring, action lanes, squelch dials and Focus Overlay) is gone.
+`/focus` now redirects to `/`.
 
-**Not built yet:**
-- **Mark read in Gmail:** disposing of a message in the overlay doesn't change Gmail. That needs the
-  `gmail.modify` scope.
-- **AI scoring:** no model scores the uncertain items, such as whether a thread needs a reply. Haiku would
-  be the candidate.
-- **Account-wide squelch:** the dials should follow your account.
+**Not built yet** (the seams are in place):
+- **Pre-written drafts:** Reply items should open with a draft ready to send. Today, Generate in the
+  Workspace writes one on request.
+- **Mark read in Gmail:** handling a thread doesn't change Gmail yet. That needs the `gmail.modify`
+  scope. The hook is `Todo.markThreadHandled`.
+- **AI scoring:** no model decides the uncertain cases, such as whether a thread needs a reply.
 - **More sources:** Slack, Teams and RSS.
-- **Catch-up KPI:** time to clear each lane.
 
 ## Projects
 
@@ -326,7 +327,7 @@ edits them.
 | `confirmDelete` | on | Off: the trash button deletes on the first click, with no "Delete this task?" step |
 | `agentProjects` | on | Off: agents file tasks only into projects that already exist and never start new ones |
 | `chatMemory` | on | Off: the chat assistant gets no memory tools and sees no saved memories |
-| `colorStrength` | subtle | `vivid` makes the source group colours on the Focus ring and lanes stronger, in any theme. Applied as `data-color-strength="vivid"` on `<html>` |
+| `colorStrength` | subtle | `vivid` makes the source group colours on the to-do rows and Taskboards stronger, in any theme. Applied as `data-color-strength="vivid"` on `<html>` |
 
 To add one, give it a field and a default in `UserPreferences` and `DEFAULT_PREFERENCES`, then add a
 row to Settings › Preferences.
@@ -492,7 +493,7 @@ Users pick System, Light, Dark or Muted; System follows the OS between light and
   washes, gold is the highlight fill and the decorative rule, gray is secondary text. Terracotta appears only as `danger`.
   Gold is never text on white because it fails contrast.
 - `tokens.test.ts` checks every text pairing in every theme against WCAG AA (4.5:1).
-- **Group colours** (`GROUP_PALETTES`) give each group on the Focus ring its own muted hue. Each theme
+- **Group colours** (`GROUP_PALETTES`) give each source group its own muted hue (the edge of its to-do rows). Each theme
   has ten in each of two strengths, `subtle` (default) and `vivid`, emitted as `--group-0` to `--group-9`.
   The same ten hue families appear in every set: slate blue, ochre, teal, plum, sage, copper, indigo,
   olive, steel gray and rose-taupe. None is a saturated red or green.

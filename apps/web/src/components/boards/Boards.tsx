@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { COLOR_TOKENS, type FocusView, type TaskboardOptions, type TaskboardRules, type TaskboardView } from '@weftotum/schema'
+import { COLOR_TOKENS, type TaskboardOptions, type TaskboardRules, type TaskboardView } from '@weftotum/schema'
+
+/** What the switcher needs to show counts: the to-do view carries these */
+export type BoardCounts = { counts: { all: number; unsorted: number }; boards: { id: string; count: number }[] }
 import { api } from '../../api'
 
 export const tokenColor = (token: string | null | undefined) => (token ? `var(--${token})` : 'var(--group-none)')
@@ -19,7 +22,7 @@ export const STARTERS = [
 export function BoardSwitcher(p: {
   lens: string
   boards: TaskboardView[]
-  view: FocusView | null
+  view: BoardCounts | null
   onLens: (id: string) => void
   onNew: () => void
   onEdit: (b: TaskboardView) => void

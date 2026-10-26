@@ -388,6 +388,8 @@ export function workspaceRoutes(deps: Deps) {
         else if (r.server.catalogSlug === 'google-chat') sent = await sendChatReply({ token: r.token, messageName: r.message.props.externalId, body })
         else return c.json({ error: 'replies are not available for this connector yet' }, 501)
         await deps.audit(user.id, 'user', 'message.reply.sent', r.message.id, { system: r.server.catalogSlug, account: r.account, to: sent.to, chars: body.length })
+        // The thread's Reply task is done: a newer message from them reopens it
+        await deps.graphFor(user.id).todo.markThreadHandled(r.message.id, 'replied')
         return c.json({ ok: true, to: sent.to })
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)

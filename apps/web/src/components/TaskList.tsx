@@ -369,7 +369,7 @@ function TaskRow({ t, child, lastChild = false, selected, startEditing, onEditDo
   )
 }
 
-function TaskEditor({ t, onDone, update }: { t: CommitmentView; onDone: () => void; update: (patch: UpdateCommitment) => Promise<unknown> }) {
+export function TaskEditor({ t, onDone, update }: { t: CommitmentView; onDone: () => void; update: (patch: UpdateCommitment) => Promise<unknown> }) {
   const [title, setTitle] = useState(t.title)
   const [summary, setSummary] = useState(t.summary ?? '')
   const [due, setDue] = useState(toLocalInput(t.dueAt))
@@ -437,7 +437,7 @@ function TaskEditor({ t, onDone, update }: { t: CommitmentView; onDone: () => vo
  * Trash button with an inline confirmation. A meeting takes its prep and follow-ups with it, and
  * stays deleted: calendar sync will not bring it back.
  */
-function DeleteButton({ t, subtasks, onDelete }: { t: CommitmentView; subtasks: number; onDelete: () => Promise<void> }) {
+export function DeleteButton({ t, subtasks, onDelete }: { t: CommitmentView; subtasks: number; onDelete: () => Promise<void> }) {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const { prefs } = usePreferences()

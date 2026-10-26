@@ -4,6 +4,7 @@ import { asGoogleAccount, catalogEntry, classify, isJoinProvider } from '@weftot
 import { Materials, type JoinProvider } from './materials'
 import { Projects } from './projects'
 import { Focus } from './focus'
+import { Todo } from './todo-view'
 import { Taskboards } from './taskboards'
 import { selfAddress } from './self'
 import { AUTO_LINK, SUGGEST, isCalendarNotice, scoreLink, words as contextWords, type ScoreEvent, type ScoreMessage, type ScoreOptions } from './context'
@@ -131,6 +132,8 @@ export class Graph {
   focusView(now?: Date, o?: Parameters<Focus['view']>[1]) { return new Focus(this.db, this.userId, this).view(now, o) }
   /** Taskboards: named lenses over this graph */
   get taskboards(): Taskboards { return new Taskboards(this.db, this.userId, this) }
+  /** The to-do list: zero or one verb-phrased task per thread, task or meeting */
+  get todo(): Todo { return new Todo(this.db, this.userId, this) }
 
   // ---- commitments (the task list) ----
 
@@ -1334,6 +1337,8 @@ export * from './materials'
 export * from './projects'
 export * from './focus'
 export * from './focus-lanes'
+export * from './todo'
+export * from './todo-view'
 export * from './taskboard-rules'
 export * from './taskboards'
 export * from './context'

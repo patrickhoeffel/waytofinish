@@ -48,7 +48,7 @@ export function Workspace(p: {
     <section className="panel" aria-labelledby="workspace-heading">
       <header className="panel-head">
         <h2 id="workspace-heading">Workspace</h2>
-        <Segmented label="Workspace view" value={p.mode} options={[{ value: 'task' as const, label: 'Task' }, ...GROUPINGS, { value: 'chat' as const, label: 'Chat' }]} onChange={p.onMode} />
+        <Segmented label="Workspace view" value={p.mode} options={[{ value: 'task' as const, label: 'Task' }, { value: 'chat' as const, label: 'Chat' }]} onChange={p.onMode} />
       </header>
       <div className={`panel-body${chatting ? ' chat-mode' : ''}`}>
         {chatOpened && (
