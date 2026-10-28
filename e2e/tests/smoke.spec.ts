@@ -58,8 +58,10 @@ test('Later in the Workspace moves a task to tomorrow morning', async ({ page })
   await page.locator('.todo-row', { hasText: title }).locator('.todo-main').click()
   const bar = page.getByRole('group', { name: `Finish: ${title}` })
   await bar.getByRole('button', { name: 'Later' }).click()
-  const later = page.locator('.todo-group.later')
-  await expect(later.locator('.todo-row', { hasText: title })).toContainText('tomorrow 9:00')
+  // Tomorrow morning lands in the Tomorrow group
+  const tomorrow = page.locator('.todo-group.tomorrow')
+  await expect(tomorrow.locator('.todo-row', { hasText: title })).toContainText('tomorrow 9:00')
+  await expect(page.locator('.todo-head', { hasText: 'Tomorrow' })).toBeVisible()
 })
 
 test('groups: Today for what is due today, Later for the rest', async ({ page }) => {
@@ -319,6 +321,8 @@ test('clicking a meeting in the calendar strip opens it in the Workspace', async
 })
 
 test('Settings can turn off the delete confirmation', async ({ page }) => {
+  // Start from the default, whatever an earlier test left behind
+  await page.request.patch('/api/me/preferences', { data: { confirmDelete: true } })
   await page.goto('/settings')
   const toggle = page.getByRole('switch', { name: /Confirm before deleting/ })
   await expect(toggle).toBeChecked()

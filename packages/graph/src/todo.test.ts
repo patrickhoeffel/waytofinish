@@ -108,7 +108,7 @@ describe('to-do: tasks', () => {
 describe('to-do: meetings', () => {
   it('Attend: meetings today and tomorrow; ended or later ones are not tasks', () => {
     const items = build([meeting(inHours(4), inHours(5)), meeting(inHours(28), inHours(29)), meeting(hoursAgo(3), hoursAgo(2)), meeting(inHours(80), inHours(81))])
-    expect(items.map((i) => [i.verb, i.group])).toEqual([['attend', 'today'], ['attend', 'later']])
+    expect(items.map((i) => [i.verb, i.group])).toEqual([['attend', 'today'], ['attend', 'tomorrow']])
     expect(items[0]).toMatchObject({ title: 'Attend HHLM Board', joinUrl: 'https://meet.google.com/x' })
   })
   it('in progress or within two hours is Now', () => {
@@ -150,9 +150,11 @@ describe('to-do: meetings', () => {
 })
 
 describe('to-do: order', () => {
-  it('groups are Now, Today, Later, Waiting; within a group the most urgent first', () => {
-    const groups = groupTodo(build([task({ title: 'Later one', dueAt: inHours(90) }), task({ title: 'Soon', dueAt: inHours(2) }), task({ title: 'Sooner', dueAt: inHours(1) })]))
-    expect(groups.map((g) => g.key)).toEqual(['now', 'today', 'later', 'waiting'])
+  it('groups are Now, Today, Tomorrow, Later, Waiting; within a group the most urgent first', () => {
+    const groups = groupTodo(build([task({ title: 'Later one', dueAt: inHours(90) }), task({ title: 'Tomorrow one', dueAt: inHours(26) }), task({ title: 'Soon', dueAt: inHours(2) }), task({ title: 'Sooner', dueAt: inHours(1) })]))
+    expect(groups.map((g) => g.key)).toEqual(['now', 'today', 'tomorrow', 'later', 'waiting'])
+    expect(groups.find((g) => g.key === 'tomorrow')!.items.map((i) => i.title)).toEqual(['Tomorrow one'])
+    expect(groups.find((g) => g.key === 'later')!.items.map((i) => i.title)).toEqual(['Later one'])
     expect(groups.find((g) => g.key === 'today')!.items.map((i) => i.title)).toEqual(['Sooner', 'Soon'])
   })
   it('first names from display names and addresses', () => {

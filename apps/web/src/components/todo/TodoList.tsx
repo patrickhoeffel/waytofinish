@@ -9,7 +9,7 @@ import { fmtWhen } from '../time'
 import { fmt } from '../zone'
 
 export const VERB_LABEL: Record<TodoItem['verb'], string> = { read: 'Read', reply: 'Reply', do: 'Do', prepare: 'Prepare', attend: 'Attend', nudge: 'Nudge' }
-const GROUP_LABEL = { now: 'Now', today: 'Today', later: 'Later', waiting: 'Waiting' } as const
+const GROUP_LABEL = { now: 'Now', today: 'Today', tomorrow: 'Tomorrow', later: 'Later', waiting: 'Waiting' } as const
 
 /** The rows in list order (Waiting last), the way ↑/↓ and auto-advance walk them */
 export const flatItems = (view: TodoView | null, filter: SourceFilter = null): TodoItem[] =>
@@ -151,8 +151,8 @@ export function TodoList(p: {
           }
           return (
             <div key={g.key} className={`todo-group ${g.key}`}>
-              {/* Today carries the date, so it's plain the list is current */}
-              <h3 className="todo-head">{GROUP_LABEL[g.key]}{g.key === 'today' && <span className="todo-date"> · {fmt(new Date(), { weekday: 'short', month: 'short', day: 'numeric' })}</span>} <span className="muted small">· {g.items.length}</span></h3>
+              {/* Today and Tomorrow carry their dates, so it's plain the list is current */}
+              <h3 className="todo-head">{GROUP_LABEL[g.key]}{(g.key === 'today' || g.key === 'tomorrow') && <span className="todo-date"> · {fmt(new Date(Date.now() + (g.key === 'tomorrow' ? 86_400_000 : 0)), { weekday: 'short', month: 'short', day: 'numeric' })}</span>} <span className="muted small">· {g.items.length}</span></h3>
               <ul className="todo-rows">{g.items.map(row)}</ul>
             </div>
           )

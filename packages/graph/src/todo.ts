@@ -8,7 +8,7 @@ import { scoreMessage, span, type MessageFacts } from './focus-lanes'
  * notices and FYI mail are not tasks. Pure: built from the scored Focus drafts, no database access.
  */
 export type { TodoGroup, TodoItem, TodoVerb }
-export const TODO_GROUPS: TodoGroup[] = ['now', 'today', 'later', 'waiting']
+export const TODO_GROUPS: TodoGroup[] = ['now', 'today', 'tomorrow', 'later', 'waiting']
 
 export type TodoSource = Pick<FocusDraft, 'id' | 'type' | 'title' | 'at' | 'due' | 'lane' | 'importance' | 'urgency' | 'reasons' | 'refs' | 'queues'> & Pick<FocusDraft, 'facts' | 'extra'>
 
@@ -118,7 +118,7 @@ export function buildTodo(drafts: TodoSource[], o: { now: Date; tz: string }): T
     }
     const verb: TodoVerb = task.kind === 'prep' ? 'prepare' : 'do'
     const dueDay = due ? dayIn(o.tz, due) : null
-    const group: TodoGroup = d.lane === 'now' && !suggested ? 'now' : overdue || dueDay === today ? 'today' : 'later'
+    const group: TodoGroup = d.lane === 'now' && !suggested ? 'now' : overdue || dueDay === today ? 'today' : dueDay === tomorrow ? 'tomorrow' : 'later'
     const why = d.reasons.filter((r) => r !== 'To do' && r !== 'Prep' && r !== 'Suggested' && r !== 'Follow-up' && r !== 'You owe this')
     if (task.meetingTitle && task.kind !== 'task') why.push(task.kind === 'prep' ? `For ${clip(task.meetingTitle, 30)}` : `After ${clip(task.meetingTitle, 30)}`)
     if (suggested) why.unshift('Suggested')
@@ -137,7 +137,7 @@ export function buildTodo(drafts: TodoSource[], o: { now: Date; tz: string }): T
     items.push({
       id: `meeting:${meetingId}`, verb: 'attend', ...(preps.length ? { combined: 'prep+attend' as const } : {}),
       title: preps.length ? `Prep for and attend ${task.title}` : `Attend ${task.title}`,
-      group: start <= t || until <= 2 * HOUR ? 'now' : isToday ? 'today' : 'later',
+      group: start <= t || until <= 2 * HOUR ? 'now' : isToday ? 'today' : 'tomorrow',
       why, sourceId: d.queues.system, groupKey: d.extra?.groupKey ?? null, at: task.startsAt!, due: task.startsAt!,
       importance: d.importance, urgency: start <= t ? 1 : d.urgency, size: end - start >= HOUR ? 'long' : 'short',
       refs: { taskId: task.id, meetingId, ...(preps.length ? { prepTaskIds: preps } : {}) }, joinUrl: d.extra?.joinUrl ?? null,

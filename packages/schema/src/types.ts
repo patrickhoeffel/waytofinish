@@ -780,7 +780,7 @@ export type FocusView = z.infer<typeof FocusView>
 /** What a task asks of you; the verb also says what "done" means */
 export const TodoVerb = z.enum(['read', 'reply', 'do', 'prepare', 'attend', 'nudge'])
 export type TodoVerb = z.infer<typeof TodoVerb>
-export const TodoGroup = z.enum(['now', 'today', 'later', 'waiting'])
+export const TodoGroup = z.enum(['now', 'today', 'tomorrow', 'later', 'waiting'])
 export type TodoGroup = z.infer<typeof TodoGroup>
 /** One row of the to-do list: zero or one per thread, task or meeting */
 export const TodoItem = z.object({
