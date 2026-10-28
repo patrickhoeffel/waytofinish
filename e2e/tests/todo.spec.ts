@@ -154,3 +154,35 @@ test('every task has Done (suggested and overdue too), and tasks are editable in
   await page.locator('.todo-row', { hasText: `${title} v2` }).getByRole('button', { name: /^Done:/ }).click()
   await expect(page.locator('.todo-row', { hasText: `${title} v2` })).toHaveCount(0)
 })
+
+test('a meeting’s prep and follow-ups can be finished and edited right where they are listed', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  // Two real tasks: the meeting and its prep (the meeting context itself is mocked)
+  const make = async (title: string) => (await (await page.request.post('/api/commitments', { data: { title, priority: 0 } })).json()) as { id: string; title: string }
+  const meeting = await make(`Founder Sync ${Date.now()}`)
+  const prep = await make(`Prep for Founder Sync ${Date.now()}`)
+  const now = new Date()
+  const iso = (min: number) => new Date(now.getTime() + min * 60_000).toISOString()
+  const view = (t: { id: string; title: string }, o: Record<string, unknown> = {}) => ({ id: t.id, title: t.title, summary: null, status: 'open', dueAt: iso(60), startsAt: null, endsAt: null, isAllDay: false, priority: 0, updatedAt: iso(0), ...o })
+  await page.route(new RegExp(`/api/workspace/tasks/${meeting.id}$`), (route) => route.fulfill({ json: {
+    task: view(meeting, { kind: 'meeting' }), direction: null, messages: [], owedTo: null, waitingOn: null, project: null, evidence: null, materials: [], relatedMessages: [],
+    meeting: { eventId: '00000000-0000-4000-8000-0000000000aa', taskId: meeting.id, title: meeting.title, start: iso(90), end: iso(120), location: null, url: null, meetUrl: null, attendees: 4, response: 'accepted', calendar: 'Work', cancelled: false },
+    prep: [view(prep, { kind: 'prep' })], followups: [],
+  } }))
+  await page.reload()
+  await page.getByLabel('Filter to-do list').fill(meeting.title)
+  await page.locator('.todo-row', { hasText: meeting.title }).locator('.todo-main').click()
+  const card = page.locator('.meeting-card')
+  await expect(card).toContainText(prep.title)
+  // Edit it in place
+  await card.getByRole('button', { name: `Edit ${prep.title}` }).click()
+  const patched = page.waitForRequest((r) => r.url().endsWith(`/api/commitments/${prep.id}`) && r.method() === 'PATCH')
+  await card.getByLabel('Title').fill(`${prep.title} v2`)
+  await card.getByLabel('Title').press('Enter')
+  expect(JSON.parse((await patched).postData() ?? '{}')).toMatchObject({ title: `${prep.title} v2` })
+  // And finish it from its row
+  const done = page.waitForRequest((r) => r.url().endsWith(`/api/commitments/${prep.id}`) && r.method() === 'PATCH')
+  await card.getByRole('button', { name: new RegExp(`^Done: ${prep.title}`) }).click()
+  expect(JSON.parse((await done).postData() ?? '{}')).toMatchObject({ status: 'done' })
+})

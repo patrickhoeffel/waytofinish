@@ -6,6 +6,7 @@ import { Icon } from '../Icon'
 import { DeleteButton, TaskEditor } from '../TaskList'
 import type { SourceFilter } from '../SourcesPanel'
 import { fmtWhen } from '../time'
+import { fmt } from '../zone'
 
 export const VERB_LABEL: Record<TodoItem['verb'], string> = { read: 'Read', reply: 'Reply', do: 'Do', prepare: 'Prepare', attend: 'Attend', nudge: 'Nudge' }
 const GROUP_LABEL = { now: 'Now', today: 'Today', later: 'Later', waiting: 'Waiting' } as const
@@ -150,7 +151,8 @@ export function TodoList(p: {
           }
           return (
             <div key={g.key} className={`todo-group ${g.key}`}>
-              <h3 className="todo-head">{GROUP_LABEL[g.key]} <span className="muted small">· {g.items.length}</span></h3>
+              {/* Today carries the date, so it's plain the list is current */}
+              <h3 className="todo-head">{GROUP_LABEL[g.key]}{g.key === 'today' && <span className="todo-date"> · {fmt(new Date(), { weekday: 'short', month: 'short', day: 'numeric' })}</span>} <span className="muted small">· {g.items.length}</span></h3>
               <ul className="todo-rows">{g.items.map(row)}</ul>
             </div>
           )

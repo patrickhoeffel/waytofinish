@@ -230,13 +230,23 @@ function MeetingCard({ ctx, onSelectTask, onChanged, activeMessage, onOpenMessag
     try { const t = await api.workspace.addLinked(ctx.task.id, kind); editWhenOpened(t.id); onChanged(); onSelectTask(t.id) } finally { setBusy(false) }
   }
   const [openChecklist, setOpenChecklist] = useState<string | null>(null)
-  const item = (t: CommitmentView) => (
+  // A prep or follow-up being edited right where it's listed
+  const [editSub, setEditSub] = useState<string | null>(null)
+  const item = (t: CommitmentView) => editSub === t.id ? (
+    <TaskEditor key={t.id} t={t} onDone={() => setEditSub(null)} update={(patch) => api.commitments.update(t.id, patch).then(onChanged)} />
+  ) : (
     <li key={t.id}>
       <div className="row prep-row">
         <button className={`message${t.id === ctx.task.id ? ' selected' : ''}`} onClick={() => onSelectTask(t.id)}>
           <span className={`truncate${t.status === 'done' ? ' done-text' : ''}`}>{t.title}</span>
           <span className="muted small">{t.status === 'done' ? `done ${fmtWhen(t.completedAt)}` : t.dueAt ? `due ${fmtWhen(t.dueAt)}` : t.status}</span>
         </button>
+        {t.status !== 'done' && (
+          <span className="sub-actions">
+            <button className="icon ok" aria-label={`Done: ${t.title}`} title="Done" onClick={() => void api.commitments.update(t.id, { status: 'done' }).then(onChanged)}><Icon name="check" size={13} /></button>
+            <button className="icon" aria-label={`Edit ${t.title}`} title="Edit" onClick={() => setEditSub(t.id)}><Icon name="edit" size={13} /></button>
+          </span>
+        )}
         {t.checklist && t.checklist.length > 0 && (
           <button className="small badge-button" aria-expanded={openChecklist === t.id} aria-label={`Checklist for ${t.title}`} onClick={() => setOpenChecklist(openChecklist === t.id ? null : t.id)}>
             <ChecklistItemBadge task={t} />
