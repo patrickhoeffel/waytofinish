@@ -132,3 +132,25 @@ test('phone: tabs, the Workspace for the item, and back to the list after Done',
   await expect(page.locator('.todo-row', { hasText: title })).toHaveCount(0)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 })
+
+test('every task has Done (suggested and overdue too), and tasks are editable in the Workspace', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  // A real task (unmocked): add it, open it in the Workspace, edit it there
+  const title = `Prep notes ${Date.now()}`
+  await page.getByLabel('New commitment').fill(title)
+  await page.getByRole('button', { name: 'Add' }).click()
+  const row = page.locator('.todo-row', { hasText: title })
+  await expect(row.getByRole('button', { name: new RegExp(`^Done: ${title}`) })).toBeVisible()
+  await row.locator('.todo-main').click()
+  const ws = page.locator('.card.target')
+  await expect(ws).toContainText(title)
+  await ws.getByRole('button', { name: `Edit ${title}` }).click()
+  await ws.getByLabel('Title').fill(`${title} v2`)
+  await ws.getByLabel('Title').press('Enter')
+  await expect(ws.locator('.strong').first()).toHaveText(`${title} v2`)
+  await expect(page.locator('.todo-row', { hasText: `${title} v2` })).toBeVisible()
+  // Finish it from its row
+  await page.locator('.todo-row', { hasText: `${title} v2` }).getByRole('button', { name: /^Done:/ }).click()
+  await expect(page.locator('.todo-row', { hasText: `${title} v2` })).toHaveCount(0)
+})

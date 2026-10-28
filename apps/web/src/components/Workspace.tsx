@@ -3,6 +3,7 @@ import type { CommitmentView, Conversation, MailSearchHit, MeetingMessages, Mess
 import { ApiError } from '@weftotum/ui-core'
 import { api } from '../api'
 import { Icon } from './Icon'
+import { TaskEditor } from './TaskList'
 import { GROUPINGS, Segmented } from './Segmented'
 import { fmtRange, fmtWhen, fromLocalInput, laterOptions } from './time'
 import { parts as zparts, zonedTime } from './zone'
@@ -130,16 +131,25 @@ function Targets({ grouping, tasks, onSelectTask, version }: { grouping: SourceG
   )
 }
 
+/** Tasks to open straight into the editor once they load (a prep or follow-up just added) */
+const editOnOpen = new Set<string>()
+export const editWhenOpened = (taskId: string) => { editOnOpen.add(taskId) }
+
 export function TaskView(p: Parameters<typeof Workspace>[0]) {
   const [ctx, setCtx] = useState<TaskContext | null>(null)
+  const [editing, setEditing] = useState(false)
   const [activeMessage, setActiveMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     setCtx(null); setError(null)
     if (!p.taskId) { setActiveMessage(p.messageId); return }
-    api.workspace.task(p.taskId).then((c) => { setCtx(c); setActiveMessage(c.messages[0]?.id ?? c.relatedMessages?.[0]?.id ?? null) }, (e) => setError(errText(e)))
+    api.workspace.task(p.taskId).then((c) => {
+      setCtx(c); setActiveMessage(c.messages[0]?.id ?? c.relatedMessages?.[0]?.id ?? null)
+      if (editOnOpen.delete(c.task.id)) setEditing(true)
+    }, (e) => setError(errText(e)))
   }, [p.taskId, p.messageId, p.version])
+  useEffect(() => setEditing(false), [p.taskId])
 
   if (!p.taskId && !p.messageId) {
     return <p className="muted empty">Select a task to see who it is for and where it came from, or pick a message under Sources to read and reply.</p>
@@ -151,10 +161,22 @@ export function TaskView(p: Parameters<typeof Workspace>[0]) {
     <div className="stack">
       {ctx && (
         <div className="card target">
-          <div className="strong">{ctx.task.title}</div>
-          <div className="small muted">
-            {ctx.task.status.replace('_', ' ')}{ctx.task.dueAt ? ` · due ${fmtWhen(ctx.task.dueAt)}` : ''}{ctx.task.completedAt ? ` · completed ${fmtWhen(ctx.task.completedAt)}` : ''}
-          </div>
+          {editing ? (
+            // The Workspace is where a task gets finished, so it is also where it gets edited
+            <ul className="tasks flush target-editor">
+              <TaskEditor t={ctx.task} onDone={() => setEditing(false)} update={(patch) => api.commitments.update(ctx.task.id, patch).then(p.onChanged)} />
+            </ul>
+          ) : (
+            <>
+              <div className="row between target-head">
+                <div className="strong">{ctx.task.title}</div>
+                <button className="icon" aria-label={`Edit ${ctx.task.title}`} title="Edit" onClick={() => setEditing(true)}><Icon name="edit" size={14} /></button>
+              </div>
+              <div className="small muted">
+                {ctx.task.status.replace('_', ' ')}{ctx.task.dueAt ? ` · due ${fmtWhen(ctx.task.dueAt)}` : ''}{ctx.task.completedAt ? ` · completed ${fmtWhen(ctx.task.completedAt)}` : ''}
+              </div>
+            </>
+          )}
           <dl className="facts">
             {ctx.owedTo && <><dt>For</dt><dd>{ctx.owedTo.name}{ctx.owedTo.email && <span className="muted"> · {ctx.owedTo.email}</span>}</dd></>}
             {ctx.waitingOn && <><dt>Waiting on</dt><dd>{ctx.waitingOn.name}{ctx.waitingOn.email && <span className="muted"> · {ctx.waitingOn.email}</span>}</dd></>}
@@ -204,7 +226,8 @@ function MeetingCard({ ctx, onSelectTask, onChanged, activeMessage, onOpenMessag
   }
   const add = async (kind: 'prep' | 'followup') => {
     setBusy(true)
-    try { const t = await api.workspace.addLinked(ctx.task.id, kind); onChanged(); onSelectTask(t.id) } finally { setBusy(false) }
+    // A new prep or follow-up opens ready to rename, the way it did in the classic list
+    try { const t = await api.workspace.addLinked(ctx.task.id, kind); editWhenOpened(t.id); onChanged(); onSelectTask(t.id) } finally { setBusy(false) }
   }
   const [openChecklist, setOpenChecklist] = useState<string | null>(null)
   const item = (t: CommitmentView) => (

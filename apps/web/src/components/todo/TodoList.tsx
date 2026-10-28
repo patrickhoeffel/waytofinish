@@ -186,7 +186,8 @@ export function TodoList(p: {
     const when = i.verb === 'attend' ? fmtWhen(i.at) : i.due ? fmtWhen(i.due) : null
     const overdue = !!i.due && i.verb !== 'attend' && new Date(i.due).getTime() < Date.now()
     // The time line already says overdue; don't repeat it as a reason chip
-    const quick = i.verb === 'read' ? 'Done reading' : i.verb === 'reply' ? null : i.suggested ? null : 'Done'
+    // Every task can be finished from its row, suggestions included (finishing one accepts it)
+    const quick = i.verb === 'read' ? 'Done reading' : i.verb === 'reply' ? null : 'Done'
     return (
       <li key={i.id} data-todo-id={i.id} className={`todo-row${selected ? ' selected' : ''}${i.suggested ? ' suggested' : ''}`}
         style={{ ['--g' as string]: groupColorVar(slots.get(i.groupKey ?? 'none')) }}>
