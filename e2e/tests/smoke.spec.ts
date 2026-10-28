@@ -321,6 +321,8 @@ test('clicking a meeting in the calendar strip opens it in the Workspace', async
 })
 
 test('Settings can turn off the delete confirmation', async ({ page }) => {
+  // Start from the default, whatever an earlier test left behind
+  await page.request.patch('/api/me/preferences', { data: { confirmDelete: true } })
   await page.goto('/settings')
   const toggle = page.getByRole('switch', { name: /Confirm before deleting/ })
   await expect(toggle).toBeChecked()
