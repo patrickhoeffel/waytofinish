@@ -1,7 +1,7 @@
 import { and, eq } from 'drizzle-orm'
 import type { Db } from '@weftotum/db'
 import { Graph, selfAddress } from '@weftotum/graph'
-import { ADAPTERS, calendarEvents, dedupeEvents, chatViaRest, connect, gmailViaRest, googleAccessToken, googleProfileName, isPreviewGated, loadGoogleTokens, type CredentialVault, type FetchedItem } from '@weftotum/mcp'
+import { ADAPTERS, calendarEvents, dedupeEvents, chatViaRest, connect, gmailViaRest, googleAccessToken, googleProfileName, isPreviewGated, isReauthError, loadGoogleTokens, markNeedsSignIn, type CredentialVault, type FetchedItem } from '@weftotum/mcp'
 import { mcpServers, users, type SyncResult } from '@weftotum/schema'
 import type { CommitmentExtractor } from './extractor'
 import type { MeetingPrepAgent } from './meeting-prep'
@@ -17,7 +17,16 @@ import { AiBudgetExceeded, runWithAi } from './usage'
  */
 export function syncConnection(o: Parameters<typeof syncConnectionInner>[0]) {
   // Model calls in here are metered and limited as this user's
-  return runWithAi({ db: o.db, userId: o.userId }, () => syncConnectionInner(o))
+  return reportSignIn(o.db, o.serverId, () => runWithAi({ db: o.db, userId: o.userId }, () => syncConnectionInner(o)))
+}
+
+/** A refused Google sign-in marks the connection "needs to sign in again" and says so plainly. */
+async function reportSignIn<T>(db: Db, serverId: string, fn: () => Promise<T>): Promise<T> {
+  try { return await fn() } catch (err) {
+    if (!isReauthError(err)) throw err
+    await markNeedsSignIn(db, serverId)
+    throw new Error('this connection needs to sign in again (Settings › Setup)')
+  }
 }
 
 async function syncConnectionInner(o: {
@@ -137,7 +146,7 @@ async function syncConnectionInner(o: {
  */
 export function syncCalendar(o: Parameters<typeof syncCalendarInner>[0]) {
   // Model calls in here are metered and limited as this user's
-  return runWithAi({ db: o.db, userId: o.userId }, () => syncCalendarInner(o))
+  return reportSignIn(o.db, o.server.id, () => runWithAi({ db: o.db, userId: o.userId }, () => syncCalendarInner(o)))
 }
 
 async function syncCalendarInner(o: {

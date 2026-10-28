@@ -3,7 +3,7 @@ import { Hono } from 'hono'
 import { zValidator } from '@hono/zod-validator'
 import { z } from 'zod'
 import { mcpServers, type CalendarWindow } from '@weftotum/schema'
-import { calendarEvents, dedupeEvents, googleAccessToken, loadGoogleTokens, type CalEvent } from '@weftotum/mcp'
+import { calendarEvents, dedupeEvents, googleAccessToken, isReauthError, loadGoogleTokens, markNeedsSignIn, type CalEvent } from '@weftotum/mcp'
 import { MeetingPrepAgent, syncCalendar } from '@weftotum/agents'
 import type { Deps } from '../deps'
 import type { AppEnv } from '../auth/middleware'
@@ -61,10 +61,22 @@ export function calendarRoutes(deps: Deps) {
             if (!token) throw new Error('needs to sign in again')
             all.push(...(await calendarEvents({ token, account, from: new Date(from), to: new Date(to) })))
           } catch (err) {
-            errors.push({ account: s.label, error: err instanceof Error ? err.message : String(err) })
+            if (isReauthError(err)) {
+              // Revoked, expired, or issued to another OAuth client: say how to fix it, not Google's code
+              await markNeedsSignIn(deps.db, s.id)
+              errors.push({ account: s.label, error: 'needs to sign in again (Settings › Setup)' })
+            } else {
+              errors.push({ account: s.label, error: err instanceof Error ? err.message : String(err) })
+            }
           }
         }),
       )
+      // A calendar that can't be read live still shows what was saved at its last sync
+      if (errors.length) {
+        const events = await deps.graphFor(user.id).eventsBetween(new Date(from), new Date(to))
+        const view: CalendarWindow = { events, errors, connected: conns.length }
+        return c.json(view)
+      }
       const deduped = dedupeEvents(all)
       // Same key as calendar sync, so a live event finds the meeting task sync made for it
       const keyOf = (e: CalEvent) => `${e.iCalUID ?? e.id}|${e.start}`

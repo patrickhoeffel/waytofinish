@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { SourceGroup, SourceGrouping, Tier } from '@weftotum/schema'
 import { Link } from 'react-router'
 import { api } from '../api'
@@ -9,7 +9,8 @@ import { SOURCE_GROUPINGS, Segmented } from './Segmented'
 import { fmtWhen } from './time'
 import { ImportanceMarker, MessageTriageMenu, TagChips, TierSwitch, tierLabel } from './TriageControls'
 
-export type SourceFilter = { label: string; taskIds: string[] } | null
+/** A source picked in the left column: the to-do list shows only items from its messages and tasks */
+export type SourceFilter = { label: string; taskIds: string[]; messageIds: string[] } | null
 
 type PanelProps = {
   grouping: SourceGrouping
@@ -23,7 +24,23 @@ type PanelProps = {
   /** Calendar entries open their meeting task rather than a conversation */
   onSelectTask: (id: string) => void
   version: number
+  /** On a Taskboard: only these messages and tasks (the board's lens); null shows everything */
+  lens?: { messageIds: string[]; taskIds: string[] } | null
+  /** Shown above the groups: the Taskboard switcher */
+  header?: ReactNode
 }
+
+/** The board's lens over the groups: their messages and tasks narrowed, empty groups dropped */
+function applyLens(groups: SourceGroup[], lens: { messageIds: string[]; taskIds: string[] }): SourceGroup[] {
+  const mids = new Set(lens.messageIds), tids = new Set(lens.taskIds)
+  const narrowed = groups.map((g) => ({ ...g, messages: g.messages.filter((m) => mids.has(m.id) || m.taskIds.some((t) => tids.has(t))), taskIds: g.taskIds.filter((t) => tids.has(t)) }))
+  const keep = new Set(narrowed.filter((g) => g.messages.length || g.taskIds.length).map((g) => g.key))
+  for (const g of narrowed) if (keep.has(g.key) && g.parent) keep.add(g.parent)
+  return narrowed.filter((g) => keep.has(g.key))
+}
+
+/** Every message id under a group, its sub-groups included */
+const messageIdsOf = (g: SourceGroup, all: SourceGroup[]): string[] => [...g.messages.map((m) => m.id), ...all.filter((c) => c.parent === g.key).flatMap((c) => messageIdsOf(c, all))]
 
 /**
  * Left column: everything the agents have read, grouped by system (account > system > Chat channel),
@@ -42,8 +59,9 @@ export function SourcesPanel(p: PanelProps) {
   }, [p.grouping, p.version, refresh])
   useEffect(() => setGroups(null), [p.grouping])
 
-  const ctx: Ctx = { p, open, setOpen, reload: () => setRefresh((n) => n + 1), all: groups ?? [] }
-  const top = (groups ?? []).filter((g) => !g.parent)
+  const shown = useMemo(() => (groups && p.lens ? applyLens(groups, p.lens) : groups), [groups, p.lens])
+  const ctx: Ctx = { p, open, setOpen, reload: () => setRefresh((n) => n + 1), all: shown ?? [] }
+  const top = (shown ?? []).filter((g) => !g.parent)
 
   return (
     <section className="panel" aria-labelledby="sources-heading">
@@ -52,6 +70,7 @@ export function SourcesPanel(p: PanelProps) {
         <Segmented label="Group sources by" value={p.grouping} options={SOURCE_GROUPINGS} onChange={p.onGrouping} />
       </header>
       <div className="panel-body">
+        {p.header}
         {error && <p className="muted alert" role="alert">{error}</p>}
         {groups === null && !error && <p className="muted">Loading…</p>}
         {groups?.length === 0 && <p className="muted">Nothing read yet. Connect a source on the Setup page and press Sync now.</p>}
@@ -60,6 +79,7 @@ export function SourcesPanel(p: PanelProps) {
           <ul className="groups">
             {byAccount(top).map(({ account, items }) => {
               const taskIds = [...new Set(items.flatMap((g) => g.taskIds))]
+              const messageIds = [...new Set(items.flatMap((g) => messageIdsOf(g, ctx.all)))]
               const label = account ?? 'Other'
               const active = p.filter?.label === label
               const expanded = open[`acct:${label}`] ?? true
@@ -67,7 +87,7 @@ export function SourcesPanel(p: PanelProps) {
                 <li key={label} className={`group account${active ? ' active' : ''}`}>
                   <div className="group-head">
                     <Disclose expanded={expanded} label={label} onToggle={() => setOpen({ ...open, [`acct:${label}`]: !expanded })} />
-                    <button className="group-name" aria-pressed={active} onClick={() => p.onFilter(active ? null : { label, taskIds })}>
+                    <button className="group-name" aria-pressed={active} onClick={() => p.onFilter(active ? null : { label, taskIds, messageIds })}>
                       <span className="truncate strong">{label}</span>
                     </button>
                     {taskIds.length > 0 && <span className="counts"><span className="pill small" title={`${taskIds.length} open tasks`}>{taskIds.length}</span></span>}
@@ -136,7 +156,7 @@ function Group({ g, ctx, chipLabel, person = false }: { g: SourceGroup; ctx: Ctx
       <div className="group-head">
         <Disclose expanded={expanded} label={g.label} onToggle={() => setOpen({ ...open, [g.key]: !expanded })} />
         {g.slug && <ConnectorIcon slug={g.slug} size="sm" />}
-        <button className="group-name" aria-pressed={active} onClick={() => p.onFilter(active ? null : { label: chipLabel, taskIds: g.taskIds })}>
+        <button className="group-name" aria-pressed={active} onClick={() => p.onFilter(active ? null : { label: chipLabel, taskIds: [...g.taskIds, ...kids.flatMap((k) => k.taskIds)], messageIds: messageIdsOf(g, ctx.all) })}>
           <span className="truncate">{g.label}</span>
           {g.sublabel && <span className="muted truncate small">{g.sublabel}</span>}
         </button>

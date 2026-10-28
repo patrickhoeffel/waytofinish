@@ -532,3 +532,104 @@ body.resizing { cursor: col-resize; user-select: none; }
 .usage-breakdown { list-style: none; margin: 4px 0 0; padding: 0; min-width: 240px; }
 .usage-breakdown li { display: flex; justify-content: space-between; gap: 16px; padding: 2px 0; font-size: 13px; }
 @media (max-width: 700px) { .usage-table { display: block; overflow-x: auto; } }
+
+/* ---- Filter and Focus (prototype) ----
+   Colour carries only "where it came from": dots, arcs, the 3px rule on items and the hover line.
+   Text stays in normal ink. Group colours are --group-0…9 per theme (ui-core tokens). */
+.squelches { display: inline-flex; gap: 14px; align-items: center; }
+.squelch { display: inline-flex; align-items: center; gap: 6px; }
+.squelch input[type='range'] { width: 92px; accent-color: var(--accent); padding: 0; border: 0; background: transparent; }
+.squelch-value { min-width: 34px; font-variant-numeric: tabular-nums; }
+.swatch-dot { display: inline-block; flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--g, var(--group-none)); margin-right: 6px; }
+/* Subtle pastels sit close to the page colour: a hairline in a deeper shade of the same hue keeps
+   each dot's shape clear (vivid colours stand on their own) */
+@keyframes focus-fresh { from { background: var(--highlight); opacity: 0.2; } to { background: transparent; opacity: 1; } }
+
+/* The Focus Overlay: one lane, full size */
+/* 95% of the screen: the board stays in view around it, so you keep your bearings */
+
+/* Phones: no ring; the lanes become a row of swipeable columns, and the overlay stacks */
+@media (max-width: 759px) {
+  .squelch input[type='range'] { width: 70px; }
+}
+@media (prefers-reduced-motion: reduce) {
+}
+
+/* Taskboards: the lens switcher, starters, the quick add, the "also on" badge and the editor */
+.board-switcher { position: relative; }
+.board-current { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 8px; font-size: 13.5px; }
+.board-current .caret { font-size: 10px; color: var(--muted); }
+.board-menu { top: 36px; left: 0; min-width: 220px; z-index: 40; padding: 4px; }
+.board-row { display: flex; align-items: center; gap: 6px; width: 100%; text-align: left; border: 0; background: transparent; padding: 6px 8px; border-radius: 6px; color: var(--ink); cursor: pointer; font-size: 13.5px; }
+.board-row:hover, .board-row:focus-visible { background: var(--highlight); outline: none; }
+.board-row.on { font-weight: 600; }
+.board-row-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board-starters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 10px; margin: 2px 0 4px; border: 1px dashed var(--line); border-radius: 10px; background: var(--surface); }
+.board-starters button { display: inline-flex; align-items: center; }
+.board-add { display: flex; align-items: center; gap: 10px; margin: 2px 0 4px; }
+.board-add input { width: min(420px, 100%); padding: 4px 10px; font-size: 13px; }
+.board-editor { position: fixed; top: var(--topbar-h, 58px); right: 0; bottom: 0; width: min(440px, 100vw); z-index: 55; display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; background: var(--surface); border-left: 1px solid var(--line); box-shadow: -12px 0 30px rgba(0, 0, 0, 0.12); }
+.board-editor h2 { margin: 0; font-size: 16px; }
+.board-field { display: flex; flex-direction: column; gap: 4px; }
+.board-field input { width: 100%; }
+.board-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); }
+.board-tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; padding: 6px 10px; font-size: 13px; display: inline-flex; gap: 6px; align-items: center; }
+.board-tabs button.on { border-bottom-color: var(--accent); font-weight: 600; }
+.board-search { width: 100%; }
+.board-picks { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; min-height: 120px; display: flex; flex-direction: column; gap: 2px; }
+.board-pick { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 6px; }
+.board-pick.include { background: var(--highlight); }
+.board-pick.exclude .board-pick-text { text-decoration: line-through; color: var(--muted); }
+.board-pick-text { display: flex; flex-direction: column; flex: 1; min-width: 0; font-size: 13px; }
+.segmented.tiny button { padding: 2px 7px; font-size: 11.5px; }
+/* Off is the quiet default; only Include and Exclude stand out */
+.board-pick.off .segmented.tiny button.on { background: transparent; color: var(--muted); box-shadow: none; }
+.board-pick.exclude .segmented.tiny button.on { background: var(--surface); color: var(--danger); box-shadow: inset 0 0 0 1px var(--danger); }
+.board-count { margin: 0; }
+.board-editor footer { padding-top: 6px; border-top: 1px solid var(--line); }
+
+/* ---- The to-do list: one row per thing to do, every row a verb ---- */
+.panel-body.todo { outline: none; }
+.todo-group { margin-bottom: 10px; }
+.todo-head { font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); margin: 10px 0 4px; }
+.todo-group.now .todo-head { color: var(--ink); }
+.todo-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.todo-row { display: flex; align-items: flex-start; gap: 6px; border-left: 3px solid var(--g, var(--line)); border-radius: 6px; background: var(--bg); padding: 2px 4px 2px 0; }
+.todo-row:hover { background: var(--highlight); }
+.todo-main.as-text:hover { text-decoration: none; }
+.todo-row.selected { background: var(--highlight); box-shadow: inset 0 0 0 1px var(--accent); }
+.todo-row.suggested .todo-title { color: var(--muted); }
+.todo-main { flex: 1; min-width: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; row-gap: 1px; align-items: baseline; text-align: left; padding: 5px 4px 5px 8px; cursor: pointer; }
+.todo-title { min-width: 0; overflow-wrap: anywhere; line-height: 1.3; }
+.todo-meta { grid-column: 2; display: flex; flex-wrap: wrap; gap: 4px 8px; }
+.todo-meta .why { color: var(--muted); }
+.todo-meta .why + .why::before { content: '· '; }
+.verb-tag { display: inline-block; min-width: 52px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.verb-tag.verb-reply, .verb-tag.verb-attend { color: var(--ink); }
+.todo-rail { display: flex; gap: 2px; padding-top: 4px; opacity: 0.55; }
+.todo-row:hover .todo-rail, .todo-row.selected .todo-rail, .todo-rail:focus-within { opacity: 1; }
+.todo-finished { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; margin: 6px 0 10px; border-radius: 8px; background: var(--highlight); border: 1px solid var(--line); }
+.todo-finished.all { align-items: center; text-align: center; padding: 48px 16px; margin-top: 24px; background: transparent; border: 0; }
+.todo-finished.all .strong { font-size: 18px; line-height: 1.4; max-width: 30ch; }
+.todo-group.waiting { opacity: 0.85; }
+/* Workspace with the item's actions pinned under it */
+.workspace-stack { display: flex; flex-direction: column; width: 100%; min-height: 0; }
+.workspace-stack > .panel { flex: 1; min-height: 0; }
+.todo-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 12px; border-top: 1px solid var(--line); background: var(--surface); }
+.todo-actions-title { min-width: 0; flex: 0 1 auto; max-width: 45%; font-size: 13px; }
+.undo-toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 70; display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 8px; background: var(--ink); color: var(--bg); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2); }
+.undo-toast button { color: inherit; border-color: currentColor; background: transparent; }
+.sources-boards { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+@media (max-width: 1024px) {
+  .workspace-stack { min-height: 70dvh; }
+  .todo-actions { position: sticky; bottom: 0; }
+}
+
+/* To-do: the date on Today, and quiet actions on a meeting's prep and follow-up rows */
+.todo-date { font-weight: 600; }
+.prep-row { align-items: center; }
+.sub-actions { display: inline-flex; gap: 4px; flex: none; margin-left: 6px; }
+.sub-actions .icon { padding: 3px; }
+/* A meeting's prep and follow-ups: the full title, with the due time beneath it */
+.prep-row .message { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; min-width: 0; flex: 1; }
+.prep-row .message .truncate { white-space: normal; overflow: visible; }

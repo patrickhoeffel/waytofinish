@@ -1,7 +1,7 @@
 import type { z } from 'zod'
 import {
   AddMcpServer, AdminUserView, AuditEventView, AuthorizeResult, CatalogEntry, CommitmentView, ConnectorHealth,
-  CreateCommitment, McpServerView, SetCredential, SetToolPolicy, SyncResult, UpdateCommitment, UserPreferences, type UpdatePreferences, MeView, MeUsage, AdminUsageView, InviteView, AccessCode, ChatThreadView, ChatMessageView, ChatMemoryView, type ChatEvent, ProjectView, type CreateProject, type UpdateProject,
+  CreateCommitment, McpServerView, SetCredential, SetToolPolicy, SyncResult, UpdateCommitment, UserPreferences, type UpdatePreferences, MeView, MeUsage, AdminUsageView, InviteView, AccessCode, ChatThreadView, ChatMessageView, ChatMemoryView, type ChatEvent, ProjectView, type CreateProject, type UpdateProject, TodoView, type HandleTodo, TaskboardView, TaskboardOptions, type CreateTaskboard, type UpdateTaskboard, type TaskboardRules,
   CalendarWindow, Conversation, DocumentView, DraftReply, FollowupsResult, MailSearchResult, MeetingMessages, MessageMeetings, SenderView, TagView, TriageRunResult, type Tier, SourceGroup, TargetGroup, TaskContext, type SourceGrouping,
 } from '@weftotum/schema'
 
@@ -82,6 +82,30 @@ export class ApiClient {
         }
       }
     },
+  }
+
+  todo = {
+    /** The to-do list under a Taskboard lens ("all", "unsorted" or a board id), optionally one source */
+    view: (o: { board?: string; source?: string } = {}) => {
+      const q = new URLSearchParams({ board: o.board ?? 'all', ...(o.source ? { source: o.source } : {}) })
+      return this.call(TodoView, 'GET', `/api/todo?${q}`)
+    },
+    /** Disposes of an item: a thread read or "no reply needed", a task or meeting done */
+    handle: (id: string, as: HandleTodo['as']) => this.call(OkSchema, 'POST', `/api/todo/items/${encodeURIComponent(id)}/handle`, { as }),
+    /** Puts an item back as it was before its last disposition */
+    undo: (id: string) => this.call(OkSchema, 'POST', `/api/todo/items/${encodeURIComponent(id)}/undo`),
+  }
+
+  taskboards = {
+    list: () => this.call(TaskboardView.array(), 'GET', '/api/taskboards'),
+    options: () => this.call(TaskboardOptions, 'GET', '/api/taskboards/options'),
+    create: (input: CreateTaskboard) => this.call(TaskboardView, 'POST', '/api/taskboards', input),
+    update: (id: string, patch: UpdateTaskboard) => this.call(TaskboardView, 'PATCH', `/api/taskboards/${id}`, patch),
+    remove: (id: string) => this.call(OkSchema, 'DELETE', `/api/taskboards/${id}`),
+    /** How many to-do items these rules would show */
+    preview: (rules: TaskboardRules) => this.call(zod.object({ count: zod.number() }), 'POST', '/api/taskboards/preview', { rules }),
+    /** A task typed on a board joins it through the board's first project or tag */
+    addTask: (id: string, title: string) => this.call(zod.object({ taskId: zod.string(), joinedBy: zod.enum(['project', 'tag']).nullable() }), 'POST', `/api/taskboards/${id}/tasks`, { title }),
   }
 
   projects = {

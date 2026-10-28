@@ -3,6 +3,9 @@ import type { Db } from '@weftotum/db'
 import { asGoogleAccount, catalogEntry, classify, isJoinProvider } from '@weftotum/mcp'
 import { Materials, type JoinProvider } from './materials'
 import { Projects } from './projects'
+import { Focus } from './focus'
+import { Todo } from './todo-view'
+import { Taskboards } from './taskboards'
 import { selfAddress } from './self'
 import { AUTO_LINK, SUGGEST, isCalendarNotice, scoreLink, words as contextWords, type ScoreEvent, type ScoreMessage, type ScoreOptions } from './context'
 import {
@@ -125,6 +128,12 @@ export class Graph {
   get materials(): Materials { return (this._materials ??= new Materials(this.db, this.userId, this)) }
   private _projects?: Projects
   get projects(): Projects { return (this._projects ??= new Projects(this.db, this.userId)) }
+  /** Filter and Focus: every thread, task and near meeting scored into action lanes, plus the source rings */
+  focusView(now?: Date, o?: Parameters<Focus['view']>[1]) { return new Focus(this.db, this.userId, this).view(now, o) }
+  /** Taskboards: named lenses over this graph */
+  get taskboards(): Taskboards { return new Taskboards(this.db, this.userId, this) }
+  /** The to-do list: zero or one verb-phrased task per thread, task or meeting */
+  get todo(): Todo { return new Todo(this.db, this.userId, this) }
 
   // ---- commitments (the task list) ----
 
@@ -1326,5 +1335,11 @@ function joinProviderOf(url: string): JoinProvider | null {
 export * from './triage'
 export * from './materials'
 export * from './projects'
+export * from './focus'
+export * from './focus-lanes'
+export * from './todo'
+export * from './todo-view'
+export * from './taskboard-rules'
+export * from './taskboards'
 export * from './context'
 export * from './self'

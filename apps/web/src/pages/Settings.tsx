@@ -6,6 +6,7 @@ import { SetupPage } from './Setup'
 import { AccountSection } from './Account'
 import { ThemePicker } from '@weftotum/ui-web'
 import { ZonePicker } from '../components/ZonePicker'
+import { Segmented } from '../components/Segmented'
 import { setZonePreference } from '../components/zone'
 import { ZONE_CHANGED } from '../components/account'
 import { ChatSettingsSection } from '../components/Chat'
@@ -131,7 +132,7 @@ function PreferencesSection() {
 
       <div className="card" role="group" aria-labelledby="settings-display">
         <h3 id="settings-display">Display</h3>
-        <p className="muted small">These two are kept in this browser.</p>
+        <p className="muted small">Time zone and theme are kept in this browser; colour strength follows your account.</p>
         <div className="pref-row">
           <span className="pref-text"><span className="strong">Time zone</span><span className="muted small">Times are shown in this zone. Auto follows your device as you travel.</span></span>
           <ZonePicker onChange={(pref) => { setZonePreference(pref); window.dispatchEvent(new Event(ZONE_CHANGED)) }} />
@@ -139,6 +140,12 @@ function PreferencesSection() {
         <div className="pref-row">
           <span className="pref-text"><span className="strong">Theme</span><span className="muted small">Light, dark, muted, or follow the system.</span></span>
           <ThemePicker />
+        </div>
+        <div className="pref-row">
+          <span className="pref-text"><span className="strong">Color strength</span><span className="muted small">How strong the source colours are on the Focus ring and its lanes, in any theme.</span></span>
+          <Segmented<'subtle' | 'vivid'> label="Color strength" value={prefs.colorStrength}
+            options={[{ value: 'subtle', label: 'Subtle' }, { value: 'vivid', label: 'Vivid' }]}
+            onChange={(v) => change({ colorStrength: v })} />
         </div>
       </div>
 

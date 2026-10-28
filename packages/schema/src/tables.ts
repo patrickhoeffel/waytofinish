@@ -343,4 +343,23 @@ export const aiUsage = pgTable('ai_usage', {
   at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [index('ai_usage_user_at_idx').on(t.userId, t.at), index('ai_usage_at_idx').on(t.at)])
 
+// ---- Taskboards: lenses over the one graph (Filter and Focus) ----
+
+/**
+ * A Taskboard is a lens, not a silo: include rules (sources, tags, projects, people) pick items, and
+ * exclude rules drop them. One mail account or calendar can feed several boards. Items that match no
+ * board show on the built-in Unsorted board. Each board keeps its own squelch and ring grouping.
+ */
+export const taskboards = pgTable('taskboards', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  /** A group palette slot, as "group-0" … "group-9" */
+  colorToken: text('color_token').notNull().default('group-0'),
+  position: integer('position').notNull().default(0),
+  rules: jsonb('rules').notNull().default({}),
+  settings: jsonb('settings').notNull().default({}),
+  ...timestamps,
+}, (t) => [index('taskboards_user_idx').on(t.userId, t.position)])
+
 export const schemaVersion = sql`1`

@@ -535,9 +535,11 @@ export const UserPreferences = z.object({
   agentProjects: z.boolean(),
   /** The chat assistant may save things to remember across chats (Settings › Chat lists them). */
   chatMemory: z.boolean(),
+  /** How strong accent colours are (group colours on the Focus ring and its lanes), independent of theme */
+  colorStrength: z.enum(['subtle', 'vivid']),
 })
 export type UserPreferences = z.infer<typeof UserPreferences>
-export const DEFAULT_PREFERENCES: UserPreferences = { confirmDelete: true, agentProjects: true, chatMemory: true }
+export const DEFAULT_PREFERENCES: UserPreferences = { confirmDelete: true, agentProjects: true, chatMemory: true, colorStrength: 'subtle' }
 /** A change to one or more preferences; unknown keys are rejected */
 export const UpdatePreferences = UserPreferences.partial().strict()
 export type UpdatePreferences = z.infer<typeof UpdatePreferences>
@@ -708,3 +710,177 @@ export const AdminUsageView = z.object({
   defaults: z.object({ userUsd: z.number().nullable(), superuserUsd: z.number().nullable(), totalUsd: z.number().nullable() }),
 })
 export type AdminUsageView = z.infer<typeof AdminUsageView>
+
+// ---- Filter and Focus (prototype) ----
+
+export const FocusLane = z.enum(['now', 'reply', 'do', 'read', 'glance', 'skip'])
+export type FocusLane = z.infer<typeof FocusLane>
+export const FocusGrouping = z.enum(['system', 'person', 'project', 'tag'])
+export type FocusGrouping = z.infer<typeof FocusGrouping>
+
+/** One input queue on the ring: an account's mail, a chat space, a calendar, a person, a project, a tag */
+export const FocusQueue = z.object({
+  id: z.string(),
+  label: z.string(),
+  /** mail, chat, calendar, person, project, tag, manual */
+  kind: z.string(),
+  /** The arc it sits in, which also picks its colour */
+  groupKey: z.string(),
+  volume7d: z.number().int(),
+  /** Of that volume, how much made it into Now, Reply, Do or Read */
+  signal7d: z.number().int(),
+  lastAt: z.string().nullable(),
+  /** When the app last synced this source (system queues only) */
+  lastCheckedAt: z.string().nullable(),
+})
+export type FocusQueue = z.infer<typeof FocusQueue>
+export const FocusRing = z.object({
+  groups: z.array(z.object({ key: z.string(), label: z.string() })),
+  queues: z.array(FocusQueue),
+})
+export type FocusRing = z.infer<typeof FocusRing>
+
+export const FocusItem = z.object({
+  id: z.string(),
+  type: z.enum(['message', 'task', 'meeting']),
+  title: z.string(),
+  from: z.string().nullable(),
+  at: z.string(),
+  due: z.string().nullable(),
+  lane: FocusLane,
+  importance: z.number(),
+  urgency: z.number(),
+  reasons: z.array(z.string()),
+  /** The queue this item belongs to under each grouping (null when it has none there) */
+  queues: z.object({ system: z.string().nullable(), person: z.string().nullable(), project: z.string().nullable(), tag: z.string().nullable() }),
+  refs: z.object({ messageId: z.string().optional(), taskId: z.string().optional(), meetingId: z.string().optional() }),
+  /** Everything a Taskboard rule can match on: its sources (the connection and the queue), tags, projects, people */
+  keys: z.object({ sources: z.array(z.string()), tags: z.array(z.string()), projects: z.array(z.string()), people: z.array(z.string()) }),
+  /** The Taskboards this item is on (an item can be on several; none means Unsorted) */
+  boards: z.array(z.string()),
+})
+export type FocusItem = z.infer<typeof FocusItem>
+
+export const FocusView = z.object({
+  generatedAt: z.string(),
+  /** The system ring's queues: accounts, chat spaces and calendars */
+  sources: z.array(FocusQueue),
+  rings: z.object({ system: FocusRing, person: FocusRing, project: FocusRing, tag: FocusRing }),
+  items: z.array(FocusItem),
+  /** The lens: "all", "unsorted", or a Taskboard id */
+  board: z.string(),
+  /** Every board with how many items it holds now, so the switcher can show counts */
+  boards: z.array(z.object({ id: z.string(), name: z.string(), colorToken: z.string(), count: z.number().int() })),
+  counts: z.object({ all: z.number().int(), unsorted: z.number().int() }),
+})
+export type FocusView = z.infer<typeof FocusView>
+
+// ---- The to-do list ----
+
+/** What a task asks of you; the verb also says what "done" means */
+export const TodoVerb = z.enum(['read', 'reply', 'do', 'prepare', 'attend', 'nudge'])
+export type TodoVerb = z.infer<typeof TodoVerb>
+export const TodoGroup = z.enum(['now', 'today', 'later', 'waiting'])
+export type TodoGroup = z.infer<typeof TodoGroup>
+/** One row of the to-do list: zero or one per thread, task or meeting */
+export const TodoItem = z.object({
+  /** thread:MESSAGE_NODE_ID, task:COMMITMENT_ID or meeting:EVENT_ID */
+  id: z.string(),
+  verb: TodoVerb,
+  /** A verb phrase: "Reply to Carter: service account" */
+  title: z.string(),
+  group: TodoGroup,
+  /** Short reasons: "Carter is waiting 2 days", "Due in 3h" */
+  why: z.array(z.string()),
+  /** The system queue it came from (mail account, chat space, calendar, or "manual") */
+  sourceId: z.string().nullable(),
+  /** The account group, which picks the row's colour */
+  groupKey: z.string().nullable(),
+  at: z.string(),
+  due: z.string().nullable(),
+  importance: z.number(),
+  urgency: z.number(),
+  size: z.enum(['quick', 'short', 'long']).nullable(),
+  refs: z.object({ messageId: z.string().optional(), taskId: z.string().optional(), meetingId: z.string().optional(), prepTaskIds: z.array(z.string()).optional() }),
+  combined: z.enum(['read+reply', 'prep+attend']).optional(),
+  /** Agent-suggested and not yet accepted */
+  suggested: z.boolean().optional(),
+  joinUrl: z.string().nullable().optional(),
+})
+export type TodoItem = z.infer<typeof TodoItem>
+export const TodoView = z.object({
+  generatedAt: z.string(),
+  groups: z.array(z.object({ key: TodoGroup, items: z.array(TodoItem) })),
+  /** The catch-up measure: is the inbox finished, and how fast it got that way today */
+  finished: z.object({
+    inboxFinished: z.boolean(),
+    readLeft: z.number().int(),
+    replyLeft: z.number().int(),
+    clearedToday: z.number().int(),
+    medianWaitTodayMinutes: z.number().nullable(),
+  }),
+  /** The lens: "all", "unsorted", or a Taskboard id */
+  board: z.string(),
+  boards: z.array(z.object({ id: z.string(), name: z.string(), colorToken: z.string(), count: z.number().int() })),
+  counts: z.object({ all: z.number().int(), unsorted: z.number().int() }),
+  /** On a board: every message and task in the lens, handled or not, so Sources can show the same lens */
+  lens: z.object({ messageIds: z.array(z.string()), taskIds: z.array(z.string()) }).nullable(),
+})
+export type TodoView = z.infer<typeof TodoView>
+export const HandleTodo = z.object({ as: z.enum(['read', 'no_reply', 'done']) })
+export type HandleTodo = z.infer<typeof HandleTodo>
+
+// ---- Taskboards ----
+
+/** Ids a rule matches on. Sources are a whole connection ("conn:<id>") or one queue ("mail:<id>", "chat:<id>:<space>", "cal:<id>", "chatdm:<id>", "manual") */
+export const TaskboardRuleSet = z.object({
+  sourceIds: z.array(z.string().max(200)).max(200).default([]),
+  tagIds: z.array(z.string().max(80)).max(200).default([]),
+  projectIds: z.array(z.string().max(80)).max(200).default([]),
+  personIds: z.array(z.string().max(80)).max(500).default([]),
+})
+export type TaskboardRuleSet = z.infer<typeof TaskboardRuleSet>
+export const TaskboardRules = z.object({ include: TaskboardRuleSet.default({ sourceIds: [], tagIds: [], projectIds: [], personIds: [] }), exclude: TaskboardRuleSet.default({ sourceIds: [], tagIds: [], projectIds: [], personIds: [] }) })
+export type TaskboardRules = z.infer<typeof TaskboardRules>
+export const TaskboardSettings = z.object({
+  importance: z.number().min(0).max(1).default(0),
+  urgency: z.number().min(0).max(1).default(0),
+  grouping: FocusGrouping.default('system'),
+})
+export type TaskboardSettings = z.infer<typeof TaskboardSettings>
+export const COLOR_TOKENS = ['group-0', 'group-1', 'group-2', 'group-3', 'group-4', 'group-5', 'group-6', 'group-7', 'group-8', 'group-9'] as const
+export const ColorToken = z.enum(COLOR_TOKENS)
+
+export const TaskboardView = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  colorToken: z.string(),
+  position: z.number().int(),
+  rules: TaskboardRules,
+  settings: TaskboardSettings,
+})
+export type TaskboardView = z.infer<typeof TaskboardView>
+export const CreateTaskboard = z.object({
+  name: z.string().trim().min(1).max(60),
+  colorToken: ColorToken.optional(),
+  rules: TaskboardRules.optional(),
+  settings: TaskboardSettings.partial().optional(),
+})
+export type CreateTaskboard = z.infer<typeof CreateTaskboard>
+export const UpdateTaskboard = z.object({
+  name: z.string().trim().min(1).max(60).optional(),
+  colorToken: ColorToken.optional(),
+  position: z.number().int().min(0).max(1000).optional(),
+  rules: TaskboardRules.optional(),
+  settings: TaskboardSettings.partial().optional(),
+})
+export type UpdateTaskboard = z.infer<typeof UpdateTaskboard>
+/** What a board's editor can pick from */
+export const TaskboardOptions = z.object({
+  sources: z.array(z.object({ id: z.string(), label: z.string(), group: z.string() })),
+  tags: z.array(z.object({ id: z.string(), label: z.string() })),
+  projects: z.array(z.object({ id: z.string(), label: z.string() })),
+  people: z.array(z.object({ id: z.string(), label: z.string(), detail: z.string().nullable() })),
+})
+export type TaskboardOptions = z.infer<typeof TaskboardOptions>
+

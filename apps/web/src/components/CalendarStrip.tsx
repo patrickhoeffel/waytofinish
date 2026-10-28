@@ -103,7 +103,16 @@ export function CalendarStrip({ tasks, onSelectTask, onOpenMeeting, version, zoo
         </span>
         <Segmented label="Calendar range" value={zoom} options={[{ value: 'day', label: 'Day' }, { value: 'week', label: 'Week' }]} onChange={onZoom} />
         <span className="spacer" />
-        {data?.errors.map((e) => <span key={e.account} className="small alert truncate" title={e.error}>{e.account ? `${e.account}: ` : ''}{e.error}</span>)}
+        {/* Calendars that need to sign in again: one link, not a line of errors */}
+        {(() => {
+          const signIn = data?.errors.filter((e) => /sign in again/i.test(e.error)) ?? []
+          return signIn.length > 0 && (
+            <Link className="small alert truncate" to="/settings#setup" title={signIn.map((e) => e.account).join(', ')}>
+              {signIn.length === 1 ? `${signIn[0]!.account} needs to sign in again` : `${signIn.length} calendars need to sign in again`} · showing saved events
+            </Link>
+          )
+        })()}
+        {data?.errors.filter((e) => !/sign in again/i.test(e.error)).map((e) => <span key={e.account} className="small alert truncate" title={e.error}>{e.account ? `${e.account}: ` : ''}{e.error}</span>)}
         {!data && <span className="small muted" role="status">Loading calendar…</span>}
         {data && data.connected === 0 && <Link className="small" to="/settings#setup">Connect Google Calendar</Link>}
       </div>

@@ -3,6 +3,7 @@ import type { CommitmentView, Conversation, MailSearchHit, MeetingMessages, Mess
 import { ApiError } from '@weftotum/ui-core'
 import { api } from '../api'
 import { Icon } from './Icon'
+import { TaskEditor } from './TaskList'
 import { GROUPINGS, Segmented } from './Segmented'
 import { fmtRange, fmtWhen, fromLocalInput, laterOptions } from './time'
 import { parts as zparts, zonedTime } from './zone'
@@ -48,7 +49,7 @@ export function Workspace(p: {
     <section className="panel" aria-labelledby="workspace-heading">
       <header className="panel-head">
         <h2 id="workspace-heading">Workspace</h2>
-        <Segmented label="Workspace view" value={p.mode} options={[{ value: 'task' as const, label: 'Task' }, ...GROUPINGS, { value: 'chat' as const, label: 'Chat' }]} onChange={p.onMode} />
+        <Segmented label="Workspace view" value={p.mode} options={[{ value: 'task' as const, label: 'Task' }, { value: 'chat' as const, label: 'Chat' }]} onChange={p.onMode} />
       </header>
       <div className={`panel-body${chatting ? ' chat-mode' : ''}`}>
         {chatOpened && (
@@ -130,16 +131,25 @@ function Targets({ grouping, tasks, onSelectTask, version }: { grouping: SourceG
   )
 }
 
-function TaskView(p: Parameters<typeof Workspace>[0]) {
+/** Tasks to open straight into the editor once they load (a prep or follow-up just added) */
+const editOnOpen = new Set<string>()
+export const editWhenOpened = (taskId: string) => { editOnOpen.add(taskId) }
+
+export function TaskView(p: Parameters<typeof Workspace>[0]) {
   const [ctx, setCtx] = useState<TaskContext | null>(null)
+  const [editing, setEditing] = useState(false)
   const [activeMessage, setActiveMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     setCtx(null); setError(null)
     if (!p.taskId) { setActiveMessage(p.messageId); return }
-    api.workspace.task(p.taskId).then((c) => { setCtx(c); setActiveMessage(c.messages[0]?.id ?? c.relatedMessages?.[0]?.id ?? null) }, (e) => setError(errText(e)))
+    api.workspace.task(p.taskId).then((c) => {
+      setCtx(c); setActiveMessage(c.messages[0]?.id ?? c.relatedMessages?.[0]?.id ?? null)
+      if (editOnOpen.delete(c.task.id)) setEditing(true)
+    }, (e) => setError(errText(e)))
   }, [p.taskId, p.messageId, p.version])
+  useEffect(() => setEditing(false), [p.taskId])
 
   if (!p.taskId && !p.messageId) {
     return <p className="muted empty">Select a task to see who it is for and where it came from, or pick a message under Sources to read and reply.</p>
@@ -151,10 +161,22 @@ function TaskView(p: Parameters<typeof Workspace>[0]) {
     <div className="stack">
       {ctx && (
         <div className="card target">
-          <div className="strong">{ctx.task.title}</div>
-          <div className="small muted">
-            {ctx.task.status.replace('_', ' ')}{ctx.task.dueAt ? ` · due ${fmtWhen(ctx.task.dueAt)}` : ''}{ctx.task.completedAt ? ` · completed ${fmtWhen(ctx.task.completedAt)}` : ''}
-          </div>
+          {editing ? (
+            // The Workspace is where a task gets finished, so it is also where it gets edited
+            <ul className="tasks flush target-editor">
+              <TaskEditor t={ctx.task} onDone={() => setEditing(false)} update={(patch) => api.commitments.update(ctx.task.id, patch).then(p.onChanged)} />
+            </ul>
+          ) : (
+            <>
+              <div className="row between target-head">
+                <div className="strong">{ctx.task.title}</div>
+                <button className="icon" aria-label={`Edit ${ctx.task.title}`} title="Edit" onClick={() => setEditing(true)}><Icon name="edit" size={14} /></button>
+              </div>
+              <div className="small muted">
+                {ctx.task.status.replace('_', ' ')}{ctx.task.dueAt ? ` · due ${fmtWhen(ctx.task.dueAt)}` : ''}{ctx.task.completedAt ? ` · completed ${fmtWhen(ctx.task.completedAt)}` : ''}
+              </div>
+            </>
+          )}
           <dl className="facts">
             {ctx.owedTo && <><dt>For</dt><dd>{ctx.owedTo.name}{ctx.owedTo.email && <span className="muted"> · {ctx.owedTo.email}</span>}</dd></>}
             {ctx.waitingOn && <><dt>Waiting on</dt><dd>{ctx.waitingOn.name}{ctx.waitingOn.email && <span className="muted"> · {ctx.waitingOn.email}</span>}</dd></>}
@@ -204,16 +226,27 @@ function MeetingCard({ ctx, onSelectTask, onChanged, activeMessage, onOpenMessag
   }
   const add = async (kind: 'prep' | 'followup') => {
     setBusy(true)
-    try { const t = await api.workspace.addLinked(ctx.task.id, kind); onChanged(); onSelectTask(t.id) } finally { setBusy(false) }
+    // A new prep or follow-up opens ready to rename, the way it did in the classic list
+    try { const t = await api.workspace.addLinked(ctx.task.id, kind); editWhenOpened(t.id); onChanged(); onSelectTask(t.id) } finally { setBusy(false) }
   }
   const [openChecklist, setOpenChecklist] = useState<string | null>(null)
-  const item = (t: CommitmentView) => (
+  // A prep or follow-up being edited right where it's listed
+  const [editSub, setEditSub] = useState<string | null>(null)
+  const item = (t: CommitmentView) => editSub === t.id ? (
+    <TaskEditor key={t.id} t={t} onDone={() => setEditSub(null)} update={(patch) => api.commitments.update(t.id, patch).then(onChanged)} />
+  ) : (
     <li key={t.id}>
       <div className="row prep-row">
         <button className={`message${t.id === ctx.task.id ? ' selected' : ''}`} onClick={() => onSelectTask(t.id)}>
           <span className={`truncate${t.status === 'done' ? ' done-text' : ''}`}>{t.title}</span>
           <span className="muted small">{t.status === 'done' ? `done ${fmtWhen(t.completedAt)}` : t.dueAt ? `due ${fmtWhen(t.dueAt)}` : t.status}</span>
         </button>
+        {t.status !== 'done' && (
+          <span className="sub-actions">
+            <button className="icon ok" aria-label={`Done: ${t.title}`} title="Done" onClick={() => void api.commitments.update(t.id, { status: 'done' }).then(onChanged)}><Icon name="check" size={13} /></button>
+            <button className="icon" aria-label={`Edit ${t.title}`} title="Edit" onClick={() => setEditSub(t.id)}><Icon name="edit" size={13} /></button>
+          </span>
+        )}
         {t.checklist && t.checklist.length > 0 && (
           <button className="small badge-button" aria-expanded={openChecklist === t.id} aria-label={`Checklist for ${t.title}`} onClick={() => setOpenChecklist(openChecklist === t.id ? null : t.id)}>
             <ChecklistItemBadge task={t} />

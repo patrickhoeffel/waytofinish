@@ -1,0 +1,212 @@
+import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import type { CommitmentView, TodoItem, TodoView, UpdateCommitment } from '@weftotum/schema'
+import { assignGroupColors, groupColorVar } from '@weftotum/ui-core'
+import { api } from '../../api'
+import { Icon } from '../Icon'
+import { DeleteButton, TaskEditor } from '../TaskList'
+import type { SourceFilter } from '../SourcesPanel'
+import { fmtWhen } from '../time'
+import { fmt } from '../zone'
+
+export const VERB_LABEL: Record<TodoItem['verb'], string> = { read: 'Read', reply: 'Reply', do: 'Do', prepare: 'Prepare', attend: 'Attend', nudge: 'Nudge' }
+const GROUP_LABEL = { now: 'Now', today: 'Today', later: 'Later', waiting: 'Waiting' } as const
+
+/** The rows in list order (Waiting last), the way ↑/↓ and auto-advance walk them */
+export const flatItems = (view: TodoView | null, filter: SourceFilter = null): TodoItem[] =>
+  (view?.groups ?? []).flatMap((g) => g.items).filter((i) => matchesFilter(i, filter))
+
+/** A source picked in the left column: items from its messages or its tasks */
+export function matchesFilter(i: TodoItem, f: SourceFilter): boolean {
+  if (!f) return true
+  return (!!i.refs.messageId && f.messageIds.includes(i.refs.messageId)) || (!!i.refs.taskId && f.taskIds.includes(i.refs.taskId)) || (i.refs.prepTaskIds ?? []).some((t) => f.taskIds.includes(t))
+}
+
+const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+const matchesQuery = (i: TodoItem, terms: string[]) => { const h = fold(`${i.title} ${i.why.join(' ')} ${VERB_LABEL[i.verb]}`); return terms.every((t) => h.includes(t)) }
+
+/** "Cleared 12 today · median wait 2h" */
+function catchUpLine(f: TodoView['finished']): string | null {
+  if (!f.clearedToday) return null
+  const m = f.medianWaitTodayMinutes
+  const wait = m === null ? '' : ` · median wait ${m < 60 ? `${m} min` : `${Math.round(m / 60)}h`}`
+  return `Cleared ${f.clearedToday} today${wait}`
+}
+
+/**
+ * Center column: the prioritized to-do list, and nothing else. Every row starts with a verb (Read,
+ * Reply, Do, Prepare, Attend, Nudge). Emails and messages appear only as the task they ask of you.
+ * Groups: Now · Today · Later, with Waiting (what others owe you) folded away at the bottom.
+ */
+export function TodoList(p: {
+  view: TodoView | null
+  tasks: CommitmentView[]
+  completed: CommitmentView[]
+  filter: SourceFilter
+  onClearFilter: () => void
+  selectedId: string | null
+  onSelect: (i: TodoItem) => void
+  /** The row's check: the item's main disposition (done reading, done) */
+  onQuickDone: (i: TodoItem) => void
+  /** Adds a typed task (on a board, it joins the board) */
+  onAdd: (title: string) => Promise<void>
+  onChanged: () => void
+  error?: string | null
+}) {
+  const [title, setTitle] = useState('')
+  const [addError, setAddError] = useState<string | null>(null)
+  const [query, setQuery] = useState('')
+  const [waitingOpen, setWaitingOpen] = useState(false)
+  const [showDone, setShowDone] = useState(false)
+  const [editId, setEditId] = useState<string | null>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  const terms = query.trim() ? fold(query).split(/\s+/).filter(Boolean) : []
+
+  // A stable colour per account group, the same on every row from it
+  const slots = useMemo(() => assignGroupColors([...new Set((p.view?.groups ?? []).flatMap((g) => g.items).map((i) => i.groupKey ?? 'none'))].sort()), [p.view])
+  const groups = (p.view?.groups ?? []).map((g) => ({ ...g, items: g.items.filter((i) => matchesFilter(i, p.filter) && matchesQuery(i, terms)) }))
+  const visible = groups.flatMap((g) => (g.key === 'waiting' && !waitingOpen ? [] : g.items))
+  const finished = p.view?.finished
+  const inboxDone = !!finished && finished.inboxFinished && !p.filter && !terms.length
+  const nothing = !!p.view && visible.length === 0 && groups.every((g) => g.items.length === 0)
+  const taskById = useMemo(() => new Map(p.tasks.map((t) => [t.id, t])), [p.tasks])
+
+  // Keep the selected row in view
+  useEffect(() => {
+    if (!p.selectedId) return
+    listRef.current?.querySelector<HTMLElement>(`[data-todo-id="${CSS.escape(p.selectedId)}"]`)?.scrollIntoView({ block: 'nearest' })
+  }, [p.selectedId])
+
+  const keys = (e: KeyboardEvent) => {
+    const el = e.target as HTMLElement
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return
+    const idx = visible.findIndex((i) => i.id === p.selectedId)
+    const go = (n: number) => { const next = visible[Math.max(0, Math.min(visible.length - 1, n))]; if (next) { e.preventDefault(); p.onSelect(next) } }
+    if (e.key === 'ArrowDown' || e.key === 'j') go(idx < 0 ? 0 : idx + 1)
+    else if (e.key === 'ArrowUp' || e.key === 'k') go(idx < 0 ? 0 : idx - 1)
+    else if (e.key === 'Enter' && idx >= 0) { e.preventDefault(); p.onSelect(visible[idx]!) }
+  }
+
+  async function add(e: FormEvent) {
+    e.preventDefault()
+    if (!title.trim()) return
+    setAddError(null)
+    try { await p.onAdd(title.trim()); setTitle('') } catch (err) { setAddError(err instanceof Error ? err.message : String(err)) }
+  }
+  const update = (id: string, patch: UpdateCommitment) => api.commitments.update(id, patch).then(p.onChanged)
+  const today = new Date().toDateString()
+  const completedToday = p.completed.filter((t) => t.completedAt && new Date(t.completedAt).toDateString() === today)
+
+  return (
+    <section className="panel center" aria-labelledby="todo-heading">
+      <header className="panel-head">
+        <h2 id="todo-heading">To do</h2>
+        {p.filter && (
+          <span className="chip">
+            From {p.filter.label}
+            <button aria-label={`Clear filter ${p.filter.label}`} onClick={p.onClearFilter}><Icon name="x" size={12} /></button>
+          </span>
+        )}
+        <div className={`task-filter${terms.length ? ' active' : ''}`} role="search">
+          <Icon name="search" size={14} />
+          <input type="search" aria-label="Filter to-do list" placeholder="Filter" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { setQuery(''); e.currentTarget.blur() } }} />
+          {query && <button className="icon" aria-label="Clear to-do filter" onClick={() => setQuery('')}><Icon name="x" size={12} /></button>}
+        </div>
+      </header>
+      <div className="panel-body todo" ref={listRef} onKeyDown={keys} tabIndex={-1}>
+        <form onSubmit={add} className="row add">
+          <input aria-label="New commitment" placeholder="What needs doing?" value={title} onChange={(e) => setTitle(e.target.value)} />
+          <button className="primary" type="submit">Add</button>
+        </form>
+        {(addError || p.error) && <p className="muted alert" role="alert">{addError ?? p.error}</p>}
+        {!p.view && !p.error && <p className="muted">Loading…</p>}
+
+        {inboxDone && !nothing && (
+          <div className="todo-finished" role="status">
+            <span className="strong">Your inbox is finished. Every reply is sent. Now you can relax.</span>
+            {catchUpLine(finished!) && <span className="muted small">{catchUpLine(finished!)}</span>}
+          </div>
+        )}
+        {nothing && (
+          <div className="todo-finished all" role="status">
+            {terms.length || p.filter
+              ? <span className="muted">Nothing matches{p.filter ? ` from ${p.filter.label}` : ''}.</span>
+              : <>
+                  <span className="strong">Your inbox is finished. Every reply is sent. Now you can relax.</span>
+                  {finished && catchUpLine(finished) && <span className="muted small">{catchUpLine(finished)}</span>}
+                </>}
+          </div>
+        )}
+
+        {groups.map((g) => {
+          if (g.items.length === 0) return null
+          if (g.key === 'waiting') {
+            return (
+              <div key={g.key} className="todo-group waiting">
+                <button className="section-toggle" aria-expanded={waitingOpen} onClick={() => setWaitingOpen(!waitingOpen)}>
+                  {waitingOpen ? '▾' : '▸'} Waiting <span className="pill small">{g.items.length}</span>
+                </button>
+                {waitingOpen && <ul className="todo-rows">{g.items.map(row)}</ul>}
+              </div>
+            )
+          }
+          return (
+            <div key={g.key} className={`todo-group ${g.key}`}>
+              {/* Today carries the date, so it's plain the list is current */}
+              <h3 className="todo-head">{GROUP_LABEL[g.key]}{g.key === 'today' && <span className="todo-date"> · {fmt(new Date(), { weekday: 'short', month: 'short', day: 'numeric' })}</span>} <span className="muted small">· {g.items.length}</span></h3>
+              <ul className="todo-rows">{g.items.map(row)}</ul>
+            </div>
+          )
+        })}
+
+        <div className="completed">
+          <button className="section-toggle" aria-expanded={showDone} onClick={() => setShowDone(!showDone)}>
+            {showDone ? '▾' : '▸'} Completed today <span className="pill small">{completedToday.length}</span>
+          </button>
+          {showDone && (
+            <ul className="tasks done">
+              {completedToday.map((t) => (
+                <li key={t.id} data-task-id={t.id} className="task done">
+                  <div className="task-main"><span className="title">{t.title}</span><span className="muted small">Completed {fmtWhen(t.completedAt)}</span></div>
+                  <div className="rail">
+                    <button className="icon" aria-label={`Uncomplete ${t.title}`} title="Uncomplete" onClick={() => void update(t.id, { status: 'open' })}><Icon name="undo" size={14} /></button>
+                  </div>
+                </li>
+              ))}
+              {completedToday.length === 0 && <li className="muted small">Nothing completed yet today.</li>}
+            </ul>
+          )}
+        </div>
+      </div>
+    </section>
+  )
+
+  function row(i: TodoItem) {
+    const task = i.refs.taskId ? taskById.get(i.refs.taskId) : undefined
+    const editable = !!task && (i.verb === 'do' || i.verb === 'prepare' || i.verb === 'nudge')
+    if (editable && editId === i.id) return <TaskEditor key={i.id} t={task!} onDone={() => setEditId(null)} update={(patch) => update(task!.id, patch)} />
+    const selected = p.selectedId === i.id
+    const when = i.verb === 'attend' ? fmtWhen(i.at) : i.due ? fmtWhen(i.due) : null
+    const overdue = !!i.due && i.verb !== 'attend' && new Date(i.due).getTime() < Date.now()
+    // The time line already says overdue; don't repeat it as a reason chip
+    // Every task can be finished from its row, suggestions included (finishing one accepts it)
+    const quick = i.verb === 'read' ? 'Done reading' : i.verb === 'reply' ? null : 'Done'
+    return (
+      <li key={i.id} data-todo-id={i.id} className={`todo-row${selected ? ' selected' : ''}${i.suggested ? ' suggested' : ''}`}
+        style={{ ['--g' as string]: groupColorVar(slots.get(i.groupKey ?? 'none')) }}>
+        <button className="todo-main as-text" aria-current={selected ? 'true' : undefined} onClick={() => p.onSelect(i)}>
+          <span className={`verb-tag verb-${i.verb}`}>{VERB_LABEL[i.verb]}</span>
+          <span className="todo-title">{i.title}</span>
+          <span className="todo-meta small">
+            {when && <span className={overdue ? 'alert' : 'muted'}>{overdue ? `overdue · ${when}` : when}</span>}
+            {i.why.filter((w) => !(overdue && /^Overdue\b/.test(w))).map((w) => <span key={w} className="why">{w}</span>)}
+          </span>
+        </button>
+        <span className="todo-rail" aria-label={`Actions for ${i.title}`}>
+          {quick && <button className="icon ok" aria-label={`${quick}: ${i.title}`} title={quick} onClick={() => p.onQuickDone(i)}><Icon name="check" size={14} /></button>}
+          {editable && <button className="icon" aria-label={`Edit ${task!.title}`} title="Edit" onClick={() => setEditId(i.id)}><Icon name="edit" size={14} /></button>}
+          {task && i.verb !== 'attend' && <DeleteButton t={task} subtasks={0} onDelete={async () => { await api.commitments.remove(task.id); p.onChanged() }} />}
+        </span>
+      </li>
+    )
+  }
+}

@@ -22,6 +22,12 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     setPrefs((p) => { before = p; return { ...p, ...patch } })
     try { setPrefs(await api.me.setPreferences(patch)) } catch (e) { setPrefs(before); throw e }
   }, [])
+  // Colour strength is a page-wide attribute: subtle is the default, so only vivid sets it
+  useEffect(() => {
+    const root = document.documentElement
+    if (prefs.colorStrength === 'vivid') root.setAttribute('data-color-strength', 'vivid')
+    else root.removeAttribute('data-color-strength')
+  }, [prefs.colorStrength])
   return <Ctx.Provider value={{ prefs, loaded, set }}>{children}</Ctx.Provider>
 }
 
