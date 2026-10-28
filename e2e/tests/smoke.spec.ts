@@ -58,8 +58,10 @@ test('Later in the Workspace moves a task to tomorrow morning', async ({ page })
   await page.locator('.todo-row', { hasText: title }).locator('.todo-main').click()
   const bar = page.getByRole('group', { name: `Finish: ${title}` })
   await bar.getByRole('button', { name: 'Later' }).click()
-  const later = page.locator('.todo-group.later')
-  await expect(later.locator('.todo-row', { hasText: title })).toContainText('tomorrow 9:00')
+  // Tomorrow morning lands in the Tomorrow group
+  const tomorrow = page.locator('.todo-group.tomorrow')
+  await expect(tomorrow.locator('.todo-row', { hasText: title })).toContainText('tomorrow 9:00')
+  await expect(page.locator('.todo-head', { hasText: 'Tomorrow' })).toBeVisible()
 })
 
 test('groups: Today for what is due today, Later for the rest', async ({ page }) => {
