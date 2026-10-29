@@ -221,3 +221,71 @@ test('picking a date in the quick due menu saves it at 5 PM without a Save butto
   const upcoming = page.locator('.todo-group.upcoming')
   await expect(upcoming.locator('.todo-row', { hasText: title })).toContainText('5:00 PM')
 })
+
+test.describe('drag to reschedule', () => {
+  const add = async (page: import('@playwright/test').Page, title: string, dueAt?: string) => {
+    await page.request.post('/api/commitments', { data: { title, priority: 0, ...(dueAt ? { dueAt } : {}) } })
+  }
+
+  /**
+   * Drag with the browser's own drag events: dragstart on the row (drop zones appear), then dragover
+   * and drop on the group. Playwright's simulated mouse drag is unreliable with native drag and drop.
+   */
+  const drag = async (page: import('@playwright/test').Page, from: import('@playwright/test').Locator, toSelector: string) => {
+    const dt = await page.evaluateHandle(() => new DataTransfer())
+    await from.dispatchEvent('dragstart', { dataTransfer: dt })
+    const target = page.locator(toSelector)
+    await target.waitFor()
+    await target.dispatchEvent('dragenter', { dataTransfer: dt })
+    await target.dispatchEvent('dragover', { dataTransfer: dt })
+    await target.dispatchEvent('drop', { dataTransfer: dt })
+    await from.dispatchEvent('dragend', { dataTransfer: dt }).catch(() => {})
+  }
+
+  test('dragging a task onto a group gives it that group’s date, with Undo', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 1200 })
+    await page.goto('/')
+    const stamp = Date.now()
+    const inTwoDays = new Date(Date.now() + 2 * 86_400_000)
+    inTwoDays.setHours(10, 0, 0, 0)
+    await add(page, `Move me ${stamp}`, inTwoDays.toISOString())
+    await add(page, `Undated ${stamp}`)
+    await page.reload()
+    // Narrow the list to these two; every drop target still appears once a drag starts
+    await page.getByLabel('Filter to-do list').fill(String(stamp))
+    const row = (t: string) => page.locator('.todo-row', { hasText: t })
+
+    // A dated task to Tomorrow keeps its time of day
+    await drag(page, row(`Move me ${stamp}`), '.todo-group.tomorrow')
+    await expect(page.locator('.todo-group.tomorrow .todo-row', { hasText: `Move me ${stamp}` })).toContainText('tomorrow 10:00 AM')
+    const toast = page.getByRole('status').filter({ hasText: 'Moved to Tomorrow' })
+    await expect(toast).toBeVisible()
+    // Undo puts it back
+    await toast.getByRole('button', { name: 'Undo' }).click()
+    await expect(page.locator('.todo-group.tomorrow .todo-row', { hasText: `Move me ${stamp}` })).toHaveCount(0)
+
+    // An undated task onto the week group: 5 PM Friday of that window
+    await drag(page, row(`Undated ${stamp}`), '.todo-group.week')
+    await expect(page.locator('.todo-group.week .todo-row', { hasText: `Undated ${stamp}` })).toContainText(/Fri.*5:00 PM/)
+    // And back to Later clears the date
+    await drag(page, row(`Undated ${stamp}`), '.todo-group.later')
+    await expect(page.locator('.todo-group.later .todo-row', { hasText: `Undated ${stamp}` })).toBeVisible()
+  })
+
+  test('T moves the selected task to tomorrow, W a week later', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 1000 })
+    await page.goto('/')
+    const title = `Keys ${Date.now()}`
+    await add(page, title)
+    await page.reload()
+    await page.locator('.todo-row', { hasText: title }).locator('.todo-main').click()
+    await page.locator('.panel-body.todo').focus()
+    await page.keyboard.press('t')
+    await expect(page.locator('.todo-group.tomorrow .todo-row', { hasText: title })).toContainText('5:00 PM')
+    await page.locator('.todo-row', { hasText: title }).locator('.todo-main').click()
+    await page.locator('.panel-body.todo').focus()
+    await page.keyboard.press('w')
+    await expect(page.getByRole('status').filter({ hasText: 'Moved to a week later' })).toBeVisible()
+    await expect(page.locator('.todo-group.tomorrow .todo-row', { hasText: title })).toHaveCount(0)
+  })
+})

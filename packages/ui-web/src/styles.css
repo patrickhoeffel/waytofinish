@@ -641,3 +641,12 @@ body.resizing { cursor: col-resize; user-select: none; }
 .quick-due-pick { display: flex; flex-direction: column; gap: 4px; border-top: 1px solid var(--line); padding-top: 6px; margin-top: 2px; }
 .quick-due-pick input[type='date'] { flex: 1; min-width: 0; }
 .quick-due-pick input[type='time'] { width: 96px; }
+
+/* Drag a task onto a group to reschedule it */
+.todo-row.movable { cursor: grab; }
+.todo-row.dragging { opacity: 0.45; }
+.todo-group.droppable { border-radius: 8px; outline: 1px dashed transparent; transition: outline-color 0.1s, background 0.1s; }
+.todo-group.droppable { outline-color: var(--line); }
+.todo-group.drop-over { outline: 2px dashed var(--accent); background: var(--highlight); }
+.drop-hint { margin: 2px 0 8px; padding: 10px; text-align: center; border: 1px dashed var(--line); border-radius: 6px; }
+@media (prefers-reduced-motion: reduce) { .todo-group.droppable { transition: none; } }
