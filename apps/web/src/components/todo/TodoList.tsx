@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
-import type { CommitmentView, TodoItem, TodoView, UpdateCommitment } from '@weftotum/schema'
+import { useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from 'react'
+import type { CommitmentView, TodoGroup, TodoItem, TodoView, UpdateCommitment } from '@weftotum/schema'
 import { assignGroupColors, groupColorVar } from '@weftotum/ui-core'
 import { api } from '../../api'
 import { Icon } from '../Icon'
@@ -8,6 +8,8 @@ import type { SourceFilter } from '../SourcesPanel'
 import { fmtWhen } from '../time'
 import { addDays, fmt, weekday } from '../zone'
 import { QuickDue } from './QuickDue'
+import { UndoToast } from './TodoActions'
+import { DROP_GROUPS, dueForGroup, pushDays } from './reschedule'
 
 export const VERB_LABEL: Record<TodoItem['verb'], string> = { read: 'Read', reply: 'Reply', do: 'Do', prepare: 'Prepare', attend: 'Attend', nudge: 'Nudge' }
 const GROUP_LABEL = { now: 'Now', today: 'Today', tomorrow: 'Tomorrow', week: 'This Week', upcoming: 'Upcoming', later: 'Later', waiting: 'Waiting' } as const
@@ -74,6 +76,11 @@ export function TodoList(p: {
   const [query, setQuery] = useState('')
   const [waitingOpen, setWaitingOpen] = useState(false)
   const [showDone, setShowDone] = useState(false)
+  // Drag a task onto a group to give it that group's due date
+  const [dragId, setDragId] = useState<string | null>(null)
+  const [overGroup, setOverGroup] = useState<TodoGroup | null>(null)
+  const [moved, setMoved] = useState<{ text: string; taskId: string; prev: string | null } | null>(null)
+  useEffect(() => { if (!moved) return; const t = setTimeout(() => setMoved(null), 6000); return () => clearTimeout(t) }, [moved])
   const [editId, setEditId] = useState<string | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const terms = query.trim() ? fold(query).split(/\s+/).filter(Boolean) : []
@@ -101,7 +108,45 @@ export function TodoList(p: {
     if (e.key === 'ArrowDown' || e.key === 'j') go(idx < 0 ? 0 : idx + 1)
     else if (e.key === 'ArrowUp' || e.key === 'k') go(idx < 0 ? 0 : idx - 1)
     else if (e.key === 'Enter' && idx >= 0) { e.preventDefault(); p.onSelect(visible[idx]!) }
+    // T: tomorrow · W: a week later (the keyboard way to drag)
+    else if ((e.key === 't' || e.key === 'w') && idx >= 0 && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      const task = movableTask(visible[idx]!)
+      if (!task) return
+      e.preventDefault()
+      void reschedule(task, e.key === 't' ? dueForGroup('tomorrow', task.dueAt) : pushDays(task.dueAt, 7), e.key === 't' ? 'Tomorrow' : 'a week later')
+    }
   }
+
+  /** Only your tasks move by date; meetings and threads don't */
+  function movableTask(i: TodoItem): CommitmentView | null {
+    const task = i.refs.taskId ? taskById.get(i.refs.taskId) : undefined
+    return task && (i.verb === 'do' || i.verb === 'prepare' || i.verb === 'nudge') ? task : null
+  }
+  async function reschedule(task: CommitmentView, dueAt: string | null, where: string) {
+    const prev = task.dueAt ?? null
+    if (dueAt === prev) return
+    await api.commitments.update(task.id, { dueAt })
+    setMoved({ taskId: task.id, prev, text: dueAt ? `Moved to ${where} · ${fmtWhen(dueAt)}` : 'Moved to Later · no date' })
+    p.onChanged()
+  }
+  async function undoMove() {
+    if (!moved) return
+    const m = moved
+    setMoved(null)
+    await api.commitments.update(m.taskId, { dueAt: m.prev })
+    p.onChanged()
+  }
+  const dropOn = (g: TodoGroup) => {
+    const item = visible.find((i) => i.id === dragId) ?? groups.flatMap((x) => x.items).find((i) => i.id === dragId)
+    const task = item ? movableTask(item) : null
+    setDragId(null); setOverGroup(null)
+    if (task) void reschedule(task, dueForGroup(g, task.dueAt), groupLabel(g as keyof typeof GROUP_LABEL))
+  }
+  const dropProps = (g: TodoGroup) => (DROP_GROUPS.includes(g) && dragId ? {
+    onDragOver: (e: DragEvent) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (overGroup !== g) setOverGroup(g) },
+    onDragLeave: (e: DragEvent) => { if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) setOverGroup((o) => (o === g ? null : o)) },
+    onDrop: (e: DragEvent) => { e.preventDefault(); dropOn(g) },
+  } : {})
 
   async function add(e: FormEvent) {
     e.preventDefault()
@@ -155,7 +200,8 @@ export function TodoList(p: {
         )}
 
         {groups.map((g) => {
-          if (g.items.length === 0) return null
+          // While dragging, every group you can drop on shows, even an empty one
+          if (g.items.length === 0 && !(dragId && DROP_GROUPS.includes(g.key))) return null
           if (g.key === 'waiting') {
             return (
               <div key={g.key} className="todo-group waiting">
@@ -167,13 +213,14 @@ export function TodoList(p: {
             )
           }
           return (
-            <div key={g.key} className={`todo-group ${g.key}`}>
+            <div key={g.key} className={`todo-group ${g.key}${dragId && DROP_GROUPS.includes(g.key) ? ' droppable' : ''}${overGroup === g.key ? ' drop-over' : ''}`} {...dropProps(g.key)}>
               {/* Today and Tomorrow carry their dates, so it's plain the list is current */}
               <h3 className="todo-head">{groupLabel(g.key)}{groupNote(g.key) && <span className="todo-date"> · {groupNote(g.key)}</span>} <span className="muted small">· {g.items.length}</span></h3>
-              <ul className="todo-rows">{g.items.map(row)}</ul>
+              {g.items.length > 0 ? <ul className="todo-rows">{g.items.map(row)}</ul> : <p className="drop-hint muted small">Drop here</p>}
             </div>
           )
         })}
+        {moved && <UndoToast text={moved.text} onUndo={() => void undoMove()} onClose={() => setMoved(null)} />}
 
         <div className="completed">
           <button className="section-toggle" aria-expanded={showDone} onClick={() => setShowDone(!showDone)}>
@@ -208,7 +255,10 @@ export function TodoList(p: {
     // Every task can be finished from its row, suggestions included (finishing one accepts it)
     const quick = i.verb === 'read' ? 'Done reading' : i.verb === 'reply' ? null : 'Done'
     return (
-      <li key={i.id} data-todo-id={i.id} className={`todo-row${selected ? ' selected' : ''}${i.suggested ? ' suggested' : ''}`}
+      <li key={i.id} data-todo-id={i.id} className={`todo-row${selected ? ' selected' : ''}${i.suggested ? ' suggested' : ''}${dragId === i.id ? ' dragging' : ''}${movableTask(i) ? ' movable' : ''}`}
+        draggable={!!movableTask(i)}
+        onDragStart={(e) => { e.dataTransfer.setData('text/plain', i.title); e.dataTransfer.effectAllowed = 'move'; setTimeout(() => setDragId(i.id), 0) /* changing the page during dragstart can cancel the drag in Chrome */ }}
+        onDragEnd={() => { setDragId(null); setOverGroup(null) }}
         style={{ ['--g' as string]: groupColorVar(slots.get(i.groupKey ?? 'none')) }}>
         <button className="todo-main as-text" aria-current={selected ? 'true' : undefined} onClick={() => p.onSelect(i)}>
           <span className={`verb-tag verb-${i.verb}`}>{VERB_LABEL[i.verb]}</span>

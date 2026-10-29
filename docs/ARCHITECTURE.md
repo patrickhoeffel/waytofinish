@@ -270,6 +270,24 @@ The earlier `/focus` prototype (the source ring, action lanes, squelch dials and
 - **AI scoring:** no model decides the uncertain cases, such as whether a thread needs a reply.
 - **More sources:** Slack, Teams and RSS.
 
+### Rescheduling by dragging
+
+Drag a Do, Prepare or Nudge row onto a group to give it that group's date. While a drag is in
+progress, every group you can drop on shows, even an empty one.
+
+| Drop on | New due date |
+| --- | --- |
+| Today | Today at the task's own time. If that's passed, 5 PM. If that's passed too, the next full hour |
+| Tomorrow | Tomorrow at the task's own time, or 5 PM if it has none |
+| This Week / Next Week | Friday of that week at 5 PM |
+| Upcoming | The Monday after the week group, 9 AM |
+| Later | No date |
+
+On the keyboard, **T** moves the selected task to tomorrow and **W** pushes it a week later, keeping
+its time. Every move shows a toast with Undo. Now and Waiting aren't drop targets, and meetings and
+threads don't move by date. Rescheduling a meeting means changing the calendar, and that needs
+Google Calendar's write permission. The rules are in `apps/web/src/components/todo/reschedule.ts`.
+
 ## Projects
 
 A project is a `project` node, and tasks join it with `part_of`. A task belongs to at most one project.
