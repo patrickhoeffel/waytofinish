@@ -10,6 +10,8 @@ import { BoardEditor, BoardSwitcher, StarterBoards, type STARTERS } from '../com
 import { TodoList, flatItems } from '../components/todo/TodoList'
 import { TodoActions, UndoToast, type TodoAction } from '../components/todo/TodoActions'
 import { laterOptions } from '../components/time'
+import { usePreferences } from '../components/preferences'
+import { SYNCED } from '../components/SyncButton'
 
 const remembered = <T extends string>(key: string, fallback: T, allowed: readonly T[]): T => {
   try { const v = localStorage.getItem(key) as T | null; return v && allowed.includes(v) ? v : fallback } catch { return fallback }
@@ -62,13 +64,16 @@ export function HomePage() {
   }, [board, version])
   useEffect(() => { api.taskboards.list().then((b) => { setBoards(b); setBoardsLoaded(true) }, () => setBoardsLoaded(true)) }, [version])
 
-  // Calendar meetings become tasks: sync on load and every ten minutes (no model calls involved)
+  const { prefs: { autoSync }, loaded: prefsLoaded } = usePreferences()
+  // The server syncs on its own (Settings › Preferences › Sync in the background): with it on, pick
+  // up calendar changes on load and show what came in every few minutes. The Sync button reloads too.
   useEffect(() => {
-    const run = () => api.calendar.sync().then(reload, () => {})
-    void run()
-    const t = setInterval(run, 10 * 60_000)
-    return () => clearInterval(t)
-  }, [reload])
+    window.addEventListener(SYNCED, reload)
+    if (!prefsLoaded || !autoSync) return () => window.removeEventListener(SYNCED, reload)
+    void api.calendar.sync().then(reload, () => {})
+    const t = setInterval(reload, 5 * 60_000)
+    return () => { clearInterval(t); window.removeEventListener(SYNCED, reload) }
+  }, [reload, autoSync, prefsLoaded])
 
   const items = flatItems(todo, filter)
   const selected = items.find((i) => i.id === selectedId) ?? null

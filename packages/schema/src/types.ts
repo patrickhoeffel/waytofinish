@@ -162,6 +162,30 @@ export const SyncResult = z.object({
 })
 export type SyncResult = z.infer<typeof SyncResult>
 
+/** One pass over all of your connected sources (the Sync button, and the timed sync) */
+export const SyncAllResult = z.object({
+  /** Connections synced (mail, chat and calendar accounts) */
+  connections: z.number().int(),
+  failed: z.number().int(),
+  /** New messages and events read */
+  fetched: z.number().int(),
+  /** Tasks proposed from them */
+  proposed: z.number().int(),
+  /** Accounts Google no longer accepts: they need "Sign in again" in Settings › Setup */
+  needsSignIn: z.array(z.string()),
+  errors: z.array(z.object({ account: z.string(), error: z.string() })),
+})
+export type SyncAllResult = z.infer<typeof SyncAllResult>
+
+/** When your sources last synced, for the Sync button */
+export const SyncStatus = z.object({
+  /** The oldest of your connections' last syncs: everything is at least this current */
+  lastSyncedAt: z.iso.datetime().nullable(),
+  connections: z.number().int(),
+  needsSignIn: z.array(z.string()),
+})
+export type SyncStatus = z.infer<typeof SyncStatus>
+
 export const AuthorizeResult = z.object({
   authorizationUrl: z.string().optional(),
   authorized: z.literal(true).optional(),
@@ -537,9 +561,11 @@ export const UserPreferences = z.object({
   chatMemory: z.boolean(),
   /** How strong accent colours are (group colours on the Focus ring and its lanes), independent of theme */
   colorStrength: z.enum(['subtle', 'vivid']),
+  /** Sync mail, chat and calendars every ten minutes in the background. Off: only the Sync button syncs. */
+  autoSync: z.boolean(),
 })
 export type UserPreferences = z.infer<typeof UserPreferences>
-export const DEFAULT_PREFERENCES: UserPreferences = { confirmDelete: true, agentProjects: true, chatMemory: true, colorStrength: 'subtle' }
+export const DEFAULT_PREFERENCES: UserPreferences = { confirmDelete: true, agentProjects: true, chatMemory: true, colorStrength: 'subtle', autoSync: true }
 /** A change to one or more preferences; unknown keys are rejected */
 export const UpdatePreferences = UserPreferences.partial().strict()
 export type UpdatePreferences = z.infer<typeof UpdatePreferences>

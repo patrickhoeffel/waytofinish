@@ -1,7 +1,7 @@
 import type { z } from 'zod'
 import {
   AddMcpServer, AdminUserView, AuditEventView, AuthorizeResult, CatalogEntry, CommitmentView, ConnectorHealth,
-  CreateCommitment, McpServerView, SetCredential, SetToolPolicy, SyncResult, UpdateCommitment, UserPreferences, type UpdatePreferences, MeView, MeUsage, AdminUsageView, InviteView, AccessCode, ChatThreadView, ChatMessageView, ChatMemoryView, type ChatEvent, ProjectView, type CreateProject, type UpdateProject, TodoView, type HandleTodo, TaskboardView, TaskboardOptions, type CreateTaskboard, type UpdateTaskboard, type TaskboardRules,
+  CreateCommitment, McpServerView, SetCredential, SetToolPolicy, SyncAllResult, SyncResult, SyncStatus, UpdateCommitment, UserPreferences, type UpdatePreferences, MeView, MeUsage, AdminUsageView, InviteView, AccessCode, ChatThreadView, ChatMessageView, ChatMemoryView, type ChatEvent, ProjectView, type CreateProject, type UpdateProject, TodoView, type HandleTodo, TaskboardView, TaskboardOptions, type CreateTaskboard, type UpdateTaskboard, type TaskboardRules,
   CalendarWindow, Conversation, DocumentView, DraftReply, FollowupsResult, MailSearchResult, MeetingMessages, MessageMeetings, SenderView, TagView, TriageRunResult, type Tier, SourceGroup, TargetGroup, TaskContext, type SourceGrouping,
 } from '@weftotum/schema'
 
@@ -183,6 +183,12 @@ export class ApiClient {
     sync: () => this.call(zod.object({ accounts: zod.array(zod.record(zod.string(), zod.unknown())) }), 'POST', '/api/calendar/sync'),
     events: (from: Date, to: Date) =>
       this.call(CalendarWindow, 'GET', `/api/calendar/events?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`),
+  }
+
+  /** The Sync button: every source at once */
+  sync = {
+    status: () => this.call(SyncStatus, 'GET', '/api/sync'),
+    now: () => this.call(SyncAllResult, 'POST', '/api/sync'),
   }
 
   /** Sender tiers, tags and message importance (backend: /api/triage) */

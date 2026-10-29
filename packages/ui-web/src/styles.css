@@ -426,6 +426,17 @@ body.resizing { cursor: col-resize; user-select: none; }
 }
 
 /* Account: avatar menu in the top bar */
+/* Sync now, in the top bar: an icon that turns while syncing; a short note says how it went */
+.sync-anchor { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.sync-btn { width: 32px; height: 32px; padding: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); background: transparent; border: 1px solid transparent; }
+.sync-btn:hover { color: var(--ink); border-color: var(--line); }
+.sync-btn.busy svg { animation: sync-turn 0.9s linear infinite; }
+.sync-btn.busy { color: var(--accent); }
+@keyframes sync-turn { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .sync-btn.busy svg { animation: none; } }
+.sync-note { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 32ch; }
+.sync-note.err, .sync-signin { color: var(--danger); font-size: 13px; white-space: nowrap; }
+@media (max-width: 480px) { .sync-note, .sync-signin { display: none; } }
 .avatar-anchor { position: relative; display: inline-flex; }
 .avatar { width: 32px; height: 32px; padding: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 12.5px; font-weight: 700; letter-spacing: 0.02em; background: var(--highlight); color: var(--ink); border: 1px solid var(--line); }
 .avatar:hover, .avatar[aria-expanded='true'] { border-color: var(--accent); }
