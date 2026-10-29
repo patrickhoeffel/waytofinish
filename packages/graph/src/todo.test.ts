@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { CommitmentView } from '@weftotum/schema'
 import { score, type MessageFacts } from './focus-lanes'
 import type { DraftExtra } from './focus'
-import { buildTodo, firstName, groupTodo, isHandled, type TodoSource } from './todo'
+import { buildTodo, firstName, groupTodo, isHandled, weekWindow, type TodoSource } from './todo'
 
 const NOW = new Date('2026-10-12T15:00:00Z') // 9 AM in Denver
 const TZ = 'America/Denver'
@@ -82,10 +82,10 @@ describe('to-do: threads', () => {
 })
 
 describe('to-do: tasks', () => {
-  it('Do is the commitment title as-is; overdue or due today is Today, else Later', () => {
+  it('Do is the commitment title as-is; overdue or due today is Today; dated later this week is the week group', () => {
     const items = build([task({ title: 'Send Carter the key', dueAt: hoursAgo(5) }), task({ title: 'Plan offsite', dueAt: inHours(72) }), task({ title: 'Call mom', dueAt: inHours(4) })])
     expect(items.find((i) => i.title === 'Send Carter the key')).toMatchObject({ verb: 'do', group: 'today' })
-    expect(items.find((i) => i.title === 'Plan offsite')!.group).toBe('later')
+    expect(items.find((i) => i.title === 'Plan offsite')!.group).toBe('week')
     expect(items.find((i) => i.title === 'Call mom')!.group).toBe('today')
   })
   it('suggested tasks show as Do with a Suggested chip, below accepted ones in the same group', () => {
@@ -150,12 +150,31 @@ describe('to-do: meetings', () => {
 })
 
 describe('to-do: order', () => {
-  it('groups are Now, Today, Tomorrow, Later, Waiting; within a group the most urgent first', () => {
-    const groups = groupTodo(build([task({ title: 'Later one', dueAt: inHours(90) }), task({ title: 'Tomorrow one', dueAt: inHours(26) }), task({ title: 'Soon', dueAt: inHours(2) }), task({ title: 'Sooner', dueAt: inHours(1) })]))
-    expect(groups.map((g) => g.key)).toEqual(['now', 'today', 'tomorrow', 'later', 'waiting'])
+  it('groups are Now, Today, Tomorrow, the week, Upcoming, Later, Waiting; within a group the most urgent first', () => {
+    const groups = groupTodo(build([task({ title: 'Later one', dueAt: inHours(9 * 24) }), task({ title: 'Tomorrow one', dueAt: inHours(26) }), task({ title: 'Soon', dueAt: inHours(2) }), task({ title: 'Sooner', dueAt: inHours(1) })]))
+    expect(groups.map((g) => g.key)).toEqual(['now', 'today', 'tomorrow', 'week', 'upcoming', 'later', 'waiting'])
     expect(groups.find((g) => g.key === 'tomorrow')!.items.map((i) => i.title)).toEqual(['Tomorrow one'])
-    expect(groups.find((g) => g.key === 'later')!.items.map((i) => i.title)).toEqual(['Later one'])
+    expect(groups.find((g) => g.key === 'upcoming')!.items.map((i) => i.title)).toEqual(['Later one'])
     expect(groups.find((g) => g.key === 'today')!.items.map((i) => i.title)).toEqual(['Sooner', 'Soon'])
+  })
+  it('the week group: Sun–Wed the rest of this week ("This Week"), Thu–Sat through next week ("Next Week")', () => {
+    // Oct 25 2026 is a Sunday
+    expect(weekWindow('2026-10-25')).toEqual({ label: 'This Week', end: '2026-10-31' })
+    expect(weekWindow('2026-10-28')).toEqual({ label: 'This Week', end: '2026-10-31' }) // Wednesday
+    expect(weekWindow('2026-10-29')).toEqual({ label: 'Next Week', end: '2026-11-07' }) // Thursday
+    expect(weekWindow('2026-10-31')).toEqual({ label: 'Next Week', end: '2026-11-07' }) // Saturday
+  })
+  it('dated items: Tomorrow, the week group, then Upcoming; Later holds only undated items', () => {
+    // NOW is Monday Oct 12, 9 AM Denver; the week group runs through Saturday Oct 17
+    const items = build([
+      task({ title: 'Tomorrow one', dueAt: inHours(26) }),
+      task({ title: 'Thursday one', dueAt: inHours(3 * 24 + 2) }),
+      task({ title: 'Saturday one', dueAt: inHours(5 * 24 + 2) }),
+      task({ title: 'Next week one', dueAt: inHours(8 * 24) }),
+      task({ title: 'Someday' }),
+    ])
+    const g = (t: string) => items.find((i) => i.title === t)!.group
+    expect([g('Tomorrow one'), g('Thursday one'), g('Saturday one'), g('Next week one'), g('Someday')]).toEqual(['tomorrow', 'week', 'week', 'upcoming', 'later'])
   })
   it('first names from display names and addresses', () => {
     expect(firstName('Carter Kaough')).toBe('Carter')

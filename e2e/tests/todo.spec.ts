@@ -186,3 +186,38 @@ test('a meeting’s prep and follow-ups can be finished and edited right where t
   await card.getByRole('button', { name: new RegExp(`^Done: ${prep.title}`) }).click()
   expect(JSON.parse((await done).postData() ?? '{}')).toMatchObject({ status: 'done' })
 })
+
+test('an undated task gets a due date in one click from its row, and leaves Later', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  const title = `Undated ${Date.now()}`
+  await page.getByLabel('New commitment').fill(title)
+  await page.getByRole('button', { name: 'Add' }).click()
+  const later = page.locator('.todo-group.later')
+  await expect(later.locator('.todo-row', { hasText: title })).toBeVisible()
+  await expect(page.locator('.todo-head', { hasText: 'Later' })).toContainText('no date')
+  await later.getByRole('button', { name: `Set a due date for ${title}` }).click()
+  const menu = page.getByRole('group', { name: `Due date for ${title}` })
+  // Before noon "COB today", after noon "COB tomorrow"; "COB Friday" always
+  await expect(menu.getByRole('button', { name: /^COB (today|tomorrow)/ })).toBeVisible()
+  await menu.getByRole('button', { name: /^COB Friday/ }).click()
+  await expect(later.locator('.todo-row', { hasText: title })).toHaveCount(0)
+  const row = page.locator('.todo-row', { hasText: title })
+  await expect(row).toContainText('5:00 PM')
+  // Dated tasks no longer offer the quick button
+  await expect(row.getByRole('button', { name: `Set a due date for ${title}` })).toHaveCount(0)
+})
+
+test('picking a date in the quick due menu saves it at 5 PM without a Save button', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  const title = `Pick a date ${Date.now()}`
+  await page.getByLabel('New commitment').fill(title)
+  await page.getByRole('button', { name: 'Add' }).click()
+  await page.locator('.todo-row', { hasText: title }).getByRole('button', { name: `Set a due date for ${title}` }).click()
+  const d = new Date(Date.now() + 20 * 86_400_000)
+  const ymd = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  await page.getByRole('group', { name: `Due date for ${title}` }).getByLabel('Pick a date', { exact: true }).fill(ymd)
+  const upcoming = page.locator('.todo-group.upcoming')
+  await expect(upcoming.locator('.todo-row', { hasText: title })).toContainText('5:00 PM')
+})

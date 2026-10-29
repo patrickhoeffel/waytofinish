@@ -40,7 +40,7 @@ describe('/api/todo', () => {
 
   it('verb-phrased items in groups, one per thread, no newsletters, yours only', async () => {
     const v = await view()
-    expect(v.groups.map((x) => x.key)).toEqual(['now', 'today', 'tomorrow', 'later', 'waiting'])
+    expect(v.groups.map((x) => x.key)).toEqual(['now', 'today', 'tomorrow', 'week', 'upcoming', 'later', 'waiting'])
     const all = items(v)
     expect(all.filter((i) => i.title.includes('send the deck'))).toHaveLength(1)
     expect(all.find((i) => i.id === `thread:${ask}`)).toMatchObject({ verb: 'reply', title: 'Reply to Dana: Can you send the deck?' })

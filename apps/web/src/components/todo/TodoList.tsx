@@ -6,10 +6,27 @@ import { Icon } from '../Icon'
 import { DeleteButton, TaskEditor } from '../TaskList'
 import type { SourceFilter } from '../SourcesPanel'
 import { fmtWhen } from '../time'
-import { fmt } from '../zone'
+import { addDays, fmt, weekday } from '../zone'
+import { QuickDue } from './QuickDue'
 
 export const VERB_LABEL: Record<TodoItem['verb'], string> = { read: 'Read', reply: 'Reply', do: 'Do', prepare: 'Prepare', attend: 'Attend', nudge: 'Nudge' }
-const GROUP_LABEL = { now: 'Now', today: 'Today', tomorrow: 'Tomorrow', later: 'Later', waiting: 'Waiting' } as const
+const GROUP_LABEL = { now: 'Now', today: 'Today', tomorrow: 'Tomorrow', week: 'This Week', upcoming: 'Upcoming', later: 'Later', waiting: 'Waiting' } as const
+/** Sunday to Wednesday the week group is the rest of this week; Thursday to Saturday it runs through next week */
+const weekGroup = (now = new Date()) => {
+  const wd = weekday(now)
+  const thisWeek = wd <= 3
+  return { label: thisWeek ? 'This Week' : 'Next Week', end: addDays(now, 6 - wd + (thisWeek ? 0 : 7)) }
+}
+const groupLabel = (key: keyof typeof GROUP_LABEL) => (key === 'week' ? weekGroup().label : GROUP_LABEL[key])
+/** Today and Tomorrow show their date; the week group shows when it ends; Later says it's undated */
+const groupNote = (key: keyof typeof GROUP_LABEL): string | null => {
+  const day = (d: Date) => fmt(d, { weekday: 'short', month: 'short', day: 'numeric' })
+  if (key === 'today') return day(new Date())
+  if (key === 'tomorrow') return day(addDays(new Date(), 1))
+  if (key === 'week') return `through ${day(weekGroup().end)}`
+  if (key === 'later') return 'no date'
+  return null
+}
 
 /** The rows in list order (Waiting last), the way ↑/↓ and auto-advance walk them */
 export const flatItems = (view: TodoView | null, filter: SourceFilter = null): TodoItem[] =>
@@ -152,7 +169,7 @@ export function TodoList(p: {
           return (
             <div key={g.key} className={`todo-group ${g.key}`}>
               {/* Today and Tomorrow carry their dates, so it's plain the list is current */}
-              <h3 className="todo-head">{GROUP_LABEL[g.key]}{(g.key === 'today' || g.key === 'tomorrow') && <span className="todo-date"> · {fmt(new Date(Date.now() + (g.key === 'tomorrow' ? 86_400_000 : 0)), { weekday: 'short', month: 'short', day: 'numeric' })}</span>} <span className="muted small">· {g.items.length}</span></h3>
+              <h3 className="todo-head">{groupLabel(g.key)}{groupNote(g.key) && <span className="todo-date"> · {groupNote(g.key)}</span>} <span className="muted small">· {g.items.length}</span></h3>
               <ul className="todo-rows">{g.items.map(row)}</ul>
             </div>
           )
@@ -202,6 +219,8 @@ export function TodoList(p: {
           </span>
         </button>
         <span className="todo-rail" aria-label={`Actions for ${i.title}`}>
+          {/* No due date yet: one click to give it one */}
+          {editable && !task!.dueAt && <QuickDue taskId={task!.id} title={task!.title} onSet={p.onChanged} />}
           {quick && <button className="icon ok" aria-label={`${quick}: ${i.title}`} title={quick} onClick={() => p.onQuickDone(i)}><Icon name="check" size={14} /></button>}
           {editable && <button className="icon" aria-label={`Edit ${task!.title}`} title="Edit" onClick={() => setEditId(i.id)}><Icon name="edit" size={14} /></button>}
           {task && i.verb !== 'attend' && <DeleteButton t={task} subtasks={0} onDelete={async () => { await api.commitments.remove(task.id); p.onChanged() }} />}
