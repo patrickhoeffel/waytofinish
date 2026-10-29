@@ -8,7 +8,18 @@ import { scoreMessage, span, type MessageFacts } from './focus-lanes'
  * notices and FYI mail are not tasks. Pure: built from the scored Focus drafts, no database access.
  */
 export type { TodoGroup, TodoItem, TodoVerb }
-export const TODO_GROUPS: TodoGroup[] = ['now', 'today', 'tomorrow', 'later', 'waiting']
+export const TODO_GROUPS: TodoGroup[] = ['now', 'today', 'tomorrow', 'week', 'upcoming', 'later', 'waiting']
+
+/**
+ * The week group after tomorrow. Sunday to Wednesday it's the rest of this week, through Saturday
+ * ("This Week"); Thursday to Saturday so little of the week is left that it runs through the end of
+ * next week ("Next Week"). Weeks run Sunday to Saturday. Dates are local YYYY-MM-DD.
+ */
+export function weekWindow(today: string): { label: 'This Week' | 'Next Week'; end: string } {
+  const wd = new Date(`${today}T12:00:00Z`).getUTCDay() // 0 = Sunday
+  const thisWeek = wd <= 3
+  return { label: thisWeek ? 'This Week' : 'Next Week', end: addDays(today, 6 - wd + (thisWeek ? 0 : 7)) }
+}
 
 export type TodoSource = Pick<FocusDraft, 'id' | 'type' | 'title' | 'at' | 'due' | 'lane' | 'importance' | 'urgency' | 'reasons' | 'refs' | 'queues'> & Pick<FocusDraft, 'facts' | 'extra'>
 
@@ -41,6 +52,7 @@ export function buildTodo(drafts: TodoSource[], o: { now: Date; tz: string }): T
   const t = o.now.getTime()
   const today = dayIn(o.tz, o.now)
   const tomorrow = addDays(today, 1)
+  const weekEnd = weekWindow(today).end
   const items: TodoItem[] = []
   const meetingKey = (d: TodoSource) => d.extra?.task?.meetingId ?? d.refs.meetingId ?? d.extra?.task?.id ?? d.id
   const attendWindow = (d: TodoSource) => {
@@ -118,7 +130,12 @@ export function buildTodo(drafts: TodoSource[], o: { now: Date; tz: string }): T
     }
     const verb: TodoVerb = task.kind === 'prep' ? 'prepare' : 'do'
     const dueDay = due ? dayIn(o.tz, due) : null
-    const group: TodoGroup = d.lane === 'now' && !suggested ? 'now' : overdue || dueDay === today ? 'today' : dueDay === tomorrow ? 'tomorrow' : 'later'
+    // No date: Later, always at the bottom. Dated: by day, then the week window, then Upcoming.
+    const group: TodoGroup = d.lane === 'now' && !suggested ? 'now'
+      : overdue || dueDay === today ? 'today'
+      : !dueDay ? 'later'
+      : dueDay === tomorrow ? 'tomorrow'
+      : dueDay <= weekEnd ? 'week' : 'upcoming'
     const why = d.reasons.filter((r) => r !== 'To do' && r !== 'Prep' && r !== 'Suggested' && r !== 'Follow-up' && r !== 'You owe this')
     if (task.meetingTitle && task.kind !== 'task') why.push(task.kind === 'prep' ? `For ${clip(task.meetingTitle, 30)}` : `After ${clip(task.meetingTitle, 30)}`)
     if (suggested) why.unshift('Suggested')

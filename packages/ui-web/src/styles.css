@@ -633,3 +633,11 @@ body.resizing { cursor: col-resize; user-select: none; }
 /* A meeting's prep and follow-ups: the full title, with the due time beneath it */
 .prep-row .message { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; min-width: 0; flex: 1; }
 .prep-row .message .truncate { white-space: normal; overflow: visible; }
+
+/* Quick due date for undated tasks: presets, or pick a date (saved on pick) */
+.quick-due { position: relative; }
+.quick-due-menu { right: 0; top: 30px; min-width: 230px; display: flex; flex-direction: column; gap: 4px; padding: 8px; z-index: 40; }
+.quick-due-menu > button { display: flex; flex-direction: column; align-items: flex-start; text-align: left; gap: 1px; }
+.quick-due-pick { display: flex; flex-direction: column; gap: 4px; border-top: 1px solid var(--line); padding-top: 6px; margin-top: 2px; }
+.quick-due-pick input[type='date'] { flex: 1; min-width: 0; }
+.quick-due-pick input[type='time'] { width: 96px; }

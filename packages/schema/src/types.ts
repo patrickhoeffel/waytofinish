@@ -780,7 +780,11 @@ export type FocusView = z.infer<typeof FocusView>
 /** What a task asks of you; the verb also says what "done" means */
 export const TodoVerb = z.enum(['read', 'reply', 'do', 'prepare', 'attend', 'nudge'])
 export type TodoVerb = z.infer<typeof TodoVerb>
-export const TodoGroup = z.enum(['now', 'today', 'tomorrow', 'later', 'waiting'])
+/**
+ * now · today · tomorrow · week (labelled "This Week" Sunday–Wednesday, "Next Week" Thursday–Saturday:
+ * after tomorrow through the end of that week) · upcoming (dated, further out) · later (no date) · waiting
+ */
+export const TodoGroup = z.enum(['now', 'today', 'tomorrow', 'week', 'upcoming', 'later', 'waiting'])
 export type TodoGroup = z.infer<typeof TodoGroup>
 /** One row of the to-do list: zero or one per thread, task or meeting */
 export const TodoItem = z.object({

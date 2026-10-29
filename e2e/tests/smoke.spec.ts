@@ -281,12 +281,12 @@ test('the filter narrows the to-do list to matching terms', async ({ page }) => 
   await expect(page.locator('.todo-row', { hasText: b })).toBeVisible()
 })
 
-test('the list is not tied to a day: tasks due next week are in Later', async ({ page }) => {
+test('the list is not tied to a day: a task due in a month is in Upcoming (Later is only undated)', async ({ page }) => {
   await page.goto('/')
   const title = `Board retreat booking ${Date.now()}`
-  await page.request.post('/api/commitments', { data: { title, priority: 0, dueAt: new Date(Date.now() + 8 * 86_400_000).toISOString() } })
+  await page.request.post('/api/commitments', { data: { title, priority: 0, dueAt: new Date(Date.now() + 30 * 86_400_000).toISOString() } })
   await page.reload()
-  await expect(page.locator('.todo-group.later .todo-row', { hasText: title })).toBeVisible()
+  await expect(page.locator('.todo-group.upcoming .todo-row', { hasText: title })).toBeVisible()
   await page.getByLabel('Filter to-do list').fill('retreat booking')
   await expect(page.locator('.todo-row', { hasText: title })).toBeVisible()
 })
