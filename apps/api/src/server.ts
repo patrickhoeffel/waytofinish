@@ -2,7 +2,7 @@ import { serve } from '@hono/node-server'
 import { createDb, dbConfigFromEnv } from '@weftotum/db'
 import { MemoryVault, PostgresVault, googleConfigFromEnv, loadRootEnv } from '@weftotum/mcp'
 import { createApp } from './app'
-import { setAiDb } from '@weftotum/agents'
+import { CommitmentExtractor, MeetingPrepAgent, setAiDb, syncEveryone } from '@weftotum/agents'
 import { mountWebApps } from './static'
 import { FirebaseVerifier, LocalVerifier } from './auth/verifier'
 import { planStartup } from './startup'
@@ -49,3 +49,29 @@ const port = Number(process.env.API_PORT ?? process.env.PORT ?? 4017)
 serve({ fetch: app.fetch, port, hostname: plan.host }, () =>
   console.log(`weftotum api (${config.mode}, ${plan.identity} identity${plan.identity === 'firebase' ? `, registration ${plan.accounts.registration}` : ''}) listening on ${plan.host}:${port}; google ${googleConfigFromEnv() ? 'configured' : 'not configured'}; anthropic ${process.env.ANTHROPIC_API_KEY ? 'key set' : 'no key'}`),
 )
+
+// The timed sync. In the cloud a scheduled Cloud Run Job does it (deploy/deploy.sh), so the server
+// never does; running locally, this server does it itself. Accounts with "Sync in the background"
+// off are skipped either way. SYNC_EVERY_MINUTES=0 turns the timer off.
+const everyMinutes = Number(process.env.SYNC_EVERY_MINUTES ?? (plan.identity === 'local' ? 10 : 0))
+if (everyMinutes > 0 && masterKey) {
+  let running = false
+  const tick = async () => {
+    if (running) return
+    running = true
+    try {
+      let extractor: CommitmentExtractor | undefined
+      try { extractor = new CommitmentExtractor() } catch { extractor = undefined }
+      let prepAgent: MeetingPrepAgent | undefined
+      try { prepAgent = new MeetingPrepAgent() } catch { prepAgent = undefined }
+      const r = await syncEveryone({ db, vault, extractor, prepAgent })
+      if (r.connections) console.log(`timed sync: ${r.connections} connections, ${r.fetched} new, ${r.proposed} proposed, ${r.failed} failed`)
+    } catch (err) {
+      console.error(`timed sync failed: ${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      running = false
+    }
+  }
+  setInterval(() => void tick(), everyMinutes * 60_000).unref()
+  console.log(`timed sync every ${everyMinutes} minutes`)
+}

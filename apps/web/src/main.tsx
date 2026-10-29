@@ -8,6 +8,7 @@ import { HomePage } from './pages/Home'
 import { zone } from './components/zone'
 import { AccountProvider, ZONE_CHANGED } from './components/account'
 import { AvatarMenu } from './components/AvatarMenu'
+import { SyncButton } from './components/SyncButton'
 import { api } from './api'
 import { SettingsPage } from './pages/Settings'
 import { PreferencesProvider } from './components/preferences'
@@ -46,6 +47,7 @@ function App() {
         <div className="app">
           <nav className="topbar">
             <h1 className="brand"><img className="brand-logo" src={`${import.meta.env.BASE_URL}logo.png`} alt="" width={30} height={26} /><span className="brand-name">{APP_NAME}</span></h1>
+            <SyncButton />
             <NavLink to="/" end>Tasks</NavLink>
             <NavLink to="/settings">Settings</NavLink>
             <AvatarMenu />

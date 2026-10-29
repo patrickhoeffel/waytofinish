@@ -105,7 +105,7 @@ de-duplicated when the same meeting sits on several calendars; declined and canc
 hidden, unanswered invites are dashed. Clicking an event shows time, place, people, the video link,
 and a link to Google Calendar. The strip collapses and remembers it.
 
-**Meetings.** Calendar sync (every ten minutes while the app is open, no model calls) stores each
+**Meetings.** Calendar sync (with the timed sync, below, or the Sync button; no model calls) stores each
 event from yesterday through two weeks out as an `event` node. Every timed event you have not declined
 becomes its own meeting task, linked `scheduled_as`; it moves when the meeting moves, is renamed with it
 unless you retitled it, is dropped if the meeting disappears, and moves to Completed when it ends.
@@ -518,6 +518,19 @@ origin, with SPA fallback and a path-traversal guard, and `/api` never falls thr
 HTML pages send `Cross-Origin-Opener-Policy: same-origin-allow-popups` so Firebase sign-in popups
 work. `apps/api/src/jobs/sync-all.ts` replaces the Temporal schedule for hosted testers. Cloud
 Scheduler runs it every ten minutes.
+
+**Syncing.** One pass (`syncServers` in `packages/agents/src/sync-all.ts`) syncs a set of
+connections a few at a time; a failure in one never stops the rest, and accounts Google refuses
+are reported by name as needing to sign in again. Three things run it:
+
+- **The Sync button** in the top bar (`POST /api/sync`): all of your mail, chat and calendar
+  accounts now. Hovering it says how current things are (`GET /api/sync`, the oldest last sync).
+- **The timed sync** (`syncEveryone`): in the cloud, the scheduled job above; running locally, the
+  API server itself on a timer (`SYNC_EVERY_MINUTES`, default 10, 0 for off). The server never
+  runs the timer in cloud mode, since several instances would sync the same accounts.
+- **Settings › Preferences › Sync in the background** (`autoSync`, on by default) is per person.
+  Off, the timed sync skips your accounts, the app stops syncing calendars on load, and only the
+  Sync button syncs.
 
 ## Cloud mode vs local mode
 

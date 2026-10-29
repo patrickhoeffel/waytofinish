@@ -634,3 +634,31 @@ test('Account: Delete account is a quiet button that opens in place, and Cancel 
   await expect(trigger).toBeVisible()
   expect(deletes).toEqual([])
 })
+
+test('the Sync button syncs every source and says how current things are; background sync can be turned off', async ({ page }) => {
+  await page.request.patch('/api/me/preferences', { data: { autoSync: true } })
+  let synced = 0
+  await page.route(/\/api\/sync$/, async (route) => {
+    if (route.request().method() === 'POST') { synced++; await route.fulfill({ json: { connections: 3, failed: 0, fetched: 4, proposed: 1, needsSignIn: [], errors: [] } }) }
+    else await route.fulfill({ json: { lastSyncedAt: new Date(Date.now() - 4 * 60_000).toISOString(), connections: 3, needsSignIn: ['pat@example.com'] } })
+  })
+  await page.goto('/')
+  const button = page.getByTestId('sync-now')
+  await expect(button).toHaveAttribute('title', /synced 4 min ago/)
+  await expect(page.getByRole('link', { name: '1 account needs sign-in' })).toBeVisible()
+  await button.click()
+  await expect(page.getByRole('status').filter({ hasText: '4 new' })).toBeVisible()
+  expect(synced).toBe(1)
+
+  try {
+    await page.goto('/settings')
+    const toggle = page.getByRole('switch', { name: /Sync in the background/ })
+    await expect(toggle).toBeChecked()
+    await toggle.uncheck()
+    await page.reload()
+    await expect(page.getByRole('switch', { name: /Sync in the background/ })).not.toBeChecked()
+    await expect(page.getByTestId('sync-now')).toHaveAttribute('title', /background sync is off/)
+  } finally {
+    await page.request.patch('/api/me/preferences', { data: { autoSync: true } })
+  }
+})

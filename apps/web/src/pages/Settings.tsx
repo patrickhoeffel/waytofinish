@@ -160,6 +160,17 @@ function PreferencesSection() {
         </label>
       </div>
 
+      <div className="card" role="group" aria-labelledby="settings-sync">
+        <h3 id="settings-sync">Syncing</h3>
+        <label className="pref">
+          <input type="checkbox" role="switch" checked={prefs.autoSync} disabled={!loaded} onChange={(e) => change({ autoSync: e.target.checked })} />
+          <span className="pref-text">
+            <span className="strong">Sync in the background</span>
+            <span className="muted small">Check mail, chat and calendars for anything new every ten minutes, even when the app is closed. When off, nothing syncs until you press the Sync button at the top.</span>
+          </span>
+        </label>
+      </div>
+
       <div className="card" role="group" aria-labelledby="settings-projects">
         <h3 id="settings-projects">Projects</h3>
         <label className="pref">

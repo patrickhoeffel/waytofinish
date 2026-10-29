@@ -1,6 +1,7 @@
 /** Small line icons for the disposition column. Decorative: buttons carry their own labels. */
 const paths: Record<string, string> = {
   check: 'M4 12.5l5 5L20 6.5',
+  sync: 'M20 11a8 8 0 0 0-14.3-4.9L4 8M4 4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16M20 20v-4h-4',
   send: 'M4 12l16-8-6 16-3-7zM11 13l9-9',
   stop: 'M7 7h10v10H7z',
   search: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.5 15.5L20 20',
