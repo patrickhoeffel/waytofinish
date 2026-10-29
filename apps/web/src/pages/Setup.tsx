@@ -204,6 +204,7 @@ function Server(p: { s: McpServerView; entry: CatalogEntry | undefined; busy: bo
   const remove = () => api.setup.removeServer(s.id).then(p.onChange)
   const setPolicy = (toolName: string, policy: ToolPolicy) => api.setup.setPolicy(s.id, { toolName, policy }).then(p.onChange)
   const canSync = s.status === 'connected' && (p.entry?.pollMinutes ?? 0) > 0
+  const signsIn = p.entry?.auth === 'google' || p.entry?.auth === 'oauth'
   return (
     <li className="card">
       <div className="row" style={{ flexWrap: 'wrap' }}>
@@ -216,7 +217,8 @@ function Server(p: { s: McpServerView; entry: CatalogEntry | undefined; busy: bo
         </div>
         <span className={`pill ${s.status === 'connected' ? 'ok' : s.status === 'error' ? 'err' : ''}`}>{s.status.replace('_', ' ')}</span>
         {canSync && <button className="primary" onClick={p.onSync} disabled={p.disabled}>{p.busy ? 'Syncing…' : 'Sync now'}</button>}
-        {s.status !== 'connected' && <button onClick={p.onAuthorize} disabled={p.disabled}>{p.entry?.auth === 'google' ? 'Sign in again' : 'Authorize'}</button>}
+        {/* Always offered for sign-in connections, so a sign-in that went wrong can be redone */}
+        {(s.status !== 'connected' || signsIn) && <button onClick={p.onAuthorize} disabled={p.disabled}>{p.entry?.auth === 'google' ? 'Sign in again' : s.status === 'connected' ? 'Authorize again' : 'Authorize'}</button>}
         <button onClick={test} disabled={p.disabled}>Test</button>
         <button onClick={remove} disabled={p.disabled}>Remove</button>
       </div>
