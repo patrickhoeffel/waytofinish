@@ -199,9 +199,21 @@ export function TodoList(p: {
           </div>
         )}
 
+        {/* While dragging, every place a task can go, floating over the list so nothing below moves */}
+        {dragId && (
+          <div className="drop-bar-anchor">
+            <div className="drop-bar" role="list" aria-label="Move to">
+              {DROP_GROUPS.map((key) => (
+                <div key={key} role="listitem" data-drop={key} className={`drop-target${overGroup === key ? ' drop-over' : ''}`} {...dropProps(key)}>
+                  {groupLabel(key as keyof typeof GROUP_LABEL)}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {groups.map((g) => {
-          // While dragging, every group you can drop on shows, even an empty one
-          if (g.items.length === 0 && !(dragId && DROP_GROUPS.includes(g.key))) return null
+          if (g.items.length === 0) return null
           if (g.key === 'waiting') {
             return (
               <div key={g.key} className="todo-group waiting">
@@ -216,7 +228,7 @@ export function TodoList(p: {
             <div key={g.key} className={`todo-group ${g.key}${dragId && DROP_GROUPS.includes(g.key) ? ' droppable' : ''}${overGroup === g.key ? ' drop-over' : ''}`} {...dropProps(g.key)}>
               {/* Today and Tomorrow carry their dates, so it's plain the list is current */}
               <h3 className="todo-head">{groupLabel(g.key)}{groupNote(g.key) && <span className="todo-date"> · {groupNote(g.key)}</span>} <span className="muted small">· {g.items.length}</span></h3>
-              {g.items.length > 0 ? <ul className="todo-rows">{g.items.map(row)}</ul> : <p className="drop-hint muted small">Drop here</p>}
+              <ul className="todo-rows">{g.items.map(row)}</ul>
             </div>
           )
         })}
@@ -253,13 +265,26 @@ export function TodoList(p: {
     const overdue = !!i.due && i.verb !== 'attend' && new Date(i.due).getTime() < Date.now()
     // The time line already says overdue; don't repeat it as a reason chip
     // Every task can be finished from its row, suggestions included (finishing one accepts it)
-    const quick = i.verb === 'read' ? 'Done reading' : i.verb === 'reply' ? null : 'Done'
+    const quick = i.verb === 'read' ? 'Done reading' : i.verb === 'reply' ? 'No reply needed' : 'Done'
+    const movable = !!movableTask(i)
     return (
-      <li key={i.id} data-todo-id={i.id} className={`todo-row${selected ? ' selected' : ''}${i.suggested ? ' suggested' : ''}${dragId === i.id ? ' dragging' : ''}${movableTask(i) ? ' movable' : ''}`}
-        draggable={!!movableTask(i)}
-        onDragStart={(e) => { e.dataTransfer.setData('text/plain', i.title); e.dataTransfer.effectAllowed = 'move'; setTimeout(() => setDragId(i.id), 0) /* changing the page during dragstart can cancel the drag in Chrome */ }}
-        onDragEnd={() => { setDragId(null); setOverGroup(null) }}
+      <li key={i.id} data-todo-id={i.id} className={`todo-row${selected ? ' selected' : ''}${i.suggested ? ' suggested' : ''}${dragId === i.id ? ' dragging' : ''}`}
         style={{ ['--g' as string]: groupColorVar(slots.get(i.groupKey ?? 'none')) }}>
+        {/* The grip is what drags (the row itself stays a plain click); rows that can't move keep the space */}
+        {movable
+          ? <span className="todo-grip" draggable title="Drag to another day (or press T or W)" aria-hidden="true" data-testid="todo-grip"
+              onDragStart={(e) => {
+                const li = e.currentTarget.closest('li')!
+                const r = li.getBoundingClientRect()
+                e.dataTransfer.setDragImage(li, e.clientX - r.left, e.clientY - r.top)
+                e.dataTransfer.setData('text/plain', i.title)
+                e.dataTransfer.effectAllowed = 'move'
+                setTimeout(() => setDragId(i.id), 0) /* changing the page during dragstart can cancel the drag in Chrome */
+              }}
+              onDragEnd={() => { setDragId(null); setOverGroup(null) }}>
+              <Icon name="grip" size={14} />
+            </span>
+          : <span className="todo-grip none" aria-hidden="true" />}
         <button className="todo-main as-text" aria-current={selected ? 'true' : undefined} onClick={() => p.onSelect(i)}>
           <span className={`verb-tag verb-${i.verb}`}>{VERB_LABEL[i.verb]}</span>
           <span className="todo-title">{i.title}</span>

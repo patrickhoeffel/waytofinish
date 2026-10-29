@@ -197,7 +197,7 @@ export function HomePage() {
             onClearFilter={() => setFilter(null)}
             selectedId={selectedId}
             onSelect={(i) => open(i)}
-            onQuickDone={(i) => void finish(i, i.verb === 'read' ? 'read' : 'done', i.verb === 'read' ? 'Marked read' : 'Done')}
+            onQuickDone={(i) => void finish(i, i.verb === 'read' ? 'read' : i.verb === 'reply' ? 'no_reply' : 'done', i.verb === 'read' ? 'Marked read' : i.verb === 'reply' ? 'No reply needed' : 'Done')}
             onAdd={addTask}
             onChanged={reload}
             error={todoError}

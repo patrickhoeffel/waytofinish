@@ -66,6 +66,16 @@ test('Done reading clears a Read item, moves to the next, and Undo brings it bac
   await expect(page.locator('.todo-row', { hasText: 'Read: September reports' })).toBeVisible()
 })
 
+test('a Reply row can be finished from the row: No reply needed', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await serveTodo(page, [thread(8, 'reply', 'Reply to Sue: meet'), thread(9, 'read', 'Read: Notes')])
+  await page.goto('/')
+  await page.getByRole('button', { name: 'No reply needed: Reply to Sue: meet' }).click()
+  await expect(page.locator('.todo-row', { hasText: 'Reply to Sue: meet' })).toHaveCount(0)
+  // Threads don't move by date: no grip
+  await expect(page.locator('.todo-row', { hasText: 'Read: Notes' }).getByTestId('todo-grip')).toHaveCount(0)
+})
+
 test('No reply needed, and the inbox reads finished when the last Read and Reply are done', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await serveTodo(page, [thread(4, 'reply', 'Reply to Dana: Q3 deck'), thread(5, 'read', 'Read: Board pack')])
@@ -228,18 +238,19 @@ test.describe('drag to reschedule', () => {
   }
 
   /**
-   * Drag with the browser's own drag events: dragstart on the row (drop zones appear), then dragover
-   * and drop on the group. Playwright's simulated mouse drag is unreliable with native drag and drop.
+   * Drag with the browser's own drag events: dragstart on the row's grip (the bar of places appears),
+   * then dragover and drop on a target. A real mouse drag is covered separately below.
    */
-  const drag = async (page: import('@playwright/test').Page, from: import('@playwright/test').Locator, toSelector: string) => {
+  const drag = async (page: import('@playwright/test').Page, from: import('@playwright/test').Locator, to: string | import('@playwright/test').Locator) => {
     const dt = await page.evaluateHandle(() => new DataTransfer())
-    await from.dispatchEvent('dragstart', { dataTransfer: dt })
-    const target = page.locator(toSelector)
+    const grip = from.getByTestId('todo-grip')
+    await grip.dispatchEvent('dragstart', { dataTransfer: dt })
+    const target = typeof to === 'string' ? page.locator(to) : to
     await target.waitFor()
     await target.dispatchEvent('dragenter', { dataTransfer: dt })
     await target.dispatchEvent('dragover', { dataTransfer: dt })
     await target.dispatchEvent('drop', { dataTransfer: dt })
-    await from.dispatchEvent('dragend', { dataTransfer: dt }).catch(() => {})
+    await grip.dispatchEvent('dragend', { dataTransfer: dt }).catch(() => {})
   }
 
   test('dragging a task onto a group gives it that group’s date, with Undo', async ({ page }) => {
@@ -256,7 +267,7 @@ test.describe('drag to reschedule', () => {
     const row = (t: string) => page.locator('.todo-row', { hasText: t })
 
     // A dated task to Tomorrow keeps its time of day
-    await drag(page, row(`Move me ${stamp}`), '.todo-group.tomorrow')
+    await drag(page, row(`Move me ${stamp}`), '.drop-target[data-drop=tomorrow]')
     await expect(page.locator('.todo-group.tomorrow .todo-row', { hasText: `Move me ${stamp}` })).toContainText('tomorrow 10:00 AM')
     const toast = page.getByRole('status').filter({ hasText: 'Moved to Tomorrow' })
     await expect(toast).toBeVisible()
@@ -265,11 +276,41 @@ test.describe('drag to reschedule', () => {
     await expect(page.locator('.todo-group.tomorrow .todo-row', { hasText: `Move me ${stamp}` })).toHaveCount(0)
 
     // An undated task onto the week group: 5 PM Friday of that window
-    await drag(page, row(`Undated ${stamp}`), '.todo-group.week')
+    await drag(page, row(`Undated ${stamp}`), '.drop-target[data-drop=week]')
     await expect(page.locator('.todo-group.week .todo-row', { hasText: `Undated ${stamp}` })).toContainText(/Fri.*5:00 PM/)
+    // Dropped on a group in the list itself: the one "Move me" is in
+    const its = page.locator('.todo-group', { has: row(`Move me ${stamp}`) })
+    await drag(page, row(`Undated ${stamp}`), its)
+    await expect(its.locator('.todo-row', { hasText: `Undated ${stamp}` })).toBeVisible()
     // And back to Later clears the date
-    await drag(page, row(`Undated ${stamp}`), '.todo-group.later')
+    await drag(page, row(`Undated ${stamp}`), '.drop-target[data-drop=later]')
     await expect(page.locator('.todo-group.later .todo-row', { hasText: `Undated ${stamp}` })).toBeVisible()
+  })
+
+  test('a real mouse drag by the grip works, and works again', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 1200 })
+    await page.goto('/')
+    const stamp = Date.now()
+    await add(page, `Mouse ${stamp}`)
+    await page.reload()
+    await page.getByLabel('Filter to-do list').fill(String(stamp))
+    const row = page.locator('.todo-row', { hasText: `Mouse ${stamp}` })
+    // Only movable rows have a grip
+    await expect(row.getByTestId('todo-grip')).toBeVisible()
+    for (const [to, group] of [['tomorrow', 'tomorrow'], ['later', 'later'], ['today', 'today']] as const) {
+      const grip = row.getByTestId('todo-grip')
+      const box = (await grip.boundingBox())!
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+      await page.mouse.down()
+      await page.mouse.move(box.x + 20, box.y + 20, { steps: 4 })
+      const target = page.locator(`.drop-target[data-drop=${to}]`)
+      await target.waitFor()
+      const t = (await target.boundingBox())!
+      await page.mouse.move(t.x + t.width / 2, t.y + t.height / 2, { steps: 6 })
+      await page.mouse.up()
+      await expect(page.locator(`.todo-group.${group} .todo-row`, { hasText: `Mouse ${stamp}` })).toBeVisible()
+      await expect(page.locator('.drop-bar')).toHaveCount(0)
+    }
   })
 
   test('T moves the selected task to tomorrow, W a week later', async ({ page }) => {

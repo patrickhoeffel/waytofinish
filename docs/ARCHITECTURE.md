@@ -272,8 +272,10 @@ The earlier `/focus` prototype (the source ring, action lanes, squelch dials and
 
 ### Rescheduling by dragging
 
-Drag a Do, Prepare or Nudge row onto a group to give it that group's date. While a drag is in
-progress, every group you can drop on shows, even an empty one.
+Drag a Do, Prepare or Nudge row by its grip (the dots on its left; the rest of the row stays a plain
+click) onto a group to give it that group's date. While a drag is in progress, a bar of every place
+it can go floats over the top of the list, so nothing in the list moves under the pointer. Rows that
+don't move by date (threads, meetings) keep the grip's space empty, so titles stay aligned.
 
 | Drop on | New due date |
 | --- | --- |
