@@ -6,9 +6,9 @@ import { Icon } from '../Icon'
 import { DeleteButton, TaskEditor } from '../TaskList'
 import type { SourceFilter } from '../SourcesPanel'
 import { fmtWhen } from '../time'
-import { addDays, fmt, weekday } from '../zone'
+import { addDays, fmt, sameDay, startOfDay, weekday } from '../zone'
 import { QuickDue } from './QuickDue'
-import { UndoToast } from './TodoActions'
+import { UndoToast, doneLabel } from './TodoActions'
 import { DROP_GROUPS, dueForGroup, pushDays } from './reschedule'
 
 export const VERB_LABEL: Record<TodoItem['verb'], string> = { read: 'Read', reply: 'Reply', do: 'Do', prepare: 'Prepare', attend: 'Attend', nudge: 'Nudge' }
@@ -155,8 +155,15 @@ export function TodoList(p: {
     try { await p.onAdd(title.trim()); setTitle('') } catch (err) { setAddError(err instanceof Error ? err.message : String(err)) }
   }
   const update = (id: string, patch: UpdateCommitment) => api.commitments.update(id, patch).then(p.onChanged)
-  const today = new Date().toDateString()
-  const completedToday = p.completed.filter((t) => t.completedAt && new Date(t.completedAt).toDateString() === today)
+  // The last week of finished things, newest first, by day: a mistaken Done is easy to find and undo
+  const weekAgo = startOfDay(addDays(new Date(), -6)).getTime()
+  const recent = p.completed
+    .filter((t) => t.completedAt && Date.parse(t.completedAt) >= weekAgo)
+    .sort((a, b) => Date.parse(b.completedAt!) - Date.parse(a.completedAt!))
+  const doneDay = (iso: string) => {
+    const d = new Date(iso), now = new Date()
+    return sameDay(d, now) ? 'Today' : sameDay(d, addDays(now, -1)) ? 'Yesterday' : fmt(d, { weekday: 'long', month: 'short', day: 'numeric' })
+  }
 
   return (
     <section className="panel center" aria-labelledby="todo-heading">
@@ -236,19 +243,20 @@ export function TodoList(p: {
 
         <div className="completed">
           <button className="section-toggle" aria-expanded={showDone} onClick={() => setShowDone(!showDone)}>
-            {showDone ? '▾' : '▸'} Completed today <span className="pill small">{completedToday.length}</span>
+            {showDone ? '▾' : '▸'} Recently completed <span className="pill small">{recent.length}</span>
           </button>
           {showDone && (
             <ul className="tasks done">
-              {completedToday.map((t) => (
+              {recent.map((t, n) => [
+                (n === 0 || doneDay(t.completedAt!) !== doneDay(recent[n - 1]!.completedAt!)) && <li key={`day-${t.id}`} className="done-day">{doneDay(t.completedAt!)}</li>,
                 <li key={t.id} data-task-id={t.id} className="task done">
                   <div className="task-main"><span className="title">{t.title}</span><span className="muted small">Completed {fmtWhen(t.completedAt)}</span></div>
                   <div className="rail">
                     <button className="icon" aria-label={`Uncomplete ${t.title}`} title="Uncomplete" onClick={() => void update(t.id, { status: 'open' })}><Icon name="undo" size={14} /></button>
                   </div>
-                </li>
-              ))}
-              {completedToday.length === 0 && <li className="muted small">Nothing completed yet today.</li>}
+                </li>,
+              ])}
+              {recent.length === 0 && <li className="muted small">Nothing completed in the last week.</li>}
             </ul>
           )}
         </div>
@@ -265,7 +273,7 @@ export function TodoList(p: {
     const overdue = !!i.due && i.verb !== 'attend' && new Date(i.due).getTime() < Date.now()
     // The time line already says overdue; don't repeat it as a reason chip
     // Every task can be finished from its row, suggestions included (finishing one accepts it)
-    const quick = i.verb === 'read' ? 'Done reading' : i.verb === 'reply' ? 'No reply needed' : 'Done'
+    const quick = doneLabel(i)
     const movable = !!movableTask(i)
     return (
       <li key={i.id} data-todo-id={i.id} className={`todo-row${selected ? ' selected' : ''}${i.suggested ? ' suggested' : ''}${dragId === i.id ? ' dragging' : ''}`}
@@ -296,7 +304,7 @@ export function TodoList(p: {
         <span className="todo-rail" aria-label={`Actions for ${i.title}`}>
           {/* No due date yet: one click to give it one */}
           {editable && !task!.dueAt && <QuickDue taskId={task!.id} title={task!.title} onSet={p.onChanged} />}
-          {quick && <button className="icon ok" aria-label={`${quick}: ${i.title}`} title={quick} onClick={() => p.onQuickDone(i)}><Icon name="check" size={14} /></button>}
+          {quick && <button className={`icon${quick === 'Not attending' ? '' : ' ok'}`} aria-label={`${quick}: ${i.title}`} title={quick} onClick={() => p.onQuickDone(i)}><Icon name={quick === 'Not attending' ? 'x' : 'check'} size={14} /></button>}
           {editable && <button className="icon" aria-label={`Edit ${task!.title}`} title="Edit" onClick={() => setEditId(i.id)}><Icon name="edit" size={14} /></button>}
           {task && i.verb !== 'attend' && <DeleteButton t={task} subtasks={0} onDelete={async () => { await api.commitments.remove(task.id); p.onChanged() }} />}
         </span>

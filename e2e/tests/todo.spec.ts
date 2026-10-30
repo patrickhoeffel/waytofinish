@@ -66,6 +66,21 @@ test('Done reading clears a Read item, moves to the next, and Undo brings it bac
   await expect(page.locator('.todo-row', { hasText: 'Read: September reports' })).toBeVisible()
 })
 
+test('a meeting that has not started is checked off as Not attending, one that has as Done', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const meeting = (n: number, title: string, startsInMin: number): Item => ({ ...thread(n, 'read', title), id: `meeting:${id(n)}`, verb: 'attend' as never, why: ['Today'],
+    at: new Date(Date.now() + startsInMin * 60_000).toISOString(), refs: {} })
+  await serveTodo(page, [meeting(20, 'Attend SPA review', 90), meeting(21, 'Attend standup', -10)])
+  await page.goto('/')
+  await expect(page.getByRole('button', { name: 'Done: Attend standup' })).toBeVisible()
+  await page.getByRole('button', { name: 'Not attending: Attend SPA review' }).click()
+  await expect(page.locator('.todo-row', { hasText: 'Attend SPA review' })).toHaveCount(0)
+  const toast = page.locator('.undo-toast')
+  await expect(toast).toContainText('Not attending')
+  await toast.getByRole('button', { name: 'Undo' }).click()
+  await expect(page.locator('.todo-row', { hasText: 'Attend SPA review' })).toBeVisible()
+})
+
 test('a Reply row can be finished from the row: No reply needed', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await serveTodo(page, [thread(8, 'reply', 'Reply to Sue: meet'), thread(9, 'read', 'Read: Notes')])
@@ -170,8 +185,10 @@ test('a meeting’s prep and follow-ups can be finished and edited right where t
   await page.goto('/')
   // Two real tasks: the meeting and its prep (the meeting context itself is mocked)
   const make = async (title: string) => (await (await page.request.post('/api/commitments', { data: { title, priority: 0 } })).json()) as { id: string; title: string }
-  const meeting = await make(`Founder Sync ${Date.now()}`)
-  const prep = await make(`Prep for Founder Sync ${Date.now()}`)
+  // One stamp, and a prep title that doesn't contain the meeting's, so each row is found exactly
+  const stamp = Date.now()
+  const meeting = await make(`Founder Sync ${stamp}`)
+  const prep = await make(`Bring the board deck ${stamp}`)
   const now = new Date()
   const iso = (min: number) => new Date(now.getTime() + min * 60_000).toISOString()
   const view = (t: { id: string; title: string }, o: Record<string, unknown> = {}) => ({ id: t.id, title: t.title, summary: null, status: 'open', dueAt: iso(60), startsAt: null, endsAt: null, isAllDay: false, priority: 0, updatedAt: iso(0), ...o })

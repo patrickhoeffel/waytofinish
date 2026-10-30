@@ -2,6 +2,15 @@ import type { ReactElement } from 'react'
 import type { TodoItem } from '@weftotum/schema'
 import { VERB_LABEL } from './TodoList'
 
+/**
+ * What finishing an item means. A meeting that hasn't started can't be "done": checking it off says
+ * you won't attend, so a stray click on next week's meeting reads as what it does.
+ */
+export function doneLabel(item: TodoItem, now = Date.now()): string {
+  if (item.verb === 'attend' && new Date(item.at).getTime() > now) return 'Not attending'
+  return item.verb === 'read' ? 'Done reading' : item.verb === 'reply' ? 'No reply needed' : 'Done'
+}
+
 export type TodoAction = 'read' | 'no_reply' | 'done' | 'later' | 'accept' | 'dismiss' | 'make_task' | 'draft_nudge' | 'join'
 
 /**
@@ -16,7 +25,7 @@ export function TodoActions({ item, busy, onAction }: { item: TodoItem; busy: bo
   if (item.suggested) buttons = [b('accept', 'Accept', true), b('dismiss', 'Dismiss')]
   else if (item.verb === 'read') buttons = [b('read', 'Done reading', true), b('make_task', 'Make a task')]
   else if (item.verb === 'reply') buttons = [b('no_reply', 'No reply needed')]
-  else if (item.verb === 'attend') buttons = [...(item.joinUrl ? [b('join', 'Join', true)] : []), b('done', 'Done', !item.joinUrl)]
+  else if (item.verb === 'attend') buttons = [...(item.joinUrl ? [b('join', 'Join', true)] : []), b('done', doneLabel(item), !item.joinUrl)]
   else if (item.verb === 'nudge') buttons = [b('draft_nudge', 'Draft a nudge', true), b('done', 'Done')]
   else buttons = [b('done', 'Done', true), b('later', 'Later')]
   return (

@@ -8,7 +8,7 @@ import { SourcesPanel, type SourceFilter } from '../components/SourcesPanel'
 import { Workspace, type Pomodoro, type WorkspaceMode } from '../components/Workspace'
 import { BoardEditor, BoardSwitcher, StarterBoards, type STARTERS } from '../components/boards/Boards'
 import { TodoList, flatItems } from '../components/todo/TodoList'
-import { TodoActions, UndoToast, type TodoAction } from '../components/todo/TodoActions'
+import { TodoActions, UndoToast, doneLabel, type TodoAction } from '../components/todo/TodoActions'
 import { laterOptions } from '../components/time'
 import { usePreferences } from '../components/preferences'
 import { SYNCED } from '../components/SyncButton'
@@ -123,7 +123,7 @@ export function HomePage() {
     switch (a) {
       case 'read': return finish(i, 'read', 'Marked read')
       case 'no_reply': return finish(i, 'no_reply', 'No reply needed')
-      case 'done': return finish(i, 'done', 'Done')
+      case 'done': return finish(i, 'done', doneLabel(i))
       case 'later':
         if (taskIdOf) { await api.commitments.update(taskIdOf, { dueAt: laterOptions()[1]!.iso }); setToast(null); reload() }
         return
@@ -197,7 +197,7 @@ export function HomePage() {
             onClearFilter={() => setFilter(null)}
             selectedId={selectedId}
             onSelect={(i) => open(i)}
-            onQuickDone={(i) => void finish(i, i.verb === 'read' ? 'read' : i.verb === 'reply' ? 'no_reply' : 'done', i.verb === 'read' ? 'Marked read' : i.verb === 'reply' ? 'No reply needed' : 'Done')}
+            onQuickDone={(i) => void finish(i, i.verb === 'read' ? 'read' : i.verb === 'reply' ? 'no_reply' : 'done', i.verb === 'read' ? 'Marked read' : doneLabel(i))}
             onAdd={addTask}
             onChanged={reload}
             error={todoError}
