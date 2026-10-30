@@ -53,3 +53,20 @@ describe('sync', () => {
     expect(await syncEveryone({ db, vault })).toMatchObject({ connections: 1, skippedUsers: 0 })
   })
 })
+
+describe('the deployment default for background sync', () => {
+  it('AUTO_SYNC_DEFAULT=off turns it off for anyone who has not chosen, and a choice still wins', async () => {
+    const { preferenceDefaultsFromEnv, resolvePreferences, setPreferenceDefaults } = await import('@weftotum/schema')
+    expect(preferenceDefaultsFromEnv({})).toEqual({})
+    expect(preferenceDefaultsFromEnv({ AUTO_SYNC_DEFAULT: 'off' })).toEqual({ autoSync: false })
+    try {
+      setPreferenceDefaults(preferenceDefaultsFromEnv({ AUTO_SYNC_DEFAULT: 'off' }))
+      expect(resolvePreferences(null).autoSync).toBe(false)
+      expect(resolvePreferences({ autoSync: true }).autoSync).toBe(true)
+      expect(resolvePreferences(null).confirmDelete).toBe(true)
+    } finally {
+      setPreferenceDefaults({})
+    }
+    expect(resolvePreferences(null).autoSync).toBe(true)
+  })
+})
