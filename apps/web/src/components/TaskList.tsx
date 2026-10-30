@@ -217,7 +217,7 @@ export function TaskList(p: {
       </header>
       <div className="panel-body" ref={listRef}>
         <form onSubmit={add} className="row add">
-          <input aria-label="New commitment" placeholder="What needs doing?" value={title} onChange={(e) => setTitle(e.target.value)} />
+          <input aria-label="New commitment" placeholder="What needs doing? Add “due by Friday 3pm” to set a date" value={title} onChange={(e) => setTitle(e.target.value)} />
           <button className="primary" type="submit">Add</button>
         </form>
         {error && <p className="muted alert" role="alert">{error}</p>}
