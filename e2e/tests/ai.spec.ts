@@ -10,6 +10,6 @@ test('Settings › AI lists the providers, offers the app’s AI, and catches a 
   await openai.getByRole('button', { name: 'Add key' }).click()
   await openai.getByLabel('OpenAI (GPT) API key').fill('sk-ant-api03-not-really-a-key')
   await openai.getByRole('button', { name: 'Save' }).click()
-  await expect(page.getByRole('alert')).toHaveText('That key looks like it’s from Anthropic (Claude), not OpenAI (GPT).')
+  await expect(page.getByRole('alert').filter({ hasText: 'That key' })).toHaveText('That key looks like it’s from Anthropic (Claude), not OpenAI (GPT).')
   await expect(openai.getByText('No key.')).toBeVisible()
 })
