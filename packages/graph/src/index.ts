@@ -29,6 +29,7 @@ import {
   type TargetGroup,
   type TaskContext,
   type UpdateCommitment,
+  extractDue,
 } from '@weftotum/schema'
 
 const OPEN: CommitmentStatus[] = ['proposed', 'open', 'in_progress', 'waiting']
@@ -183,6 +184,7 @@ export class Graph {
     input: CreateCommitment,
     origin: { by: 'user' } | { by: 'agent'; serverId: string | null; externalId: string; externalUrl?: string; raw?: unknown; props?: Record<string, unknown> },
   ): Promise<CommitmentView> {
+    if (origin.by === 'user') input = { ...input, ...(await this.dueFromTitle(input.title)) }
     return this.db.transaction(async (tx) => {
       const [node] = await tx
         .insert(nodes)
@@ -217,6 +219,7 @@ export class Graph {
   async updateCommitment(id: string, patch: UpdateCommitment): Promise<CommitmentView | null> {
     const existing = await this.getCommitment(id)
     if (!existing) return null
+    if (patch.title !== undefined) patch = { ...patch, ...(await this.dueFromTitle(patch.title)) }
     await this.db.transaction(async (tx) => {
       if (patch.title !== undefined || patch.summary !== undefined) {
         await tx
@@ -244,6 +247,16 @@ export class Graph {
     })
     if (patch.projectId !== undefined && !(await this.projects.setTaskProject(id, patch.projectId))) return null
     return this.getCommitment(id)
+  }
+
+  /**
+   * "Due by Friday 3pm" typed into a task's title becomes the task's due date, in the user's
+   * time zone, and leaves the title. It wins over a due date sent alongside: it was typed.
+   */
+  private async dueFromTitle(title: string): Promise<{ title: string; dueAt: string } | Record<string, never>> {
+    if (!/\b(due|deadline)\b/i.test(title)) return {}
+    const [u] = await this.db.select({ tz: users.timezone }).from(users).where(eq(users.id, this.userId)).limit(1)
+    return extractDue(title, { now: new Date(), tz: u?.tz || 'UTC' }) ?? {}
   }
 
   // ---- provenance & de-duplication ----
