@@ -2,6 +2,7 @@ import type { z } from 'zod'
 import {
   AddMcpServer, AdminUserView, AuditEventView, AuthorizeResult, CatalogEntry, CommitmentView, ConnectorHealth,
   CreateCommitment, McpServerView, SetCredential, SetToolPolicy, SyncAllResult, SyncResult, SyncStatus, UpdateCommitment, UserPreferences, type UpdatePreferences, MeView, MeUsage, AdminUsageView, InviteView, AccessCode, ChatThreadView, ChatMessageView, ChatMemoryView, type ChatEvent, ProjectView, type CreateProject, type UpdateProject, TodoView, type HandleTodo, TaskboardView, TaskboardOptions, type CreateTaskboard, type UpdateTaskboard, type TaskboardRules,
+  AiSettingsView, LlmKeyCheck, type LlmProviderId, type LlmTierModels,
   CalendarWindow, Conversation, DocumentView, DraftReply, FollowupsResult, MailSearchResult, MeetingMessages, MessageMeetings, SenderView, TagView, TriageRunResult, type Tier, SourceGroup, TargetGroup, TaskContext, type SourceGrouping,
 } from '@weftotum/schema'
 
@@ -43,6 +44,18 @@ export class ApiClient {
     setPreferences: (patch: UpdatePreferences) => this.call(UserPreferences, 'PATCH', '/api/me/preferences', patch),
     /** Your AI spend today and your daily allowance */
     usage: () => this.call(MeUsage, 'GET', '/api/me/usage'),
+  }
+
+  /** Settings › AI: the app's AI or your own key from Anthropic, OpenAI, Google or xAI */
+  ai = {
+    get: () => this.call(AiSettingsView, 'GET', '/api/ai'),
+    /** Which key the agents use (null = the app's AI), and the daily cap on your own key */
+    update: (patch: { active?: LlmProviderId | null; dailyLimitUsd?: number | null }) => this.call(AiSettingsView, 'PATCH', '/api/ai', patch),
+    /** Checks the key with its provider and keeps it; returns the models it can use */
+    saveKey: (provider: LlmProviderId, key: string) => this.call(AiSettingsView.extend({ models: zod.array(zod.string()) }), 'PUT', `/api/ai/keys/${provider}`, { key }),
+    checkKey: (provider: LlmProviderId) => this.call(LlmKeyCheck, 'POST', `/api/ai/keys/${provider}/check`),
+    setModels: (provider: LlmProviderId, models: LlmTierModels) => this.call(AiSettingsView, 'PATCH', `/api/ai/keys/${provider}`, models),
+    removeKey: (provider: LlmProviderId) => this.call(AiSettingsView, 'DELETE', `/api/ai/keys/${provider}`),
   }
 
   chat = {

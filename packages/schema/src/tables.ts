@@ -60,6 +60,10 @@ export const users = pgTable('users', {
   preferences: jsonb('preferences').notNull().default({}),
   /** This user's daily AI allowance in micro-dollars; null = the default for their role, 0 = AI off */
   aiDailyLimitMicros: bigint('ai_daily_limit_micros', { mode: 'number' }),
+  /** The provider of the user's own AI key the agents use; null = the app's AI (and its allowance) */
+  llmProvider: text('llm_provider').$type<'anthropic' | 'openai' | 'gemini' | 'xai'>(),
+  /** The user's own daily cap on spend through their own key, in micro-dollars; null = none */
+  llmDailyLimitMicros: bigint('llm_daily_limit_micros', { mode: 'number' }),
   ...timestamps,
 }, (t) => [
   uniqueIndex('users_email_idx').on(t.email),
@@ -340,8 +344,31 @@ export const aiUsage = pgTable('ai_usage', {
   cacheReadTokens: integer('cache_read_tokens').notNull().default(0),
   outputTokens: integer('output_tokens').notNull().default(0),
   costMicros: bigint('cost_micros', { mode: 'number' }).notNull(),
+  /** anthropic | openai | gemini | xai */
+  provider: text('provider').notNull().default('anthropic'),
+  /** Paid with the user's own key: shown to them, never counted against the app's allowances */
+  byok: boolean('byok').notNull().default(false),
   at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [index('ai_usage_user_at_idx').on(t.userId, t.at), index('ai_usage_at_idx').on(t.at)])
+
+/**
+ * A user's own API key for an AI provider, one per provider, AES-256-GCM sealed with
+ * CREDENTIAL_MASTER_KEY. Never returned by the API: only its last four characters. The models the
+ * agents use with it, by tier (fast, standard, best), when the user chose other than the defaults.
+ */
+export const llmKeys = pgTable('llm_keys', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  provider: text('provider').$type<'anthropic' | 'openai' | 'gemini' | 'xai'>().notNull(),
+  keySealed: text('key_sealed').notNull(),
+  last4: text('last4').notNull(),
+  /** { fast?, standard?, best? } model ids */
+  models: jsonb('models').notNull().default({}),
+  /** When the key last answered a check, and what it said when it failed */
+  checkedAt: timestamp('checked_at', { withTimezone: true }),
+  lastError: text('last_error'),
+  ...timestamps,
+}, (t) => [uniqueIndex('llm_keys_user_provider_idx').on(t.userId, t.provider)])
 
 // ---- Taskboards: lenses over the one graph (Filter and Focus) ----
 

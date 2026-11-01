@@ -27,8 +27,9 @@ test('Admin › Usage: totals, a daily chart, per-user rows with breakdowns, and
     users: [
       { id: '00000000-0000-4000-8000-000000000001', label: 's•••@example.com', role: 'user', todayUsd: 0.42, d7Usd: 1.42, d30Usd: 3.42, calls: 12, limitUsd: 1, limitOverrideUsd: null,
         byAgent: [{ name: 'prep', usd: 2, calls: 1 }, { name: 'chat', usd: 1.3, calls: 2 }, { name: 'extraction', usd: 0.12, calls: 9 }],
-        byModel: [{ name: 'claude-sonnet-5-5', usd: 2, calls: 1 }, { name: 'claude-opus-5-5', usd: 1.3, calls: 2 }, { name: 'claude-haiku-5-5', usd: 0.12, calls: 9 }] },
-      { id: '00000000-0000-4000-8000-000000000002', label: 'local user', role: 'superuser', todayUsd: 0.05, d7Usd: 0.05, d30Usd: 0.05, calls: 1, limitUsd: null, limitOverrideUsd: null, byAgent: [], byModel: [] },
+        byModel: [{ name: 'claude-sonnet-5-5', usd: 2, calls: 1 }, { name: 'claude-opus-5-5', usd: 1.3, calls: 2 }, { name: 'claude-haiku-5-5', usd: 0.12, calls: 9 }],
+        byProvider: [{ name: 'anthropic', usd: 3.42, calls: 12 }], ownKeyD30Usd: 0.75 },
+      { id: '00000000-0000-4000-8000-000000000002', label: 'local user', role: 'superuser', todayUsd: 0.05, d7Usd: 0.05, d30Usd: 0.05, calls: 1, limitUsd: null, limitOverrideUsd: null, byAgent: [], byModel: [], byProvider: [], ownKeyD30Usd: 0 },
     ],
   }
   const patches: unknown[] = []
@@ -52,6 +53,7 @@ test('Admin › Usage: totals, a daily chart, per-user rows with breakdowns, and
   await sam.getByRole('button', { name: /s•••@example\.com/ }).click()
   await expect(page.getByText('claude-sonnet-5-5')).toBeVisible()
   await expect(page.locator('.usage-breakdown').first()).toContainText('prep')
+  await expect(page.getByText('Also $0.75 in the last 30 days on their own AI key')).toBeVisible()
 
   // Inline limit: a value overrides, blank restores the default
   const limit = page.getByLabel('Daily AI limit for s•••@example.com')

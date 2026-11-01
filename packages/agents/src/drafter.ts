@@ -1,7 +1,5 @@
-import type Anthropic from '@anthropic-ai/sdk'
-import { createAnthropicClient, escapeItem } from './extractor'
-import { effortOf, fallbackOptions, modelFor } from './models'
-import { metered, withAgent } from './usage'
+import { escapeItem } from './extractor'
+import { Llm, type AnthropicClient } from './llm'
 
 /**
  * Drafts a reply for the user to review in the workspace. It never sends: the text lands in the
@@ -23,9 +21,9 @@ export type DraftInput = {
 }
 
 export class ReplyDrafter {
-  private readonly client: Pick<Anthropic, 'beta'>
-  constructor(private readonly o: { client?: Pick<Anthropic, 'beta'>; model?: string } = {}) {
-    this.client = metered(o.client ?? createAnthropicClient())
+  private readonly llm: Llm
+  constructor(private readonly o: { llm?: Llm; client?: AnthropicClient; model?: string } = {}) {
+    this.llm = o.llm ?? new Llm({ anthropic: o.client })
   }
 
   async draft(input: DraftInput): Promise<{ ok: true; text: string } | { ok: false; reason: 'refused' | 'empty' }> {
@@ -38,17 +36,14 @@ export class ReplyDrafter {
       input.task ? `Task: ${input.task.title}${input.task.summary ? `\n${input.task.summary}` : ''}` : null,
     ].filter(Boolean).join('\n')
 
-    const model = this.o.model ?? modelFor('draft')
-    const res = await withAgent('draft', () => this.client.beta.messages.create({
-      model,
-      max_tokens: 8000,
-      ...fallbackOptions(model),
-      output_config: { ...effortOf(model, 'draft') },
-      system: [{ type: 'text', text: DRAFT_SYSTEM, cache_control: { type: 'ephemeral' } }],
-      messages: [{ role: 'user', content: `${context}\n\n<conversation>\n${escapeItem(convo).replace(/<\/?conversation\b[^>]*>/gi, (m) => m.replace('<', '&lt;'))}\n</conversation>\n\nDraft my reply.` }],
-    }))
-    if (res.stop_reason === 'refusal') return { ok: false, reason: 'refused' }
-    const text = res.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('').trim()
+    const res = await this.llm.text('draft', {
+      model: this.o.model,
+      maxTokens: 8000,
+      system: { frozen: DRAFT_SYSTEM },
+      user: `${context}\n\n<conversation>\n${escapeItem(convo).replace(/<\/?conversation\b[^>]*>/gi, (m) => m.replace('<', '&lt;'))}\n</conversation>\n\nDraft my reply.`,
+    })
+    if (res.stop === 'refusal') return { ok: false, reason: 'refused' }
+    const text = res.text.trim()
     return text ? { ok: true, text } : { ok: false, reason: 'empty' }
   }
 }

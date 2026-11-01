@@ -1,13 +1,10 @@
-import type Anthropic from '@anthropic-ai/sdk'
-import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod'
 import { eq } from 'drizzle-orm'
 import { z } from 'zod'
 import type { Db } from '@weftotum/db'
 import { selfAddress, Triage, effectiveImportance, type UnclassifiedMessage } from '@weftotum/graph'
 import { mcpServers, users, type Tier, type TriageRunResult } from '@weftotum/schema'
-import { createAnthropicClient } from './extractor'
-import { effortOf, fallbackOptions, modelFor } from './models'
-import { AiBudgetExceeded, metered, runWithAi, withAgent } from './usage'
+import { Llm, type AnthropicClient } from './llm'
+import { AiStopped, AiUnavailable, runWithAi } from './usage'
 
 /**
  * Triage: decides which senders and messages matter, in three passes, cheapest first.
@@ -56,9 +53,14 @@ export const MAX_BATCH = 20
 export const MAX_NEW_TAGS = 2
 
 export class TriageModel {
-  private readonly client: Pick<Anthropic, 'beta'>
-  constructor(private readonly o: { client?: Pick<Anthropic, 'beta'>; model?: string } = {}) {
-    this.client = metered(o.client ?? createAnthropicClient())
+  private readonly llm: Llm
+  constructor(private readonly o: { llm?: Llm; client?: AnthropicClient; model?: string } = {}) {
+    this.llm = o.llm ?? new Llm({ anthropic: o.client })
+  }
+
+  /** Is there a key to classify with, for the user in the current context (theirs or the app's)? */
+  async available(): Promise<boolean> {
+    try { await this.llm.route('triage', this.o.model); return true } catch (err) { if (err instanceof AiUnavailable) return false; throw err }
   }
 
   async classify(items: ModelItem[], ctx: { knownTags: { name: string; description: string | null }[]; timezone: string }): Promise<{ ok: true; result: Classification } | { ok: false; reason: string }> {
@@ -66,26 +68,27 @@ export class TriageModel {
     const body = items
       .map((i) => [`#${i.index} · ${i.source}${i.channel ? ` · ${i.channel}` : ''} · ${i.when}`, `From: ${i.from ?? 'unknown'}`, `Subject: ${i.subject}`, `Excerpt: ${i.excerpt}`].join('\n'))
       .join('\n\n')
-    const model = this.o.model ?? modelFor('triage')
-    const res = await withAgent('triage', () => this.client.beta.messages.parse({
-      model,
-      max_tokens: 16000,
-      ...fallbackOptions(model),
-      output_config: { ...effortOf(model, 'triage'), format: betaZodOutputFormat(Classification) },
-      system: [{ type: 'text', text: TRIAGE_SYSTEM, cache_control: { type: 'ephemeral' } }],
-      messages: [{ role: 'user', content: `Time zone: ${ctx.timezone}\nKnown tags (name: what belongs there):\n${ctx.knownTags.map((t) => `- ${t.name}${t.description ? `: ${t.description.replace(/\s+/g, ' ')}` : ''}`).join('\n')}\n\n<items>\n${escapeItems(body)}\n</items>` }],
-    }))
-    if (res.stop_reason === 'refusal') return { ok: false, reason: 'refused' }
-    if (res.stop_reason === 'max_tokens') return { ok: false, reason: 'truncated' }
-    if (!res.parsed_output) return { ok: false, reason: 'unparseable' }
-    return { ok: true, result: res.parsed_output }
+    const res = await this.llm.structured('triage', {
+      model: this.o.model,
+      maxTokens: 16000,
+      system: { frozen: TRIAGE_SYSTEM },
+      user: `Time zone: ${ctx.timezone}\nKnown tags (name: what belongs there):\n${ctx.knownTags.map((t) => `- ${t.name}${t.description ? `: ${t.description.replace(/\s+/g, ' ')}` : ''}`).join('\n')}\n\n<items>\n${escapeItems(body)}\n</items>`,
+      schema: Classification,
+      schemaName: 'triage',
+    })
+    if (res.stop === 'refusal') return { ok: false, reason: 'refused' }
+    if (res.stop === 'max_tokens') return { ok: false, reason: 'truncated' }
+    if (!res.data) return { ok: false, reason: 'unparseable' }
+    return { ok: true, result: res.data }
   }
 }
 
-/** Builds the model client only when Anthropic credentials are configured. */
-export function defaultTriageModel(env: Record<string, string | undefined> = process.env): TriageModel | null {
-  if (!env.ANTHROPIC_API_KEY && !env.ANTHROPIC_AUTH_TOKEN) return null
-  try { return new TriageModel() } catch { return null }
+/**
+ * The model pass. With no AI key anywhere (the app has none and the user added none) calls stop
+ * with AiUnavailable, and the rules and history passes still settle what they can.
+ */
+export function defaultTriageModel(): TriageModel {
+  return new TriageModel()
 }
 
 // ---------------- the three passes ----------------
@@ -102,7 +105,7 @@ type Plan = {
 }
 
 export class TriageClassifier {
-  constructor(private readonly o: { model?: Pick<TriageModel, 'classify'> | null } = {}) {}
+  constructor(private readonly o: { model?: (Pick<TriageModel, 'classify'> & Partial<Pick<TriageModel, 'available'>>) | null } = {}) {}
 
   /** Classifies unclassified messages (or the given ids). Model calls only for what rules and history leave open. */
   run(db: Db, userId: string, opts: { limit?: number; ids?: string[] } = {}): Promise<TriageRunResult> {
@@ -110,6 +113,8 @@ export class TriageClassifier {
   }
 
   private async runInner(db: Db, userId: string, opts: { limit?: number; ids?: string[] }): Promise<TriageRunResult> {
+    // No key for this user (theirs or the app's): the rules and history passes are all there is
+    const model = this.o.model && (this.o.model.available ? await this.o.model.available() : true) ? this.o.model : null
     const triage = new Triage(db, userId)
     await triage.ensureDefaultTags()
     const result: TriageRunResult = { classified: 0, byRule: 0, byHistory: 0, byModel: 0, sendersTiered: 0, tagsCreated: 0, errors: [] }
@@ -172,7 +177,7 @@ export class TriageClassifier {
         p.settledBy = s.tierSource === 'history' ? 'history' : 'rule'
         p.reason = s.tierSource === 'user' ? `You marked this sender ${s.tier}` : s.tierReason ?? `Sender is ${s.tier}`
       }
-      if (p.settledBy && ownTags && this.o.model && s?.tier !== 'ignore' && p.content !== 'ignore') {
+      if (p.settledBy && ownTags && model && s?.tier !== 'ignore' && p.content !== 'ignore') {
         p.lock = { by: p.settledBy, tier: s?.tier ?? null }
         toModel.push(p)
       } else if (p.settledBy) await this.apply(triage, p, s?.tier ?? null, p.settledBy, result)
@@ -181,7 +186,7 @@ export class TriageClassifier {
 
     // Without a model (no credentials), rules are all there is: settle the rest on rule tags and the
     // sender's tier, defaulting to "sometimes"
-    if (toModel.length && !this.o.model) {
+    if (toModel.length && !model) {
       for (const p of toModel.filter((x) => !x.lock)) {
         const s = p.msg.senderId ? await triage.sender(p.msg.senderId) : null
         p.reason = p.reason ?? 'No model configured; filed by rules'
@@ -189,12 +194,12 @@ export class TriageClassifier {
       }
     }
 
-    if (toModel.length && this.o.model) {
+    if (toModel.length && model) {
       const knownTags = tagList.map((t) => ({ name: t.name, description: t.description ?? null }))
       for (let i = 0; i < toModel.length; i += MAX_BATCH) {
         const batch = toModel.slice(i, i + MAX_BATCH)
         try {
-          const r = await this.o.model.classify(
+          const r = await model.classify(
             batch.map((p, j) => ({ index: j, source: p.msg.source, from: p.msg.from, subject: p.msg.title, excerpt: p.msg.snippet.slice(0, 600), when: p.msg.observedAt, channel: p.msg.conversation })),
             { knownTags, timezone: tz },
           )
@@ -222,7 +227,7 @@ export class TriageClassifier {
           }
         } catch (err) {
           // A failed tag-only pass still records what the rules settled
-          if (err instanceof AiBudgetExceeded) {
+          if (err instanceof AiStopped) {
             // Out of AI allowance: settle what the rules already settled, leave the rest unclassified
             // for a later run (after midnight UTC)
             for (const p of toModel.slice(i).filter((x) => x.lock)) await this.apply(triage, p, p.lock!.tier, p.lock!.by, result)

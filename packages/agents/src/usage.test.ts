@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { createDb, type Db } from '@weftotum/db'
@@ -5,7 +6,8 @@ import { Graph } from '@weftotum/graph'
 import { aiUsage, chatMessages, chatThreads, users, type ChatEvent } from '@weftotum/schema'
 import { costMicros, HAIKU_LONG_PROMPT, tokensOf } from './pricing'
 import { effortOf, fallbackOptions, modelFor, ROLE_DEFAULTS, thinkingOff } from './models'
-import { AiBudgetExceeded, assertAiBudget, limitsFromEnv, metered, nextUtcMidnight, runWithAi, setAiDb, userAllowance, withAgent } from './usage'
+import { AiBudgetExceeded, assertAiBudget, limitsFromEnv, nextUtcMidnight, runWithAi, setAiDb, userAllowance } from './usage'
+import { Llm } from './llm'
 import { CommitmentExtractor } from './extractor'
 import { ChatAgent } from './chat'
 import { ingestItem } from './index'
@@ -106,43 +108,41 @@ describe('metering and limits', () => {
   })
   afterEach(() => { setAiDb(null); process.env = { ...env } })
 
-  it('records each call with the user and agent from the context, for create, parse and stream', async () => {
-    const { client } = stub({ input_tokens: 1000, output_tokens: 100 })
-    const c = metered(client)
+  const ask = { maxTokens: 10, system: { frozen: 'x' }, user: 'hi' }
+  const schema = z.object({ commitments: z.array(z.string()) })
+
+  it('records each call with the user, the agent and the provider, for text, structured output and chat', async () => {
+    const llm = new Llm({ anthropic: stub({ input_tokens: 1000, output_tokens: 100 }).client })
     await runWithAi({ db, userId }, async () => {
-      await withAgent('draft', () => c.beta.messages.create({ model: 'claude-opus-5-5', max_tokens: 10, messages: [] }))
-      await withAgent('triage', () => c.beta.messages.parse({ model: 'claude-haiku-5-5', max_tokens: 10, messages: [] }))
-      const s = withAgent('chat', () => c.beta.messages.stream({ model: 'claude-opus-5-5', max_tokens: 10, messages: [] }))
-      await s.finalMessage()
-      await s.finalMessage() // recorded once, however often it is awaited
+      await llm.text('draft', ask)
+      await llm.structured('triage', { ...ask, schema, schemaName: 's' })
+      await llm.chat('chat', { maxTokens: 10, system: { frozen: 'x' }, tools: [], messages: [{ role: 'user', text: 'hi' }], onText: () => {} })
     })
     const r = await rows()
-    expect(r.map((x) => [x.agent, x.model, x.userId === userId])).toEqual([
-      ['draft', 'claude-opus-5-5', true], ['triage', 'claude-haiku-5-5', true], ['chat', 'claude-opus-5-5', true],
+    expect(r.map((x) => [x.agent, x.model, x.provider, x.byok, x.userId === userId])).toEqual([
+      ['draft', 'claude-opus-5-5', 'anthropic', false, true], ['triage', 'claude-haiku-5-5', 'anthropic', false, true], ['chat', 'claude-opus-5-5', 'anthropic', false, true],
     ])
     expect(r[0]).toMatchObject({ inputTokens: 1000, outputTokens: 100, costMicros: 1000 * 4 + 100 * 20 })
     expect(r[1]!.costMicros).toBe(Math.round(1000 * 0.1 + 100 * 0.5))
-    // Wrapping twice does not double-count
-    expect(metered(c)).toBe(c)
   })
 
   it('records calls outside any user as unattributed, and never lets a recording failure break the call', async () => {
     setAiDb(db)
-    const c = metered(stub().client)
-    await c.beta.messages.create({ model: 'claude-opus-5-5', max_tokens: 10, messages: [] })
-    expect((await rows())[0]).toMatchObject({ userId: null, agent: 'unknown' })
+    const llm = new Llm({ anthropic: stub().client })
+    await llm.text('draft', ask)
+    expect((await rows())[0]).toMatchObject({ userId: null, agent: 'draft' })
     // A context whose database fails: the reply still comes back
     const broken = { insert: () => { throw new Error('db down') }, select: () => { throw new Error('db down') } } as unknown as Db
-    const res = await runWithAi({ db: broken }, () => metered(stub().client).beta.messages.stream({ model: 'claude-opus-5-5', max_tokens: 1, messages: [] }).finalMessage())
-    expect(res.stop_reason).toBe('end_turn')
+    const res = await runWithAi({ db: broken }, () => llm.chat('chat', { maxTokens: 1, system: { frozen: 'x' }, tools: [], messages: [{ role: 'user', text: 'hi' }], onText: () => {} }))
+    expect(res.stop).toBe('end')
   })
 
   it('refuses calls once the user has spent their allowance today; superusers are unlimited by default', async () => {
     process.env.AI_DAILY_LIMIT_USD = '0.01' // 10,000 micro-dollars
     await db.insert(aiUsage).values({ userId, agent: 'chat', model: 'claude-opus-5-5', costMicros: 10_000 })
     await expect(runWithAi({ db, userId }, () => assertAiBudget())).rejects.toBeInstanceOf(AiBudgetExceeded)
-    const c = metered(stub().client)
-    const err = await runWithAi({ db, userId }, () => c.beta.messages.parse({ model: 'claude-haiku-5-5', max_tokens: 1, messages: [] })).catch((e: unknown) => e)
+    const llm = new Llm({ anthropic: stub().client })
+    const err = await runWithAi({ db, userId }, () => llm.structured('triage', { ...ask, schema, schemaName: 's' })).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(AiBudgetExceeded)
     expect(err).toMatchObject({ code: 'ai_limit', scope: 'user', limitUsd: 0.01, resetsAt: nextUtcMidnight().toISOString() })
     // Yesterday's spend does not count

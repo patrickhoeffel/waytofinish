@@ -57,6 +57,13 @@
       "when": 1791859479574,
       "tag": "0007_old_miracleman",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1793495112121,
+      "tag": "0008_llm_providers",
+      "breakpoints": true
     }
   ]
 }

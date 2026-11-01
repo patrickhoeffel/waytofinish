@@ -1,6 +1,6 @@
 import { createDb, dbConfigFromEnv } from '@weftotum/db'
-import { PostgresVault, loadRootEnv } from '@weftotum/mcp'
-import { CommitmentExtractor, MeetingPrepAgent, setAiDb, syncEveryone } from '@weftotum/agents'
+import { PostgresVault, loadRootEnv, masterKeyFromEnv } from '@weftotum/mcp'
+import { CommitmentExtractor, MeetingPrepAgent, setAiDb, setLlmKeyMaster, syncEveryone } from '@weftotum/agents'
 import { preferenceDefaultsFromEnv, setPreferenceDefaults } from '@weftotum/schema'
 
 /**
@@ -22,6 +22,8 @@ const key = process.env.CREDENTIAL_MASTER_KEY
 if (!key) throw new Error('CREDENTIAL_MASTER_KEY is required: connections cannot be read without it')
 const vault = new PostgresVault(db, key)
 setAiDb(db)
+// Users who chose their own AI key sync on it
+setLlmKeyMaster(masterKeyFromEnv())
 const extractor = new CommitmentExtractor()
 let prepAgent: MeetingPrepAgent | undefined
 try { prepAgent = new MeetingPrepAgent() } catch { prepAgent = undefined }

@@ -15,6 +15,7 @@ import { taskboardRoutes } from './routes/taskboards'
 import { todoRoutes } from './routes/todo'
 import { meRoutes } from './routes/me'
 import { chatRoutes } from './routes/chat'
+import { aiRoutes } from './routes/ai'
 import { syncRoutes } from './routes/sync'
 import { makeDeps, type BaseDeps } from './deps'
 import { runWithAi } from '@weftotum/agents'
@@ -53,6 +54,7 @@ export function createApp(base: BaseDeps, opts: { corsOrigins?: string[] } = {})
   authed.route('/taskboards', taskboardRoutes(deps))
   authed.route('/chat', chatRoutes(deps))
   authed.route('/sync', syncRoutes(deps))
+  authed.route('/ai', aiRoutes(deps))
   authed.route('/admin', adminRoutes(deps))
   app.route('/api', authed)
   return app

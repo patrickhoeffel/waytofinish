@@ -27,6 +27,8 @@ export const ROLE_DEFAULTS: Record<AiRole, { model: string; effort: Effort }> = 
   chat: { model: 'claude-opus-5-5', effort: 'medium' },
 }
 
+export const AI_ROLES = Object.keys(ROLE_DEFAULTS) as AiRole[]
+
 const ENV: Record<AiRole, string> = {
   triage: 'MODEL_TRIAGE', moderation: 'MODEL_MODERATION', extraction: 'MODEL_EXTRACTION', prep: 'MODEL_PREP',
   followups: 'MODEL_FOLLOWUPS', draft: 'MODEL_DRAFT', chat: 'MODEL_CHAT',

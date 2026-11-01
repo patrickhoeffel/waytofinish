@@ -718,6 +718,48 @@ export const MeUsage = z.object({
 })
 export type MeUsage = z.infer<typeof MeUsage>
 
+// ---- AI providers: the app's AI or the user's own key (Settings › AI) ----
+
+export const LlmProviderId = z.enum(['anthropic', 'openai', 'gemini', 'xai'])
+export type LlmProviderId = z.infer<typeof LlmProviderId>
+const ModelId = z.string().trim().min(1).max(100).regex(/^[\w.:/-]+$/, 'not a model id')
+/** The models used with a key, by tier: fast (triage, moderation), standard (extraction, prep), best (drafts, chat) */
+export const LlmTierModels = z.object({ fast: ModelId.optional(), standard: ModelId.optional(), best: ModelId.optional() })
+export type LlmTierModels = z.infer<typeof LlmTierModels>
+
+export const AiSettingsView = z.object({
+  /** The provider of the user's own key in use; null = the app's AI */
+  active: LlmProviderId.nullable(),
+  /** Whether the server can keep keys (it needs CREDENTIAL_MASTER_KEY) */
+  canStoreKeys: z.boolean(),
+  /** The app's AI: whether it is set up, and the user's allowance on it today */
+  app: z.object({ available: z.boolean(), todayUsd: z.number(), limitUsd: z.number().nullable() }),
+  /** Spend on the user's own keys: today and the last 30 days, and the cap they set (null = none) */
+  own: z.object({ todayUsd: z.number(), d30Usd: z.number(), limitUsd: z.number().nullable() }),
+  providers: z.array(z.object({
+    id: LlmProviderId,
+    label: z.string(),
+    keysUrl: z.string(),
+    defaults: z.object({ fast: z.string(), standard: z.string(), best: z.string() }),
+    /** The saved key (last four characters only), or null */
+    key: z.object({ last4: z.string(), models: LlmTierModels, checkedAt: z.string().nullable(), lastError: z.string().nullable() }).nullable(),
+  })),
+  resetsAt: z.string(),
+})
+export type AiSettingsView = z.infer<typeof AiSettingsView>
+
+export const SaveLlmKey = z.object({ key: z.string().trim().min(8).max(500), models: LlmTierModels.optional() })
+export const UpdateAiSettings = z.object({
+  active: LlmProviderId.nullable().optional(),
+  dailyLimitUsd: z.number().min(0).max(10_000).nullable().optional(),
+}).refine((b) => b.active !== undefined || b.dailyLimitUsd !== undefined, 'nothing to change')
+/** A key check: the text models the key can use, or why it failed */
+export const LlmKeyCheck = z.union([
+  z.object({ ok: z.literal(true), models: z.array(z.string()) }),
+  z.object({ ok: z.literal(false), error: z.string() }),
+])
+export type LlmKeyCheck = z.infer<typeof LlmKeyCheck>
+
 const UsageSlice = z.object({ name: z.string(), usd: z.number(), calls: z.number().int() })
 export const AdminUsageUser = z.object({
   id: z.uuid(),
@@ -734,6 +776,10 @@ export const AdminUsageUser = z.object({
   /** Set for this user specifically; null = the role default applies */
   limitOverrideUsd: z.number().nullable(),
   byAgent: z.array(UsageSlice),
+  /** Spend by provider (anthropic, openai, gemini, xai) on the app's keys */
+  byProvider: z.array(UsageSlice),
+  /** Spend on the user's own keys in the last 30 days: theirs to pay, not in the totals above */
+  ownKeyD30Usd: z.number(),
   byModel: z.array(UsageSlice),
 })
 export type AdminUsageUser = z.infer<typeof AdminUsageUser>

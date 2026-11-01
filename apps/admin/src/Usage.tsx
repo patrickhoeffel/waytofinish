@@ -56,7 +56,9 @@ export function Usage() {
                         <div className="row wrap usage-split">
                           <Breakdown title="By agent" rows={u.byAgent} />
                           <Breakdown title="By model" rows={u.byModel} />
+                          <Breakdown title="By provider" rows={u.byProvider} />
                         </div>
+                        {u.ownKeyD30Usd > 0 && <p className="muted small">Also {money(u.ownKeyD30Usd)} in the last 30 days on their own AI key, which they pay for (not in the totals).</p>}
                       </td>
                     </tr>
                   )}

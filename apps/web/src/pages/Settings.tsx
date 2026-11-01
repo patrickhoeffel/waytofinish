@@ -4,6 +4,7 @@ import { SendersSection, TagsSection } from './Triage'
 import { ProjectsPage } from './Projects'
 import { SetupPage } from './Setup'
 import { AccountSection } from './Account'
+import { AiSection } from './Ai'
 import { ThemePicker } from '@weftotum/ui-web'
 import { ZonePicker } from '../components/ZonePicker'
 import { Segmented } from '../components/Segmented'
@@ -15,6 +16,7 @@ import { ChatSettingsSection } from '../components/Chat'
 export const SETTINGS_SECTIONS = [
   { id: 'account', label: 'Account', hint: 'Who you are' },
   { id: 'setup', label: 'Setup', hint: 'Connections' },
+  { id: 'ai', label: 'AI', hint: 'The app’s AI or your own key' },
   { id: 'senders', label: 'Senders', hint: 'Who matters' },
   { id: 'tags', label: 'Tags', hint: 'Folders the classifier fills' },
   { id: 'projects', label: 'Projects', hint: 'What your tasks belong to' },
@@ -31,6 +33,7 @@ const CONTENT: Record<SettingsSection, () => ReactNode> = {
   chat: () => <ChatSettingsSection />,
   preferences: () => <PreferencesSection />,
   setup: () => <SetupPage />,
+  ai: () => <AiSection />,
 }
 
 const sectionFromHash = (): SettingsSection | null => {

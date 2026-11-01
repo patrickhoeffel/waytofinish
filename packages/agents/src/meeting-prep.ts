@@ -1,9 +1,5 @@
-import type Anthropic from '@anthropic-ai/sdk'
-import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod'
 import { z } from 'zod'
-import { createAnthropicClient } from './extractor'
-import { effortOf, fallbackOptions, modelFor } from './models'
-import { metered, withAgent } from './usage'
+import { Llm, type AnthropicClient } from './llm'
 
 /**
  * Decides, when a meeting lands on the task list, whether it needs prep, and proposes up to three
@@ -57,11 +53,9 @@ export const escapeMeeting = (text: string) => text.replace(/<\/?meeting\b[^>]*>
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, Math.round(n)))
 
 export class MeetingPrepAgent {
-  private readonly client: Pick<Anthropic, 'beta'>
-  private readonly model: string
-  constructor(o: { client?: Pick<Anthropic, 'beta'>; model?: string } = {}) {
-    this.client = metered(o.client ?? createAnthropicClient())
-    this.model = o.model ?? modelFor('prep')
+  private readonly llm: Llm
+  constructor(private readonly o: { llm?: Llm; client?: AnthropicClient; model?: string } = {}) {
+    this.llm = o.llm ?? new Llm({ anthropic: o.client })
   }
 
   async propose(m: MeetingInput): Promise<PrepResult> {
@@ -82,17 +76,17 @@ export class MeetingPrepAgent {
       m.description ? `Description:\n${m.description}` : 'Description: (none)',
     ].filter(Boolean).join('\n')
 
-    const res = await withAgent('prep', () => this.client.beta.messages.parse({
-      model: this.model,
-      max_tokens: 8000,
-      ...fallbackOptions(this.model),
-      output_config: { ...effortOf(this.model, 'prep'), format: betaZodOutputFormat(PrepSchema) },
-      system: [{ type: 'text', text: PREP_SYSTEM, cache_control: { type: 'ephemeral' } }],
-      messages: [{ role: 'user', content: `${context}\n\n<meeting>\n${escapeMeeting(meeting)}\n</meeting>` }],
-    }))
-    if (res.stop_reason === 'refusal') return { ok: false, reason: 'refused', detail: res.stop_details?.category ?? undefined }
-    if (res.stop_reason === 'max_tokens') return { ok: false, reason: 'truncated' }
-    const parsed = res.parsed_output
+    const res = await this.llm.structured('prep', {
+      model: this.o.model,
+      maxTokens: 8000,
+      system: { frozen: PREP_SYSTEM },
+      user: `${context}\n\n<meeting>\n${escapeMeeting(meeting)}\n</meeting>`,
+      schema: PrepSchema,
+      schemaName: 'meeting_prep',
+    })
+    if (res.stop === 'refusal') return { ok: false, reason: 'refused', ...(res.detail ? { detail: res.detail } : {}) }
+    if (res.stop === 'max_tokens') return { ok: false, reason: 'truncated' }
+    const parsed = res.data
     if (!parsed) return { ok: false, reason: 'unparseable' }
     return {
       ok: true,

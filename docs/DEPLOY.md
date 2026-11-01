@@ -37,6 +37,20 @@ deploy.sh ──► Cloud Run Job "waytofinish-migrate"                     (sch
    the Gmail, Calendar and Chat connectors. Neither is read from `.env`, so keys from another account are
    never copied in by accident. Re-run the bootstrap later with just these to add them.
 
+   To add or change keys later, run `PROJECT=waytofinish ./deploy/set-keys.sh`. It asks for each key
+   with hidden input and stores it in Secret Manager, then redeploys. The keys it asks for:
+
+   - Anthropic, plus the workspace ID
+   - OpenAI
+   - Google Gemini
+   - xAI
+   - the Google OAuth client
+
+   The OpenAI, Gemini and xAI keys are the app's own. They're used only by agents whose model
+   (`MODEL_<ROLE>`) belongs to that provider, and by the comparison job. Users can instead bring
+   their own key in Settings › AI. Those keys are sealed in the database with
+   `CREDENTIAL_MASTER_KEY`, so they need no deploy step.
+
    ```
    ```
 

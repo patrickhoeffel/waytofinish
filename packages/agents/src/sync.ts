@@ -7,7 +7,7 @@ import type { CommitmentExtractor } from './extractor'
 import type { MeetingPrepAgent } from './meeting-prep'
 import { ingestItem } from './index'
 import { TriageClassifier, defaultTriageModel, makeIngestTriage } from './triage-classifier'
-import { AiBudgetExceeded, runWithAi } from './usage'
+import { AiStopped, runWithAi } from './usage'
 
 /**
  * One pass over one connection: fetch what is new through its MCP server, run each item through
@@ -239,7 +239,7 @@ async function proposePrepInner(o: { db: Db; userId: string; graph: Graph; agent
         await o.graph.releasePrepCheck(m.eventId)
         o.errors.push(`prep for ${m.title}: ${err instanceof Error ? err.message : String(err)}`)
         // Out of AI allowance: the rest wait for the next sync after it resets
-        if (err instanceof AiBudgetExceeded) { queue.length = 0; return }
+        if (err instanceof AiStopped) { queue.length = 0; return }
       }
     }
   }
