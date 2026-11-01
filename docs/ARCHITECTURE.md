@@ -105,6 +105,15 @@ de-duplicated when the same meeting sits on several calendars; declined and canc
 hidden, unanswered invites are dashed. Clicking an event shows time, place, people, the video link,
 and a link to Google Calendar. The strip collapses and remembers it.
 
+**Month view.** The calendar button beside the date opens a month at a glance
+(`MonthPicker.tsx`). It shows six weeks starting on Monday, as Week view does, with today circled and
+the day on screen outlined. Each day has a dot per event (up to three) and a square when a task is
+due. The hovered or focused day's events and due tasks are listed underneath. Picking a day moves
+the strip and the task list to it.
+
+On the keyboard, the arrow keys move by day and week, Page Up and Page Down by month, Enter picks,
+and Escape closes.
+
 **Meetings.** Calendar sync (with the timed sync, below, or the Sync button; no model calls) stores each
 event from yesterday through two weeks out as an `event` node. Every timed event you have not declined
 becomes its own meeting task, linked `scheduled_as`; it moves when the meeting moves, is renamed with it
