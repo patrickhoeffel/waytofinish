@@ -2,13 +2,14 @@ import { z } from 'zod'
 import type { Graph } from '@weftotum/graph'
 import type { IngestTriage } from './triage-classifier'
 import { CommitmentExtractor, PRIORITY_VALUE, type ExtractInput, type ExtractResult } from './extractor'
-import { AiBudgetExceeded } from './usage'
+import { AiStopped } from './usage'
 
 export * from './extractor'
 export * from './triage-classifier'
 export * from './models'
 export * from './pricing'
 export * from './usage'
+export * from './llm'
 
 /**
  * An agent is a named unit of work the worker runs inside a Temporal workflow. Agents read
@@ -114,7 +115,7 @@ export const ingestItem: Agent<IngestItemInput, IngestOutcome> = {
     try {
       result = await ctx.extractor.extract({ user: ctx.user, source: input.source, observedAt: input.observedAt, text: input.text, knownProjects })
     } catch (err) {
-      if (err instanceof AiBudgetExceeded) return { status: 'deferred' }
+      if (err instanceof AiStopped) return { status: 'deferred' }
       throw err
     }
     if (!result.ok) {

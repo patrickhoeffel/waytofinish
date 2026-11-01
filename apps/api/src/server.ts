@@ -1,8 +1,8 @@
 import { serve } from '@hono/node-server'
 import { createDb, dbConfigFromEnv } from '@weftotum/db'
-import { MemoryVault, PostgresVault, googleConfigFromEnv, loadRootEnv } from '@weftotum/mcp'
+import { MemoryVault, PostgresVault, googleConfigFromEnv, loadRootEnv, masterKeyFromEnv } from '@weftotum/mcp'
 import { createApp } from './app'
-import { CommitmentExtractor, MeetingPrepAgent, setAiDb, syncEveryone } from '@weftotum/agents'
+import { CommitmentExtractor, MeetingPrepAgent, PROVIDERS, PROVIDER_IDS, setAiDb, setLlmKeyMaster, syncEveryone } from '@weftotum/agents'
 import { mountWebApps } from './static'
 import { FirebaseVerifier, LocalVerifier } from './auth/verifier'
 import { planStartup } from './startup'
@@ -24,6 +24,8 @@ setAiDb(db)
 const masterKey = process.env.CREDENTIAL_MASTER_KEY
 const vault = masterKey ? new PostgresVault(db, masterKey) : new MemoryVault()
 if (!masterKey) console.warn('CREDENTIAL_MASTER_KEY unset: credentials will not persist')
+// Users' own AI keys are sealed with the same master key; without it they can't be kept
+setLlmKeyMaster(masterKeyFromEnv())
 
 const verifier = plan.identity === 'firebase' && plan.firebaseProject ? new FirebaseVerifier(plan.firebaseProject) : new LocalVerifier()
 
@@ -47,7 +49,7 @@ mountWebApps(app, { webDir: process.env.WEB_DIST, adminDir: process.env.ADMIN_DI
 
 const port = Number(process.env.API_PORT ?? process.env.PORT ?? 4017)
 serve({ fetch: app.fetch, port, hostname: plan.host }, () =>
-  console.log(`weftotum api (${config.mode}, ${plan.identity} identity${plan.identity === 'firebase' ? `, registration ${plan.accounts.registration}` : ''}) listening on ${plan.host}:${port}; google ${googleConfigFromEnv() ? 'configured' : 'not configured'}; anthropic ${process.env.ANTHROPIC_API_KEY ? 'key set' : 'no key'}`),
+  console.log(`weftotum api (${config.mode}, ${plan.identity} identity${plan.identity === 'firebase' ? `, registration ${plan.accounts.registration}` : ''}) listening on ${plan.host}:${port}; google ${googleConfigFromEnv() ? 'configured' : 'not configured'}; AI keys: ${PROVIDER_IDS.filter((id) => process.env[PROVIDERS[id].envKey]).join(', ') || 'none'}`),
 )
 
 // The timed sync. In the cloud a scheduled Cloud Run Job does it (deploy/deploy.sh), so the server

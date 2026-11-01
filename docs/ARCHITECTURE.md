@@ -450,14 +450,90 @@ needs judgment, runs on stronger ones. Any role can be changed with an environme
 | Claude Haiku 5.5, prompt up to 100,000 tokens | 0.10 | 0.125 / 0.20 | 0.01 | 0.50 |
 | Claude Haiku 5.5, prompt over 100,000 tokens | 0.50 | 0.625 / 1 | 0.05 | 2.50 |
 
-Also priced: Claude Sonnet 5, Claude Opus 5 and Claude Haiku 4.5. A model with no price is counted at
-Opus 5.5 rates, with a warning in the log.
+Also priced: Claude Sonnet 5, Claude Opus 5 and Claude Haiku 4.5, and the OpenAI, Google and xAI
+models below. A model with no price is counted at its provider's "best" default rates, with a warning
+in the log, so an unknown model is never metered as free.
 
 **Model differences the code handles.** Haiku 5.5 and Sonnet 5.5 think adaptively, so thinking tokens
 count toward `max_tokens`; those calls have room for it. Server-side fallback is sent only to models
 that accept it (not Haiku 5.5). `effort` is not sent to Haiku 4.5, which lacks it. No request sends
 sampling parameters or forced `tool_choice` (Sonnet 5.5 and Opus 5.5 reject both). Structured outputs
 work on all three current models on the Claude API.
+
+## AI providers
+
+Agents never call a vendor SDK. They call the `Llm` wrapper (`packages/agents/src/llm/llm.ts`) with
+a role and what they want: structured output checked against a zod schema, plain text, or one
+streamed chat turn with tools. The wrapper picks the route, checks the right allowance, makes the
+call through an `LlmProvider`, and records it in `ai_usage`.
+
+**Providers** (`llm/`). `LlmProvider` has four methods: `structured`, `text`, `chat` and
+`listModels`. The implementations:
+
+- `AnthropicProvider` uses the Messages API. Requests are the same as before the wrapper existed:
+  prompt caching on the frozen system prompt and the tools, effort, and server-side fallback.
+- `OpenAICompatibleProvider` uses Chat Completions. It sends strict JSON Schema structured outputs,
+  streams tool calls, and relies on the provider's automatic prefix caching. Three subclasses differ
+  only in endpoint, effort mapping and quirks:
+  - `OpenAIProvider`
+  - `GeminiProvider`, through Google's OpenAI-compatible endpoint
+  - `XaiProvider`, for Grok
+
+  Another provider that speaks Chat Completions is a small subclass.
+
+**Turns from earlier in a chat.** An assistant turn keeps its provider's native form and goes back
+exactly as received, which preserves Claude's thinking blocks and Gemini's thought signatures. If
+the user switches keys mid-chat, turns from the other provider are rebuilt from their text and tool
+calls.
+
+**Tiers.** Agents ask by role. A user's own key maps each role to a tier: fast (triage, moderation),
+standard (extraction, prep, follow-ups) or best (drafts, chat). Each provider has a default model
+per tier, and the user can choose others from the models their key lists.
+
+| Provider | Fast | Standard | Best |
+| --- | --- | --- | --- |
+| Anthropic | `claude-haiku-5-5` | `claude-sonnet-5-5` | `claude-opus-5-5` |
+| OpenAI | `gpt-6-luna` | `gpt-6.1-sol` | `gpt-6-astra` |
+| Google | `gemini-3.5-flash-lite` | `gemini-3.8-flash` | `gemini-4-argon` |
+| xAI | `grok-4.7` (low effort) | `grok-4.7` | `grok-4.7` |
+
+xAI documents structured outputs only for `grok-4.7`, so it fills every tier. Effort maps onto each
+provider's `reasoning_effort` where the model takes it, and is left out where it doesn't (GPT-4.x,
+Grok 4.3).
+
+**Routes.** Each call goes one of two ways:
+
+- **The user's own key,** when they chose it in Settings › AI. It uses the model for the role's tier
+  and is metered with `byok = true`.
+- **The app's key** for the role's model (`MODEL_<ROLE>`). That can name any provider's model,
+  provided the app has that provider's key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`,
+  `XAI_API_KEY`).
+
+A model pinned in code, as the comparison job and tests do, always uses the app's key. With no key
+either way, calls stop with `AiUnavailable`, and triage files mail by rules alone. The route is
+looked up on every call, so a change in Settings applies at once.
+
+**Users' own keys** are stored in the `llm_keys` table, one row per provider:
+
+- **Encrypted at rest:** sealed with AES-256-GCM under `CREDENTIAL_MASTER_KEY`.
+- **Checked before saving:** a model listing confirms the provider accepts the key. It spends no
+  tokens.
+- **Caught when misplaced:** the key's prefix is checked against the chosen provider, so an
+  Anthropic key pasted under OpenAI is refused.
+- **Never sent back:** the API returns only the last four characters.
+- **Sent only to its own provider.** The endpoints are fixed in code, never taken from the user.
+
+`users.llm_provider` records which key is in use (null means the app's AI). Removing that key
+switches back to the app's AI.
+
+**Costs.** Own-key calls are recorded like any other call, with their provider and cost, but they
+never count against the app's allowances. The user can set a daily cap on their own key
+(`users.llm_daily_limit_micros`). Settings › AI shows today's and the last 30 days' spend on it. In
+Admin › Usage, own-key spend is shown separately for each user, outside the totals, and app spend is
+broken down by provider.
+
+The comparison job (`compare-models.ts`) takes any provider's models in `COMPARE_MODELS` when the
+app has their keys. That's how a model gets chosen on evidence.
 
 ## AI usage limits
 

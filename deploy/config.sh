@@ -18,9 +18,9 @@ REGISTRATION=${REGISTRATION:-invite}
 # Secrets in Secret Manager, named "$SERVICE-<name>" (values never pass through the command line or logs).
 # Required ones are generated or asked for; optional ones are only set when you provide them.
 REQUIRED_SECRETS=(database-url credential-master-key user-id-pepper superuser-identifier)
-OPTIONAL_SECRETS=(anthropic-api-key anthropic-workspace-id google-client-secret)
+OPTIONAL_SECRETS=(anthropic-api-key anthropic-workspace-id openai-api-key gemini-api-key xai-api-key google-client-secret)
 # Secret name -> environment variable in the service
-secret_env() { case $1 in database-url) echo DATABASE_URL;; credential-master-key) echo CREDENTIAL_MASTER_KEY;; user-id-pepper) echo USER_ID_PEPPER;; superuser-identifier) echo SUPERUSER_IDENTIFIER;; anthropic-api-key) echo ANTHROPIC_API_KEY;; anthropic-workspace-id) echo ANTHROPIC_WORKSPACE_ID;; google-client-secret) echo GOOGLE_CLIENT_SECRET;; esac; }
+secret_env() { case $1 in database-url) echo DATABASE_URL;; credential-master-key) echo CREDENTIAL_MASTER_KEY;; user-id-pepper) echo USER_ID_PEPPER;; superuser-identifier) echo SUPERUSER_IDENTIFIER;; anthropic-api-key) echo ANTHROPIC_API_KEY;; anthropic-workspace-id) echo ANTHROPIC_WORKSPACE_ID;; openai-api-key) echo OPENAI_API_KEY;; gemini-api-key) echo GEMINI_API_KEY;; xai-api-key) echo XAI_API_KEY;; google-client-secret) echo GOOGLE_CLIENT_SECRET;; esac; }
 
 BILLING_ACCOUNT=${BILLING_ACCOUNT:-}
 PROJECT_NUMBER=$(gcloud projects describe "$PROJECT" --format='value(projectNumber)' 2>/dev/null || true)

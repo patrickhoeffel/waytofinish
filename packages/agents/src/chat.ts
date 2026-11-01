@@ -1,14 +1,10 @@
-import Anthropic, { APIUserAbortError } from '@anthropic-ai/sdk'
-import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod'
-import type { BetaMessage, BetaMessageParam, BetaTextBlockParam, BetaTool, BetaToolResultBlockParam, BetaToolUseBlock } from '@anthropic-ai/sdk/resources/beta/messages/messages'
 import { and, asc, desc, eq } from 'drizzle-orm'
 import { z } from 'zod'
 import type { Db } from '@weftotum/db'
 import { Graph } from '@weftotum/graph'
 import { CHAT_MAX_CHARS, chatMemories, chatMessages, chatThreads, resolvePreferences, users, type ChatEvent } from '@weftotum/schema'
-import { createAnthropicClient } from './extractor'
-import { effortOf, fallbackOptions, modelFor, thinkingOff } from './models'
-import { AiBudgetExceeded, assertAiBudget, metered, runWithAi, withAgent } from './usage'
+import { Llm, isAbortError, type AnthropicClient, type ChatMessage, type ToolCall, type ToolDef, type ToolResult } from './llm'
+import { AiStopped, runWithAi } from './usage'
 
 /**
  * The chat assistant in the right-hand column. Guardrails, outermost first:
@@ -90,45 +86,40 @@ const ProposeTask = z.object({ title: z.string().trim().min(1).max(200), due_at:
 const Remember = z.object({ content: z.string().trim().min(1).max(MEMORY_CHARS) })
 const Forget = z.object({ memory_id: z.string().uuid() })
 
-const TOOLS_BASE: BetaTool[] = [
+const TOOLS_BASE: ToolDef[] = [
   {
     name: 'list_tasks',
     description: "The user's open tasks (not meetings), soonest first. Optional text search over titles, notes, projects and sources, and an optional due-date range (ISO 8601).",
-    input_schema: { type: 'object', properties: { query: { type: 'string' }, from: { type: 'string', description: 'ISO 8601 start of the due-date range' }, to: { type: 'string', description: 'ISO 8601 end of the due-date range' }, limit: { type: 'integer', minimum: 1, maximum: 50 } } },
+    parameters: { type: 'object', properties: { query: { type: 'string' }, from: { type: 'string', description: 'ISO 8601 start of the due-date range' }, to: { type: 'string', description: 'ISO 8601 end of the due-date range' }, limit: { type: 'integer', minimum: 1, maximum: 50 } } },
   },
   {
     name: 'upcoming_meetings',
     description: "The user's meetings from now through the next few days (default 2), with their prep and follow-up tasks.",
-    input_schema: { type: 'object', properties: { days: { type: 'integer', minimum: 1, maximum: 31 } } },
+    parameters: { type: 'object', properties: { days: { type: 'integer', minimum: 1, maximum: 31 } } },
   },
   {
     name: 'list_projects',
     description: "The user's projects with their descriptions and open-task counts.",
-    input_schema: { type: 'object', properties: {} },
+    parameters: { type: 'object', properties: {} },
   },
   {
     name: 'propose_task',
     description: 'Propose a new task. It appears in the task list as a proposal the user accepts or dismisses. Only when the user asks.',
-    input_schema: { type: 'object', properties: { title: { type: 'string', description: 'Short imperative title' }, due_at: { type: ['string', 'null'], description: 'ISO 8601 with offset, or null' }, notes: { type: ['string', 'null'] } }, required: ['title'] },
+    parameters: { type: 'object', properties: { title: { type: 'string', description: 'Short imperative title' }, due_at: { type: ['string', 'null'], description: 'ISO 8601 with offset, or null' }, notes: { type: ['string', 'null'] } }, required: ['title'] },
   },
 ]
-const TOOLS_MEMORY: BetaTool[] = [
+const TOOLS_MEMORY: ToolDef[] = [
   {
     name: 'remember',
     description: `Save one short fact or preference to remember across chats (max ${MEMORY_CHARS} characters). Never secrets, passwords, financial numbers or health details.`,
-    input_schema: { type: 'object', properties: { content: { type: 'string' } }, required: ['content'] },
+    parameters: { type: 'object', properties: { content: { type: 'string' } }, required: ['content'] },
   },
   {
     name: 'forget',
     description: 'Delete a saved memory by its id (listed in the context).',
-    input_schema: { type: 'object', properties: { memory_id: { type: 'string' } }, required: ['memory_id'] },
+    parameters: { type: 'object', properties: { memory_id: { type: 'string' } }, required: ['memory_id'] },
   },
 ]
-/** The last tool carries the cache breakpoint, so tools and the frozen system prompt are cached */
-function withCache(tools: BetaTool[]): BetaTool[] {
-  return tools.map((t, i) => (i === tools.length - 1 ? { ...t, cache_control: { type: 'ephemeral' } } : t))
-}
-
 const STATUS: Record<string, string> = {
   list_tasks: 'Looking at your tasks…',
   upcoming_meetings: 'Checking your calendar…',
@@ -138,7 +129,8 @@ const STATUS: Record<string, string> = {
   forget: 'Forgetting that…',
 }
 
-export type ChatClient = Pick<Anthropic, 'beta'>
+/** The app's Anthropic client, for tests */
+export type ChatClient = AnthropicClient
 
 export type ChatTurnInput = {
   db: Db
@@ -153,31 +145,29 @@ export type ChatTurnInput = {
 }
 
 export class ChatAgent {
-  private readonly client: ChatClient
-  private readonly model: string
-  private readonly moderationModel: string
+  private readonly llm: Llm
 
-  constructor(o: { client?: ChatClient; model?: string; moderationModel?: string } = {}) {
-    this.client = metered(o.client ?? createAnthropicClient())
-    this.model = o.model ?? modelFor('chat')
-    this.moderationModel = o.moderationModel ?? modelFor('moderation')
+  constructor(private readonly o: { llm?: Llm; client?: ChatClient; model?: string; moderationModel?: string } = {}) {
+    this.llm = o.llm ?? new Llm({ anthropic: o.client })
   }
 
   /** Classifies one message. If the classifier is unavailable, falls back to the word list. */
   async moderate(text: string, who: 'user' | 'assistant', signal?: AbortSignal): Promise<ModerationResult> {
     try {
-      const res = await withAgent('moderation', () => this.client.beta.messages.parse({
-        model: this.moderationModel,
-        max_tokens: 1000,
-        ...thinkingOff(this.moderationModel),
-        output_config: { ...effortOf(this.moderationModel, 'moderation'), format: betaZodOutputFormat(Moderation) },
-        system: MODERATION_SYSTEM,
-        messages: [{ role: 'user', content: `Written by: ${who === 'user' ? 'the person using the assistant' : 'the assistant'}\n<text>\n${escapeTags(text.slice(0, CHAT_MAX_CHARS * 4))}\n</text>` }],
-      }, signal ? { signal } : undefined))
-      if (res.stop_reason === 'refusal') return { allowed: false, category: 'other' }
-      if (res.parsed_output) return res.parsed_output
+      const res = await this.llm.structured('moderation', {
+        model: this.o.moderationModel,
+        maxTokens: 1000,
+        thinking: 'off',
+        system: { frozen: MODERATION_SYSTEM, cache: false },
+        user: `Written by: ${who === 'user' ? 'the person using the assistant' : 'the assistant'}\n<text>\n${escapeTags(text.slice(0, CHAT_MAX_CHARS * 4))}\n</text>`,
+        schema: Moderation,
+        schemaName: 'moderation',
+        signal,
+      })
+      if (res.stop === 'refusal') return { allowed: false, category: 'other' }
+      if (res.data) return res.data
     } catch (err) {
-      if (err instanceof APIUserAbortError || err instanceof AiBudgetExceeded) throw err
+      if (isAbortError(err) || err instanceof AiStopped) throw err
       // Fall through to the deterministic check
     }
     return hasProfanity(text) ? { allowed: false, category: 'profanity' } : { allowed: true, category: 'none' }
@@ -194,9 +184,9 @@ export class ChatAgent {
     if (!u) throw new Error('user not found')
     const prefs = resolvePreferences(u.preferences)
     const now = i.now ?? new Date()
-    // Out of today's AI allowance: refuse before anything is saved (AiBudgetExceeded reaches the route)
+    // Out of today's AI allowance, or no key: refuse before anything is saved (AiStopped reaches the route)
     return runWithAi({ db: i.db, userId: i.userId }, async () => {
-    await assertAiBudget()
+    await this.llm.assertReady('chat', this.o.model)
 
     // Title a new chat from its first message
     let title = thread.title
@@ -230,12 +220,12 @@ export class ChatAgent {
         ? `Saved memories (id: text):\n${memories.length ? memories.map((m) => `- ${m.id}: ${m.content.replace(/[<>]/g, ' ')}`).join('\n') : '(none)'}`
         : 'Memory across chats is turned off by the user; do not offer to remember things.',
     ].join('\n')
-    const system: BetaTextBlockParam[] = [
-      { type: 'text', text: CHAT_SYSTEM, cache_control: { type: 'ephemeral' } },
-      { type: 'text', text: context },
+    const system = { frozen: CHAT_SYSTEM, context }
+    const tools = prefs.chatMemory ? [...TOOLS_BASE, ...TOOLS_MEMORY] : TOOLS_BASE
+    const messages: ChatMessage[] = [
+      ...history.map((h): ChatMessage => (h.role === 'user' ? { role: 'user', text: h.content } : { role: 'assistant', text: h.content, calls: [] })),
+      { role: 'user', text: content },
     ]
-    const tools = withCache(prefs.chatMemory ? [...TOOLS_BASE, ...TOOLS_MEMORY] : TOOLS_BASE)
-    const messages: BetaMessageParam[] = [...history, { role: 'user', content }]
 
     let reply = ''
     let stoppedBy: 'refusal' | null = null
@@ -243,28 +233,25 @@ export class ChatAgent {
     try {
       for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
         if (round > 0 && reply && !reply.endsWith('\n')) { reply += '\n\n'; await i.emit({ type: 'text', text: '\n\n' }) }
-        const stream = withAgent('chat', () => this.client.beta.messages.stream({
-          model: this.model,
-          max_tokens: 8000,
-          ...fallbackOptions(this.model),
-          output_config: { ...effortOf(this.model, 'chat') },
+        const res = await this.llm.chat('chat', {
+          model: this.o.model,
+          maxTokens: 8000,
           system,
           tools,
           messages,
-        }, i.signal ? { signal: i.signal } : undefined))
-        stream.on('text', (delta) => { reply += delta; void i.emit({ type: 'text', text: delta }) })
-        const message: BetaMessage = await stream.finalMessage()
-        if (message.stop_reason === 'refusal') { stoppedBy = 'refusal'; break }
-        const uses = message.content.filter((b): b is BetaToolUseBlock => b.type === 'tool_use')
-        if (message.stop_reason !== 'tool_use' || uses.length === 0) break
-        // The assistant turn goes back unchanged (thinking blocks included)
-        messages.push({ role: 'assistant', content: message.content })
-        const results: BetaToolResultBlockParam[] = []
-        for (const use of uses) {
-          await i.emit({ type: 'status', text: STATUS[use.name] ?? 'Working…' })
-          results.push(await this.runTool(use, { db: i.db, userId: i.userId, threadId: thread.id, graph, memoryOn: prefs.chatMemory, now, emit: i.emit }))
+          signal: i.signal,
+          onText: (delta) => { reply += delta; void i.emit({ type: 'text', text: delta }) },
+        })
+        if (res.stop === 'refusal') { stoppedBy = 'refusal'; break }
+        if (res.stop !== 'tool_use' || res.calls.length === 0) break
+        // The assistant turn goes back as the provider sent it (thinking, signatures)
+        messages.push(res.assistant)
+        const results: ToolResult[] = []
+        for (const call of res.calls) {
+          await i.emit({ type: 'status', text: STATUS[call.name] ?? 'Working…' })
+          results.push(await this.runTool(call, { db: i.db, userId: i.userId, threadId: thread.id, graph, memoryOn: prefs.chatMemory, now, emit: i.emit }))
         }
-        messages.push({ role: 'user', content: results })
+        messages.push({ role: 'tool', results })
         if (round === MAX_TOOL_ROUNDS - 1) {
           const note = '\n\n(I stopped there to keep this quick. Ask me to continue if you need more.)'
           reply += note
@@ -272,8 +259,8 @@ export class ChatAgent {
         }
       }
     } catch (err) {
-      if (err instanceof APIUserAbortError || i.signal?.aborted) aborted = true
-      else if (err instanceof AiBudgetExceeded) {
+      if (isAbortError(err) || i.signal?.aborted) aborted = true
+      else if (err instanceof AiStopped) {
         // Ran out part-way (a long tool loop): keep what was written, say why it stopped
         if (!reply.trim()) throw err
         await i.emit({ type: 'error', error: err.message })
@@ -312,10 +299,10 @@ export class ChatAgent {
   }
 
   private async runTool(
-    use: BetaToolUseBlock,
+    use: ToolCall,
     c: { db: Db; userId: string; threadId: string; graph: Graph; memoryOn: boolean; now: Date; emit: ChatTurnInput['emit'] },
-  ): Promise<BetaToolResultBlockParam> {
-    const result = (content: string, isError = false): BetaToolResultBlockParam => ({ type: 'tool_result', tool_use_id: use.id, content, ...(isError ? { is_error: true } : {}) })
+  ): Promise<ToolResult> {
+    const result = (content: string, isError = false): ToolResult => ({ id: use.id, content, ...(isError ? { isError: true } : {}) })
     const bad = (e: z.ZodError) => result(`Invalid input: ${e.issues.map((x) => `${x.path.join('.')}: ${x.message}`).join('; ')}`, true)
     try {
       switch (use.name) {
@@ -387,16 +374,18 @@ export class ChatAgent {
   }
 }
 
+export type HistoryTurn = { role: 'user' | 'assistant'; content: string }
+
 /**
  * The thread so far, as plain text turns, newest kept within HISTORY_CHARS. Blocked messages (and the
  * fixed replies to them) are left out. Starts with a user turn and alternates.
  */
-export async function loadHistory(db: Db, threadId: string, maxChars = HISTORY_CHARS): Promise<BetaMessageParam[]> {
+export async function loadHistory(db: Db, threadId: string, maxChars = HISTORY_CHARS): Promise<HistoryTurn[]> {
   const rows = await db.select().from(chatMessages).where(and(eq(chatMessages.threadId, threadId), eq(chatMessages.blocked, false))).orderBy(asc(chatMessages.createdAt))
   return capHistory(rows.map((r) => ({ role: r.role, content: r.content })), maxChars)
 }
 
-export function capHistory(rows: { role: 'user' | 'assistant'; content: string }[], maxChars = HISTORY_CHARS): BetaMessageParam[] {
+export function capHistory(rows: { role: 'user' | 'assistant'; content: string }[], maxChars = HISTORY_CHARS): HistoryTurn[] {
   const kept: { role: 'user' | 'assistant'; content: string }[] = []
   let total = 0
   for (let k = rows.length - 1; k >= 0; k--) {

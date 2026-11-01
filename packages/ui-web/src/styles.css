@@ -469,6 +469,18 @@ body.resizing { cursor: col-resize; user-select: none; }
 .pref-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 6px 0; }
 .pref-row select { max-width: 100%; }
 .danger-zone { border-color: var(--danger); }
+/* Settings › AI: one compact row per provider; the key form and model picker open under it */
+.ai-provider { border-top: 1px solid var(--line); padding: 4px 0; }
+.ai-provider:first-of-type { border-top: 0; }
+.ai-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.ai-in-use { color: var(--ok); font-weight: 500; }
+.ai-key-form { display: flex; gap: 6px; flex-wrap: wrap; margin: 2px 0 6px; }
+.ai-key-form input { flex: 1; min-width: 200px; font-family: ui-monospace, monospace; }
+.ai-models { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; margin: 2px 0 8px; }
+.ai-model { display: flex; flex-direction: column; gap: 2px; }
+.ai-model select { width: 100%; }
+.ai-cap { display: inline-flex; align-items: center; gap: 4px; }
+.ai-cap input { width: 80px; }
 .danger-zone h3 { color: var(--danger); }
 /* Account: Sign out at left, Delete account… quietly at the lower right; it opens in place */
 .account-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 10px; }

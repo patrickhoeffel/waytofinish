@@ -439,9 +439,9 @@ test('Settings is one page; the section nav jumps to each section and old addres
   for (const gone of ['Senders', 'Projects', 'Setup']) await expect(top.getByRole('link', { name: gone, exact: true })).toHaveCount(0)
   await top.getByRole('link', { name: 'Settings', exact: true }).click()
   const nav = page.getByRole('navigation', { name: 'Settings sections' })
-  const sections = ['Account', 'Setup', 'Senders', 'Tags', 'Projects', 'Chat', 'Preferences']
+  const sections = ['Account', 'Setup', 'AI', 'Senders', 'Tags', 'Projects', 'Chat', 'Preferences']
   await expect(nav.getByRole('link')).toHaveText(sections.map((s) => new RegExp(`^${s}`)))
-  for (const name of ['Setup', 'Tags', 'Chat', 'Preferences', 'Projects', 'Senders', 'Account']) {
+  for (const name of ['Setup', 'AI', 'Tags', 'Chat', 'Preferences', 'Projects', 'Senders', 'Account']) {
     await nav.getByRole('link', { name: new RegExp(`^${name}`) }).click()
     const id = name.toLowerCase()
     await expect(page).toHaveURL(new RegExp(`/settings#${id}$`))

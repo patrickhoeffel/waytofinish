@@ -15,6 +15,7 @@
     "@weftotum/graph": "workspace:*",
     "@weftotum/mcp": "workspace:*",
     "@weftotum/schema": "workspace:*",
+    "openai": "7.34.0",
     "zod": "^4.6.5"
   },
   "devDependencies": {

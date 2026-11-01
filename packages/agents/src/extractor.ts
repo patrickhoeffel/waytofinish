@@ -1,8 +1,6 @@
-import Anthropic from '@anthropic-ai/sdk'
-import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod'
 import { z } from 'zod'
-import { effortFor, fallbackOptions, modelFor } from './models'
-import { metered, withAgent } from './usage'
+import { Llm, type AnthropicClient } from './llm'
+import type { Effort } from './models'
 
 /**
  * Commitment extraction from one ingested item (an email, a Slack thread, a ticket).
@@ -66,41 +64,31 @@ export type ExtractInput = {
 }
 
 export type ExtractorOptions = {
-  client?: Pick<Anthropic, 'beta'>
+  /** The model wrapper (it picks the provider and the key); built on demand otherwise */
+  llm?: Llm
+  /** The app's Anthropic client, for tests */
+  client?: AnthropicClient
   /** Which job this extractor does: mail and chat (extraction) or meeting notes (followups). Picks the model. */
   role?: 'extraction' | 'followups'
+  /** Pin a model (always on the app's key); otherwise the role's model, or the user's own key's */
   model?: string
-  effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+  effort?: Effort
   /** Items longer than this are refused rather than silently truncated */
   maxChars?: number
 }
 
 export type ExtractResult =
-  | { ok: true; commitments: ExtractedItem[]; usage?: { input: number; cached: number; output: number } }
+  | { ok: true; commitments: ExtractedItem[] }
   | { ok: false; reason: 'refused' | 'unparseable' | 'too_long' | 'truncated'; detail?: string }
 
-/**
- * Keys scoped to a user rather than a workspace must name the workspace on every request. The SDK
- * only reads ANTHROPIC_WORKSPACE_ID for profile and federation credentials, so it is sent here.
- */
-export function createAnthropicClient(env: Record<string, string | undefined> = process.env): Anthropic {
-  const workspace = env.ANTHROPIC_WORKSPACE_ID
-  return new Anthropic(workspace ? { defaultHeaders: { 'anthropic-workspace-id': workspace } } : {})
-}
-
 export class CommitmentExtractor {
-  private readonly client: Pick<Anthropic, 'beta'>
+  private readonly llm: Llm
   private readonly role: 'extraction' | 'followups'
-  private readonly model: string
-  private readonly effort: NonNullable<ExtractorOptions['effort']>
   private readonly maxChars: number
 
-  constructor(o: ExtractorOptions = {}) {
-    this.client = metered(o.client ?? createAnthropicClient())
+  constructor(private readonly o: ExtractorOptions = {}) {
+    this.llm = o.llm ?? new Llm({ anthropic: o.client })
     this.role = o.role ?? 'extraction'
-    this.model = o.model ?? modelFor(this.role)
-    // Set explicitly: model defaults differ (Sonnet 5.5 defaults to high)
-    this.effort = o.effort ?? effortFor(this.role)
     this.maxChars = o.maxChars ?? 200_000
   }
 
@@ -115,30 +103,19 @@ export class CommitmentExtractor {
       `Known projects:${input.knownProjects?.length ? '\n' + input.knownProjects.slice(0, 50).map(projectLine).join('\n') : ' (none yet)'}`,
     ].join('\n')
 
-    const response = await withAgent(this.role, () => this.client.beta.messages.parse({
-      model: this.model,
-      max_tokens: 16000,
-      ...fallbackOptions(this.model),
-      output_config: { ...(this.model === 'claude-haiku-4-5' ? {} : { effort: this.effort }), format: betaZodOutputFormat(ExtractionSchema) },
-      system: [{ type: 'text', text: EXTRACTION_SYSTEM, cache_control: { type: 'ephemeral' } }],
-      messages: [{ role: 'user', content: `${context}\n\n<item>\n${escapeItem(input.text)}\n</item>` }],
-    }))
-
-    if (response.stop_reason === 'refusal') {
-      return { ok: false, reason: 'refused', detail: response.stop_details?.category ?? undefined }
-    }
-    if (response.stop_reason === 'max_tokens') return { ok: false, reason: 'truncated' }
-    const parsed = response.parsed_output
-    if (!parsed) return { ok: false, reason: 'unparseable' }
-    return {
-      ok: true,
-      commitments: parsed.commitments.map(clean),
-      usage: {
-        input: response.usage.input_tokens,
-        cached: response.usage.cache_read_input_tokens ?? 0,
-        output: response.usage.output_tokens,
-      },
-    }
+    const res = await this.llm.structured(this.role, {
+      model: this.o.model,
+      effort: this.o.effort,
+      maxTokens: 16000,
+      system: { frozen: EXTRACTION_SYSTEM },
+      user: `${context}\n\n<item>\n${escapeItem(input.text)}\n</item>`,
+      schema: ExtractionSchema,
+      schemaName: 'extraction',
+    })
+    if (res.stop === 'refusal') return { ok: false, reason: 'refused', detail: res.detail }
+    if (res.stop === 'max_tokens') return { ok: false, reason: 'truncated' }
+    if (!res.data) return { ok: false, reason: 'unparseable' }
+    return { ok: true, commitments: res.data.commitments.map(clean) }
   }
 }
 

@@ -31,6 +31,17 @@ fi
 v=$(ask "Anthropic workspace ID (wrkspc_…), Enter to skip" 0)
 [ -n "$v" ] && { printf '%s' "$v" | put_secret anthropic-workspace-id; echo "  saved anthropic-workspace-id"; changed=1; }
 
+# Other providers' keys: for agents whose model (MODEL_<ROLE>) is theirs, and the comparison job.
+# Users can also bring their own key in Settings › AI; these are the app's.
+ask_key() { # $1 secret name, $2 label, $3 prefix pattern, $4 example prefix
+  local v; v=$(ask "$2 API key ($4…), Enter to skip" 1)
+  [ -n "$v" ] || return 0
+  case $v in $3) printf '%s' "$v" | put_secret "$1"; echo "  saved $1"; changed=1;; *) echo "That doesn't look like a $2 key (should start $4). Skipped.";; esac
+}
+ask_key openai-api-key OpenAI 'sk-*' sk-
+ask_key gemini-api-key 'Google Gemini' 'AIza*' AIza
+ask_key xai-api-key xAI 'xai-*' xai-
+
 cid=$(ask "Google OAuth client ID (…apps.googleusercontent.com), Enter to skip" 0)
 if [ -n "$cid" ]; then
   case $cid in *.apps.googleusercontent.com) ;; *) echo "That doesn't look like a client ID. Skipped."; cid="";; esac
@@ -48,7 +59,7 @@ if [ -n "$cid" ]; then
 fi
 
 echo
-echo "Stored keys now:"; for s in anthropic-api-key anthropic-workspace-id google-client-secret; do secret_exists "$s" && echo "  ✓ $s" || echo "  · $s (not set)"; done
+echo "Stored keys now:"; for s in "${OPTIONAL_SECRETS[@]}"; do secret_exists "$s" && echo "  ✓ $s" || echo "  · $s (not set)"; done
 [ $changed = 1 ] || { echo "Nothing changed; not redeploying."; exit 0; }
 echo; echo "Redeploying so the service picks them up (about 5 minutes)…"
 PUBLIC_URL=${PUBLIC_URL:-https://waytofinish.com} ./deploy/deploy.sh

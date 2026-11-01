@@ -1,8 +1,8 @@
 import type { Db } from '@weftotum/db'
 import { Graph } from '@weftotum/graph'
 import type { CredentialVault, GoogleConfig } from '@weftotum/mcp'
-import type { ChatAgent, CommitmentExtractor, MeetingPrepAgent, ReplyDrafter, TriageClassifier } from '@weftotum/agents'
-import { auditEvents } from '@weftotum/schema'
+import type { ChatAgent, CommitmentExtractor, Llm, MeetingPrepAgent, ProviderId, ReplyDrafter, TriageClassifier } from '@weftotum/agents'
+import { auditEvents, type LlmKeyCheck } from '@weftotum/schema'
 import type { TokenVerifier } from './auth/verifier'
 
 /** How accounts are identified and who may register */
@@ -40,6 +40,10 @@ export type Deps = {
   prepAgent?: Pick<MeetingPrepAgent, 'propose'> | undefined
   /** Injected in tests; otherwise one ChatAgent built from env on first use */
   chat?: Pick<ChatAgent, 'turn'> | undefined
+  /** Injected in tests: checks a user's AI key with its provider (default: a model listing) */
+  checkLlmKey?: ((id: ProviderId, key: string) => Promise<LlmKeyCheck>) | undefined
+  /** Injected in tests: the model wrapper, for whether the app's AI is set up */
+  llm?: Llm | undefined
   /** Chat messages per user per window (default 40 an hour) */
   chatLimit?: { max: number; windowMs: number } | undefined
   graphFor: (userId: string) => Graph
@@ -47,7 +51,7 @@ export type Deps = {
 }
 
 export type BaseDeps = Pick<Deps, 'db' | 'vault' | 'verifier' | 'superuserEmail'> &
-  Partial<Pick<Deps, 'accounts' | 'apiPublicUrl' | 'webUrl' | 'allowedReturnOrigins' | 'google' | 'extractor' | 'drafter' | 'triage' | 'prepAgent' | 'chat' | 'chatLimit'>>
+  Partial<Pick<Deps, 'accounts' | 'apiPublicUrl' | 'webUrl' | 'allowedReturnOrigins' | 'google' | 'extractor' | 'drafter' | 'triage' | 'prepAgent' | 'chat' | 'chatLimit' | 'checkLlmKey' | 'llm'>>
 
 export function makeDeps(base: BaseDeps): Deps {
   const webUrl = (base.webUrl ?? 'http://localhost:5173').replace(/\/$/, '')
