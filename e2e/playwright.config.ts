@@ -5,6 +5,8 @@ const API = process.env.E2E_API_PORT ?? '4027'
 const WEB = process.env.E2E_WEB_PORT ?? '5183'
 /** The admin console; tests reach it with process.env.E2E_ADMIN_URL */
 const ADMIN = process.env.E2E_ADMIN_PORT ?? String(Number(WEB) + 2)
+/** A fixed, public test key, so stored credentials and AI keys work the same in CI as with a local .env */
+const TEST_MASTER_KEY = Buffer.alloc(32, 7).toString('base64')
 process.env.E2E_ADMIN_URL = `http://localhost:${ADMIN}`
 
 /**
@@ -22,7 +24,7 @@ export default defineConfig({
     {
       command: 'pnpm -C ../apps/api exec tsx src/server.ts',
       url: `http://localhost:${API}/health`,
-      env: { WEFTOTUM_MODE: 'local', PGLITE_DATA_DIR: '.pglite-e2e', API_PORT: API, CORS_ORIGINS: `http://localhost:${WEB},http://localhost:${ADMIN}`, WEB_URL: `http://localhost:${WEB}` },
+      env: { WEFTOTUM_MODE: 'local', PGLITE_DATA_DIR: '.pglite-e2e', API_PORT: API, CORS_ORIGINS: `http://localhost:${WEB},http://localhost:${ADMIN}`, WEB_URL: `http://localhost:${WEB}`, CREDENTIAL_MASTER_KEY: TEST_MASTER_KEY },
       reuseExistingServer: false,
       timeout: 60_000,
     },
