@@ -4,6 +4,7 @@ import { Link } from 'react-router'
 import { api } from '../api'
 import { Icon } from './Icon'
 import { Segmented } from './Segmented'
+import { MonthPicker } from './MonthPicker'
 import { useDragScroll } from './dragScroll'
 
 import { addDays, periodOf, type Zoom } from './period'
@@ -95,6 +96,7 @@ export function CalendarStrip({ tasks, onSelectTask, onOpenMeeting, version, zoo
       <div className="cal-head">
         <button className="disclose" aria-expanded={!collapsed} aria-label={collapsed ? 'Show calendar' : 'Hide calendar'} onClick={toggle}>{collapsed ? '▸' : '▾'}</button>
         <strong>{title}</strong>
+        <MonthPicker anchor={anchor} tasks={tasks} onPick={onAnchor} />
         <span className="small muted" title="Times are shown in this zone">{zoneAbbr(from)}</span>
         <span className="row">
           <button className="icon" aria-label="Previous" onClick={() => step(-1)}>‹</button>
