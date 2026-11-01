@@ -105,6 +105,15 @@ de-duplicated when the same meeting sits on several calendars; declined and canc
 hidden, unanswered invites are dashed. Clicking an event shows time, place, people, the video link,
 and a link to Google Calendar. The strip collapses and remembers it.
 
+**Month view.** The calendar button beside the date opens a month at a glance
+(`MonthPicker.tsx`). It shows six weeks starting on Monday, as Week view does, with today circled and
+the day on screen outlined. Each day has a dot per event (up to three) and a square when a task is
+due. The hovered or focused day's events and due tasks are listed underneath. Picking a day moves
+the strip and the task list to it.
+
+On the keyboard, the arrow keys move by day and week, Page Up and Page Down by month, Enter picks,
+and Escape closes.
+
 **Meetings.** Calendar sync (with the timed sync, below, or the Sync button; no model calls) stores each
 event from yesterday through two weeks out as an `event` node. Every timed event you have not declined
 becomes its own meeting task, linked `scheduled_as`; it moves when the meeting moves, is renamed with it
@@ -289,6 +298,27 @@ On the keyboard, **T** moves the selected task to tomorrow and **W** pushes it a
 its time. Every move shows a toast with Undo. Now and Waiting aren't drop targets, and meetings and
 threads don't move by date. Rescheduling a meeting means changing the calendar, and that needs
 Google Calendar's write permission. The rules are in `apps/web/src/components/todo/reschedule.ts`.
+
+### "Due by" in a task's title
+
+Type the due date into the title: "Send Sue the deck due by Friday 3pm". The date goes onto the
+task and the phrase leaves the title, so the task reads "Send Sue the deck", due Friday at 3 PM.
+This works when you add a task anywhere and when you rename one.
+
+- **Triggers:** "due", "due by", "due on", "due before", "due date" and "deadline". A plain "by"
+  isn't one, so "Call Bob by phone" stays as typed.
+- **Days:** today, tonight, tomorrow, weekdays ("next Friday" means next week's), "Nov 12",
+  "12 November", "11/12" (month first), "2026-11-12", "in 2 weeks", "end of week" (Friday), "end of
+  month" and "next week" (Monday).
+- **Times:** "3pm", "3:30 PM", "15:00", "at 3" (afternoon), noon, midnight, EOD and COB (5 PM).
+- **Defaults:** a day without a time is due at 5 PM. A time without a day is today, or tomorrow if
+  it has already passed. A date without a year is this year, unless it's more than 60 days past.
+- **Precedence:** the phrase wins over a due date picked in the same form, because it was typed.
+- **What stays:** text that doesn't read as a date stays in the title, and so does a title that
+  would be left empty.
+
+It runs on the server, in your time zone, in `packages/schema/src/due.ts`. Agents' tasks aren't
+read this way, because they set due dates themselves.
 
 ## Projects
 

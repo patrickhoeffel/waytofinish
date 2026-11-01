@@ -166,6 +166,24 @@ blockquote { margin: 8px 0 0; padding-left: 10px; border-left: 2px solid var(--r
 .calstrip { position: relative; border-bottom: 1px solid var(--rule); background: var(--surface); }
 .cal-head { display: flex; align-items: center; gap: 10px; padding: 6px 16px; flex-wrap: wrap; }
 .cal-head .icon { font-size: 16px; line-height: 1; }
+/* Month view: a popover from the calendar button beside the date */
+.month-pop { position: absolute; z-index: 30; top: 30px; left: 0; width: min(300px, calc(100vw - 32px)); padding: 10px; display: flex; flex-direction: column; gap: 6px; box-shadow: 0 8px 24px rgba(0,0,0,0.14); }
+.month-head { display: flex; align-items: center; justify-content: space-between; }
+.month-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.month-dow { text-align: center; padding-bottom: 2px; }
+.month-day { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 3px 0 2px; min-height: 34px; border: 1px solid transparent; border-radius: 6px; background: none; font-variant-numeric: tabular-nums; }
+.month-day:hover, .month-day:focus-visible { background: var(--highlight); }
+.month-day.outside { color: var(--muted); }
+.month-day.today .month-num { color: var(--on-accent); background: var(--accent); border-radius: 999px; min-width: 22px; }
+.month-day.shown { border-color: var(--accent); }
+.month-marks { display: flex; gap: 2px; height: 5px; align-items: center; }
+.mark-event, .mark-due { display: inline-block; width: 5px; height: 5px; border-radius: 999px; background: var(--accent); }
+.mark-due { border-radius: 1px; background: var(--ok); }
+.month-peek { border-top: 1px solid var(--line); padding-top: 6px; min-height: 52px; }
+.month-peek ul { list-style: none; margin: 2px 0 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
+.month-peek li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.month-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.month-foot i { vertical-align: middle; margin: 0 2px 0 6px; }
 .cal-scroll { overflow-x: auto; overflow-y: hidden; padding: 0 16px 6px; scrollbar-width: thin; cursor: grab; }
 /* Panning: no text selection, and the grab cursor wins over the buttons underneath */
 .cal-scroll.dragging, .cal-scroll.dragging * { cursor: grabbing !important; user-select: none; }
