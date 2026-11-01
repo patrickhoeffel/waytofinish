@@ -121,6 +121,13 @@ These are environment variables on the service and the sync job. `deploy.sh` set
 | `MODEL_PREP`, `MODEL_FOLLOWUPS` | `claude-sonnet-5-5` | Meeting prep, follow-ups from notes |
 | `MODEL_DRAFT`, `MODEL_CHAT` | `claude-opus-5-5` | Reply drafts, the chat assistant |
 
+### Background sync
+
+The sync job runs every ten minutes but skips anyone whose Settings › Preferences › **Sync in the
+background** is off. `deploy.sh` sets `AUTO_SYNC_DEFAULT=off`, so on the hosted app it is off until
+each person turns it on; the Sync button in the top bar works either way. Export
+`AUTO_SYNC_DEFAULT=on` before deploying to make it on by default. Running locally it defaults to on.
+
 Per-tester limits can also be set in Admin › Usage, which shows what each tester's AI use costs. Keep
 the Anthropic workspace's own spend limit as the hard backstop.
 

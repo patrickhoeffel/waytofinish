@@ -1,15 +1,19 @@
 import { createDb, dbConfigFromEnv } from '@weftotum/db'
 import { PostgresVault, loadRootEnv } from '@weftotum/mcp'
 import { CommitmentExtractor, MeetingPrepAgent, setAiDb, syncEveryone } from '@weftotum/agents'
+import { preferenceDefaultsFromEnv, setPreferenceDefaults } from '@weftotum/schema'
 
 /**
  * One scheduled pass over every connected source of every active account: mail and chat through
  * the extractor, calendars through calendar sync (and meeting prep). Run by Cloud Scheduler as a
  * Cloud Run Job every ten minutes, so syncing does not depend on anyone having the app open.
- * Accounts with "Sync in the background" off are skipped; their Sync button still works.
+ * Accounts with "Sync in the background" off are skipped (hosted, that's the default until someone
+ * turns it on); their Sync button still works.
  * Logs counts only: no names, addresses or message text.
  */
 loadRootEnv()
+// Same defaults as the server: hosted, an account that never chose has background sync off
+setPreferenceDefaults(preferenceDefaultsFromEnv(process.env))
 const CONCURRENCY = Number(process.env.SYNC_CONCURRENCY ?? 3)
 
 const config = dbConfigFromEnv()

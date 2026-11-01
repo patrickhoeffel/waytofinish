@@ -570,9 +570,21 @@ export const DEFAULT_PREFERENCES: UserPreferences = { confirmDelete: true, agent
 export const UpdatePreferences = UserPreferences.partial().strict()
 export type UpdatePreferences = z.infer<typeof UpdatePreferences>
 
+/**
+ * Defaults this deployment applies to anyone who hasn't chosen. Set once at startup by the server
+ * and the scheduled jobs; the hosted app turns the background sync off by default
+ * (AUTO_SYNC_DEFAULT=off), while running locally it stays on.
+ */
+let deploymentDefaults: UserPreferences = DEFAULT_PREFERENCES
+export function setPreferenceDefaults(patch: Partial<UserPreferences>) { deploymentDefaults = { ...DEFAULT_PREFERENCES, ...patch } }
+/** AUTO_SYNC_DEFAULT=off|on (default on) */
+export function preferenceDefaultsFromEnv(env: Record<string, string | undefined>): Partial<UserPreferences> {
+  return env.AUTO_SYNC_DEFAULT?.trim().toLowerCase() === 'off' ? { autoSync: false } : {}
+}
+
 /** Stored preferences with defaults for anything missing or no longer valid */
 export function resolvePreferences(stored: unknown): UserPreferences {
-  const out: Record<string, unknown> = { ...DEFAULT_PREFERENCES }
+  const out: Record<string, unknown> = { ...deploymentDefaults }
   if (stored && typeof stored === 'object') {
     for (const [k, schema] of Object.entries(UserPreferences.shape)) {
       const r = (schema as z.ZodType).safeParse((stored as Record<string, unknown>)[k])

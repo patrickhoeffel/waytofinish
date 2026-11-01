@@ -6,8 +6,10 @@ import { CommitmentExtractor, MeetingPrepAgent, setAiDb, syncEveryone } from '@w
 import { mountWebApps } from './static'
 import { FirebaseVerifier, LocalVerifier } from './auth/verifier'
 import { planStartup } from './startup'
+import { preferenceDefaultsFromEnv, setPreferenceDefaults } from '@weftotum/schema'
 
 loadRootEnv()
+setPreferenceDefaults(preferenceDefaultsFromEnv(process.env))
 const config = dbConfigFromEnv()
 
 // Decide before opening anything: an unsafe combination never gets as far as listening
