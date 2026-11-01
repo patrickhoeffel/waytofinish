@@ -23,9 +23,10 @@ test('complete a task, find it under Completed, and uncomplete it', async ({ pag
   await page.getByRole('button', { name: `Done: ${title}` }).click()
   await expect(row).toHaveCount(0)
   await expect(page.locator('.undo-toast')).toContainText('Done')
-  await page.getByRole('button', { name: /Completed today/ }).click()
+  await page.getByRole('button', { name: /Recently completed/ }).click()
   const done = page.locator('.tasks.done li', { hasText: title })
   await expect(done).toContainText('Completed today')
+  await expect(page.locator('.tasks.done .done-day').first()).toHaveText('Today')
 
   await page.getByRole('button', { name: `Uncomplete ${title}` }).click()
   await expect(page.locator('.todo-row', { hasText: title })).toBeVisible()
