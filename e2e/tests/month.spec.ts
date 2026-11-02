@@ -9,6 +9,9 @@ test('month view beside the date: see the month, move by keyboard, and pick a da
   const pop = page.getByRole('dialog', { name: 'Month view' })
   await expect(pop).toBeVisible()
   await expect(pop.locator('.month-day')).toHaveCount(42)
+  // Sunday-first, as US calendars are
+  await expect(pop.locator('.month-dow').first()).toHaveText('Su')
+  expect(await pop.locator('.month-day').first().getAttribute('aria-label')).toMatch(/^Sunday/)
   await expect(pop.locator('.month-day.today')).toHaveCount(1)
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT, clip: { x: 0, y: 40, width: 640, height: 460 } })
 
