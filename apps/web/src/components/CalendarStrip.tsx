@@ -9,7 +9,7 @@ import { useDragScroll } from './dragScroll'
 
 import { addDays, periodOf, type Zoom } from './period'
 import { atDate, fmt, hourOf, zoneAbbr } from './zone'
-const PX_PER_HOUR: Record<Zoom, number> = { day: 96, week: 10 }
+const PX_PER_HOUR: Record<Zoom, number> = { day: 96, week: 10, workweek: 14 }
 const LANE = 26
 const MAX_LANES = 3
 
@@ -54,7 +54,7 @@ export function CalendarStrip({ tasks, onSelectTask, onOpenMeeting, version, zoo
   // Grab the strip and drag to pan through the day or week
   useDragScroll(scroller, !collapsed)
 
-  const { from, to, days } = periodOf(zoom, anchor)
+  const { from, to, days, step: stepDays } = periodOf(zoom, anchor)
   const px = PX_PER_HOUR[zoom]
   const width = days * 24 * px
   const x = (d: Date) => ((d.getTime() - from.getTime()) / 3_600_000) * px
@@ -86,7 +86,7 @@ export function CalendarStrip({ tasks, onSelectTask, onOpenMeeting, version, zoo
   }
 
   const toggle = () => { const v = !collapsed; setCollapsed(v); try { localStorage.setItem('weftotum.calhidden', v ? '1' : '0') } catch { /* convenience */ } }
-  const step = (n: number) => onAnchor(addDays(anchor, n * days))
+  const step = (n: number) => onAnchor(addDays(anchor, n * stepDays))
   const title = zoom === 'day'
     ? fmt(from, { weekday: 'long', month: 'short', day: 'numeric' })
     : `${fmt(from, { month: 'short', day: 'numeric' })} – ${fmt(addDays(to, -1), { month: 'short', day: 'numeric' })}`
@@ -103,7 +103,7 @@ export function CalendarStrip({ tasks, onSelectTask, onOpenMeeting, version, zoo
           <button onClick={() => onAnchor(new Date())}>Today</button>
           <button className="icon" aria-label="Next" onClick={() => step(1)}>›</button>
         </span>
-        <Segmented label="Calendar range" value={zoom} options={[{ value: 'day', label: 'Day' }, { value: 'week', label: 'Week' }]} onChange={onZoom} />
+        <Segmented label="Calendar range" value={zoom} options={[{ value: 'day', label: 'Day' }, { value: 'week', label: 'Week' }, { value: 'workweek', label: 'Work Week' }]} onChange={onZoom} />
         <span className="spacer" />
         {/* Calendars that need to sign in again: one link, not a line of errors */}
         {(() => {
@@ -127,11 +127,11 @@ export function CalendarStrip({ tasks, onSelectTask, onOpenMeeting, version, zoo
               const t = new Date(from.getTime() + h * 3_600_000)
               const hour = hourOf(t)
               const isDay = hour === 0
-              if (zoom === 'week' && hour % 6 !== 0) return null
+              if (zoom !== 'day' && hour % 6 !== 0) return null
               const label = zoom === 'day' ? (h % 1 === 0 ? fmt(t, { hour: 'numeric' }) : '') : isDay ? fmt(t, { weekday: 'short', day: 'numeric' }) : hour === 12 ? 'noon' : ''
               return (
                 <div key={h} className={`tick${isDay ? ' day' : ''}`} style={{ left: h * px }}>
-                  {label && <span className={`tick-label${isDay && zoom === 'week' ? ' strong' : ''}`}>{label}</span>}
+                  {label && <span className={`tick-label${isDay && zoom !== 'day' ? ' strong' : ''}`}>{label}</span>}
                 </div>
               )
             })}

@@ -113,8 +113,10 @@ test('calendar strip spans the top and shows task due markers', async ({ page })
   const title = `Call dentist ${Date.now()}`
   await page.request.post('/api/commitments', { data: { title, priority: 0, dueAt: new Date(Date.now() + 3 * 3_600_000).toISOString() } })
   await page.reload()
-  await strip.getByRole('radiogroup', { name: 'Calendar range' }).getByRole('radio', { name: 'Week' }).click()
-  // "In 3 hours" late on a Sunday lands in next week (weeks start Monday): look there too
+  // Tasks loaded first, so a missing marker means another week, not a list still loading
+  await expect(page.getByText(title).first()).toBeVisible()
+  await strip.getByRole('radiogroup', { name: 'Calendar range' }).getByRole('radio', { name: 'Week', exact: true }).click()
+  // "In 3 hours" late on a Saturday lands in next week (weeks start Sunday): look there too
   const marker = strip.getByRole('button', { name: `Task due: ${title}` })
   if (!(await marker.count())) await strip.getByRole('button', { name: 'Next' }).click()
   await expect(marker).toBeAttached()
@@ -122,6 +124,26 @@ test('calendar strip spans the top and shows task due markers', async ({ page })
   await strip.getByRole('button', { name: 'Hide calendar' }).click()
   await expect(strip.locator('.cal-scroll')).toHaveCount(0)
   await strip.getByRole('button', { name: 'Show calendar' }).click()
+})
+
+test('Week runs Sunday to Saturday, Work Week Monday to Friday, and both step a week at a time', async ({ page }) => {
+  await page.goto('/')
+  const strip = page.getByRole('region', { name: 'Calendar' })
+  const range = strip.getByRole('radiogroup', { name: 'Calendar range' })
+  await expect(range.getByRole('radio')).toHaveText(['Day', 'Week', 'Work Week'])
+  const title = strip.locator('.cal-head strong').first()
+  const span = async () => {
+    const [a, b] = (await title.textContent())!.split(' – ').map((s) => new Date(`${s} ${new Date().getFullYear()}`))
+    return { from: a!.getDay(), to: b!.getDay(), days: Math.round((b!.getTime() - a!.getTime()) / 86_400_000) }
+  }
+  await range.getByRole('radio', { name: 'Week', exact: true }).click()
+  expect(await span()).toMatchObject({ from: 0, to: 6 })
+  await range.getByRole('radio', { name: 'Work Week' }).click()
+  expect(await span()).toMatchObject({ from: 1, to: 5 })
+  const before = await title.textContent()
+  await strip.getByRole('button', { name: 'Next' }).click()
+  await expect(title).not.toHaveText(before!)
+  expect(await span()).toMatchObject({ from: 1, to: 5 })
 })
 
 test('delete a task after confirming', async ({ page }) => {
