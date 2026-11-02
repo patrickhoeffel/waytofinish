@@ -2,18 +2,20 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CalendarEvent, CommitmentView } from '@weftotum/schema'
 import { api } from '../api'
 import { Icon } from './Icon'
-import { addDays, startOfWeek } from './period'
-import { atDate, fmt, parts, startOfDay, zonedTime } from './zone'
+import { addDays } from './period'
+import { atDate, fmt, parts, startOfDay, weekday, zonedTime } from './zone'
 
 const instant = (iso: string) => (/^\d{4}-\d{2}-\d{2}$/.test(iso) ? atDate(iso) : new Date(iso))
 /** "2026-10-31" in the display zone: the key a day's items are filed under */
 const keyOf = (d: Date) => { const p = parts(d); return `${p.y}-${String(p.m).padStart(2, '0')}-${String(p.d).padStart(2, '0')}` }
-const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+/** Sunday-first, as US wall calendars are */
+const startOfCalendarWeek = (d: Date) => addDays(startOfDay(d), -weekday(d))
 
 type DayItems = { events: CalendarEvent[]; due: CommitmentView[] }
 
 /**
- * The month at a glance, from the calendar button beside the date: six Monday-first weeks, a dot
+ * The month at a glance, from the calendar button beside the date: six Sunday-first weeks, a dot
  * per meeting and a tick for tasks due, and the hovered (or focused) day's items underneath. Picking
  * a day moves the strip and the task list there. Arrow keys move by day and week, Page Up / Page
  * Down by month, Escape closes.
@@ -44,7 +46,7 @@ export function MonthPicker({ anchor, tasks, onPick }: { anchor: Date; tasks: Co
   }, [open])
 
   const first = zonedTime(month.y, month.m, 1)
-  const gridStart = startOfWeek(first)
+  const gridStart = startOfCalendarWeek(first)
   const cells = useMemo(() => Array.from({ length: 42 }, (_, i) => addDays(gridStart, i)), [gridStart.getTime()])
   const gridEnd = addDays(gridStart, 42)
 
