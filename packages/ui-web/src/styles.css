@@ -123,6 +123,9 @@ ul { list-style: none; padding: 0; margin: 0; }
 .task.editing { grid-template-columns: 1fr; border-color: var(--accent); }
 .task.editing .task-main { cursor: default; gap: 8px; }
 .task.editing input:not([type]), .task.editing textarea { width: 100%; font: inherit; }
+.task.editing .edit-project { display: flex; align-items: center; gap: 4px; flex: 1 1 100px; min-width: 0; }
+.task.editing .edit-project select { flex: 1; min-width: 0; text-overflow: ellipsis; }
+.task.editing .edit-actions { margin-left: auto; flex-wrap: nowrap; }
 textarea { font: inherit; border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 6px; padding: 6px 10px; resize: vertical; }
 .completed { margin-top: 24px; border-top: 1px solid var(--rule); padding-top: 8px; }
 .section-toggle { border: 0; background: transparent; padding: 6px 0; font-weight: 600; color: var(--muted); }

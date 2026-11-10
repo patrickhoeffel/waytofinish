@@ -408,7 +408,7 @@ export function TaskEditor({ t, onDone, update }: { t: CommitmentView; onDone: (
               <option value={2}>Urgent</option>
             </select>
           </label>
-          <label className="small muted">Project{' '}
+          <label className="small muted edit-project">Project{' '}
             <select aria-label="Project" value={projectId} onChange={(e) => setProjectId(e.target.value)} disabled={!projects}>
               <option value="">None</option>
               {(projects ?? []).filter((p) => p.definedBy === 'user').length > 0 && (
@@ -423,9 +423,11 @@ export function TaskEditor({ t, onDone, update }: { t: CommitmentView; onDone: (
               )}
             </select>
           </label>
-          <span className="spacer" />
-          <button onClick={onDone}>Cancel</button>
-          <button className="primary" onClick={() => void save()} disabled={!title.trim()}>Save</button>
+          {/* Cancel and Save stay together at the end of the line; the project list gives way first */}
+          <span className="row edit-actions">
+            <button onClick={onDone}>Cancel</button>
+            <button className="primary" onClick={() => void save()} disabled={!title.trim()}>Save</button>
+          </span>
         </div>
         <span className="muted small">Enter saves · Esc cancels</span>
       </div>
