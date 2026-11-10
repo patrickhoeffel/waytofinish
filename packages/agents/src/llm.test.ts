@@ -128,6 +128,9 @@ describe('OpenAI-compatible providers', () => {
     expect(await checkKey('openai', 'sk-x', { provider: new OpenAIProvider({ client }) })).toEqual({ ok: true, models: ['gpt-6-luna', 'gpt-6.1-sol'] })
     const denied = { listModels: async () => { throw Object.assign(new Error('401'), { status: 401 }) } } as unknown as LlmProvider
     expect(await checkKey('xai', 'xai-x', { provider: denied })).toEqual({ ok: false, error: "xAI (Grok) didn't accept this key." })
+    // xAI says a wrong key is a bad request (400), with its reason quoted
+    const wrong = { listModels: async () => { throw Object.assign(new Error('400 "Incorrect API key provided. You can obtain an API key from https://console.x.ai."'), { status: 400 }) } } as unknown as LlmProvider
+    expect(await checkKey('xai', 'xai-x', { provider: wrong })).toEqual({ ok: false, error: "xAI (Grok) didn't accept this key: Incorrect API key provided. You can obtain an API key from https://console.x.ai." })
   })
 })
 

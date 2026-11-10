@@ -136,7 +136,10 @@ export async function checkKey(id: ProviderId, apiKey: string, o: { timeoutMs?: 
     return { ok: true, models: models.filter((m) => providerOf(m) === id && !NOT_TEXT.test(m)).sort() }
   } catch (err) {
     const status = (err as { status?: number }).status
-    const error = status === 401 || status === 403 ? `${PROVIDERS[id].label} didn't accept this key.`
+    // The provider's own words, without the SDK's status prefix: "Incorrect API key provided…"
+    const said = err instanceof Error ? err.message.replace(/^\d{3}\s*/, '').replace(/^"(.*)"$/s, '$1').trim().slice(0, 160) : ''
+    // xAI answers a wrong key with 400 rather than 401
+    const error = status === 400 || status === 401 || status === 403 ? `${PROVIDERS[id].label} didn't accept this key${said ? `: ${said}` : '.'}`
       : status === 429 ? `${PROVIDERS[id].label} says this key is over its rate or spending limit.`
       : signal.aborted ? `${PROVIDERS[id].label} didn't answer in time. Try again.`
       : `${PROVIDERS[id].label} couldn't be reached with this key${err instanceof Error ? `: ${err.message.slice(0, 160)}` : ''}.`
