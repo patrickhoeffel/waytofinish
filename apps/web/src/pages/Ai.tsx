@@ -51,7 +51,7 @@ export function AiSection() {
           <span className="pref-text">
             <span className="strong">Way To Finish’s AI</span>
             <span className="muted small">{v.app.available
-              ? `Included, up to ${v.app.limitUsd === null ? 'no limit' : `${usd(v.app.limitUsd)} a day`}. Used today: ${usd(v.app.todayUsd)}.`
+              ? `Included, ${v.app.limitUsd === null ? 'with no daily limit' : `up to ${usd(v.app.limitUsd)} a day`}. Used today: ${usd(v.app.todayUsd)}.`
               : 'Not set up on this server. Add your own key below.'}</span>
           </span>
         </label>

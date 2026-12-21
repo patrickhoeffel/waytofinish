@@ -15,6 +15,7 @@
     "test": "turbo run test",
     "test:unit": "pnpm -r --no-bail exec vitest run --passWithNoTests",
     "e2e": "playwright test -c e2e/playwright.config.ts",
+    "docs:screenshots": "playwright test -c e2e/readme.config.ts",
     "db:generate": "pnpm -C packages/db generate",
     "db:migrate": "pnpm -C packages/db migrate",
     "format": "prettier --write ."
